@@ -412,33 +412,16 @@ class HardwarePanel(QtWidgets.QWidget):
     def _start_monitors(self):
         if self.demo:
             return False
-        try:
-            import epics
-        except ImportError:
-            return False
-        generation = self._monitor_generation
+        from ecmc_pv_subscriptions import shared_subscriptions
         for name in sorted(self._active_scope):
-            def connection(pvname=None, conn=None, key=name, **kwargs):
-                with self._monitor_lock:
-                    if generation != self._monitor_generation:
-                        return
-                    self._monitor_connected[key] = bool(conn)
-                    if not conn:
-                        self._monitor_pending[key] = (None, "Disconnected")
-            def sample(pvname=None, value=None, severity=None, key=name, **kwargs):
-                with self._monitor_lock:
-                    if generation != self._monitor_generation or self._monitor_connected.get(key) is False:
-                        return
-                    self._monitor_pending[key] = (None, "Invalid alarm") if severity == 3 else (value, "")
             try:
-                self._monitors[name] = epics.PV(name, auto_monitor=True,
-                    callback=sample, connection_callback=connection)
+                self._monitors[name]=shared_subscriptions.acquire(name)
             except Exception as ex:
-                with self._monitor_lock:
-                    self._monitor_pending[name] = (None, str(ex))
+                self._monitor_pending[name]=(None,str(ex))
         if not self._monitors:
             self._stop_monitors()
             return False
+        self._monitor_seen={}
         self.status.setText("Live CA monitoring — connecting…")
         self._monitor_timer.start()
         self._update_edit_cursors()
@@ -450,7 +433,25 @@ class HardwarePanel(QtWidgets.QWidget):
             return
         with self._monitor_lock:
             pending, self._monitor_pending = self._monitor_pending, {}
-            connected = sum(self._monitor_connected.values())
+        connected=0
+        for name,lease in self._monitors.items():
+            snap=lease.snapshot()
+            online=bool(snap.get("connected"))
+            connected+=int(online)
+            received=snap.get("received")
+            severity=snap.get("severity")
+            stamp=(online,received,severity)
+            if self._monitor_seen.get(name)==stamp:
+                continue
+            self._monitor_seen[name]=stamp
+            if not online:
+                pending[name]=(None,"Disconnected")
+            elif received is None:
+                pending[name]=(None,"Awaiting monitor sample")
+            elif severity==3:
+                pending[name]=(None,"Invalid alarm")
+            else:
+                pending[name]=(snap.get("value"),"")
         permissions_changed = False
         for pv, (value, error) in pending.items():
             row = self.rows.get(pv)
