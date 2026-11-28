@@ -164,10 +164,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.kill_button.clicked.connect(self._kill_motion)
         controls.addWidget(self.kill_button)
         layout.addLayout(controls)
-        self.scroll = QtWidgets.QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        layout.addWidget(self.scroll,1)
+        self.body=QtWidgets.QWidget()
+        self.body_layout=QtWidgets.QVBoxLayout(self.body)
+        self.body_layout.setContentsMargins(0,0,0,0)
+        self.body_layout.setSpacing(3)
+        layout.addWidget(self.body,1)
         buttons = QtWidgets.QHBoxLayout()
         for caption,action in actions:
             if caption=="Controller":
@@ -212,7 +213,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(root)
         layout.setContentsMargins(4,4,4,4)
         layout.setSpacing(2)
-        layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
         native = self.interface.currentData() == "native"
         editable = NATIVE_EDIT if native else MOTOR_EDIT
         self._overview = AxisPositionBar(native,self._stage_target,self._edit_graph_limit)
@@ -297,13 +297,19 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(QtWidgets.QLabel("Target / distance"),1,1)
         command_grid.addWidget(QtWidgets.QLabel("Velocity"),1,2)
         overview_layout.addWidget(command)
+        advanced=QtWidgets.QWidget()
+        advanced_layout=QtWidgets.QVBoxLayout(advanced)
+        advanced_layout.setContentsMargins(0,0,0,0)
+        advanced_layout.setSpacing(2)
         action_row = QtWidgets.QHBoxLayout()
         action_row.setSpacing(4)
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
         self.enable_button.setToolTip(self.base+("-EnaCmd-RB" if native else ".CNEN"))
-        action_row.addWidget(QtWidgets.QLabel("Drive"))
-        action_row.addWidget(self.enable_button)
+        command_grid.addWidget(QtWidgets.QLabel("Drive"),0,4)
+        command_grid.addWidget(self.enable_button,0,5)
+        command_grid.setColumnStretch(4,0)
+        command_grid.setColumnStretch(6,1)
         self._shortcut_readbacks={}
         available = {caption:(suffix,values) for caption,suffix,values in
                      (NATIVE_ACTIONS if native else MOTOR_ACTIONS)}
@@ -332,9 +338,14 @@ class AxisExpertPanel(QtWidgets.QWidget):
             else:
                 button.setEnabled(False)
                 button.setToolTip(caption+" unavailable in this interface")
-            action_row.addWidget(button)
+            if caption=="Reset error":
+                command_grid.addWidget(button,0,6)
+                command_grid.setColumnStretch(6,0)
+                command_grid.setColumnStretch(7,1)
+            else:
+                action_row.addWidget(button)
         action_row.addStretch()
-        overview_layout.addLayout(action_row)
+        advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
         self.jog_speed=QtWidgets.QLineEdit()
         self.jog_speed.setPlaceholderText("Jog speed")
@@ -355,12 +366,25 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._jog_buttons.append(button)
             jog_row.addWidget(button)
         jog_row.addStretch()
-        overview_layout.addLayout(jog_row)
+        advanced_layout.addLayout(jog_row)
+        more=QtWidgets.QToolButton()
+        more.setText("Jog / Tweak / Home")
+        more.setCheckable(True)
+        more.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        more.setArrowType(QtCore.Qt.RightArrow)
+        def show_advanced(on):
+            if not on: self._release_jog()
+            advanced.setVisible(on)
+            more.setArrowType(QtCore.Qt.DownArrow if on else QtCore.Qt.RightArrow)
+        more.toggled.connect(show_advanced)
+        overview_layout.addWidget(more,0,QtCore.Qt.AlignLeft)
+        overview_layout.addWidget(advanced)
+        advanced.hide()
         self.jog_speed.setToolTip("Independent jog speed; initially follows the IOC velocity setting until edited.")
         self.jog_speed.textEdited.connect(lambda *_:self._draft_dirty.add("jog_speed"))
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
-        self.detail_tabs.setMinimumHeight(200)
+        self.detail_tabs.setMinimumHeight(90)
         layout.addWidget(self.detail_tabs,1)
         pages={}
         for title in (("Motion","Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Motion","Limits","Diagnostics")):
@@ -493,8 +517,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for page_layout in pages.values():
             page_layout.setSpacing(3)
             page_layout.addStretch()
-        self.scroll.setWidget(root)
-        self.scroll.verticalScrollBar().setValue(0)
+        while self.body_layout.count():
+            old=self.body_layout.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        self.body_layout.addWidget(root,1)
         self._update_controls()
         self._start()
 
