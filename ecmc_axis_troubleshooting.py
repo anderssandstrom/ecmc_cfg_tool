@@ -21,7 +21,7 @@ FIELDS = (
     ('Blocked','-Blocked'),('Error','-ErrId'),('Warning','-WrnId'),
 )
 EXTRA = ('-MsgTxt','-IlockTxt','-SftLimFwdIlock','-SftLimBwdIlock',
-         '-CfgDLLM','-CfgDHLM','-SftLimFwdEna-RB','-SftLimBwdEna-RB','-TgtVelCmd')
+         '-CfgDLLM','-CfgDHLM','-SftLimFwdEna-RB','-SftLimBwdEna-RB','-TgtVelCmd','-PosSet','-HomeSwitch')
 SUFFIXES = tuple(s for _,s in FIELDS)+EXTRA
 FLAGS = {s for _,s in FIELDS[5:16]}
 BAD_FLAGS = {'-LimFwd','-LimBwd','-SumIlockFwd','-SumIlockBwd','-Blocked'}
@@ -180,7 +180,8 @@ class AxisTroubleshooting(QtWidgets.QWidget):
                     grid.addWidget(QtWidgets.QLabel(captions[i]),(i//2)*2,(i%2))
                     grid.addWidget(label,(i//2)*2+1,(i%2))
                 elif i==4:
-                    grid.addWidget(label,4,1)
+                    label.setParent(card)
+                    label.hide()
                 else:
                     detail_grid.addWidget(QtWidgets.QLabel(caption),i-5,0)
                     detail_grid.addWidget(label,i-5,1)
@@ -377,7 +378,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
                 suffix=name[len(base):]
                 model=self.models[base]
                 pos=model.position
-                values={'-PosAct':pos,'-TgtPosCmd':model.target,'-TgtVelCmd':abs(model.speed) or 1,'-PosErr':0,'-VelAct':model.velocity,
+                values={'-PosAct':pos,'-PosSet':pos,'-HomeSwitch':0,'-TgtPosCmd':model.target,'-TgtVelCmd':abs(model.speed) or 1,'-PosErr':0,'-VelAct':model.velocity,
                         '-TgtPosCmd.EGU':'mm','-EnaAct':self.demo_enabled[base],'-Homed':self.demo_homed[base],'-AtTarget':int(not model.active),'-Busy':int(model.active),'-Moving':int(model.active),'-InRT':1,
                         '-LimFwd':1,'-LimBwd':1,'-CfgDLLM':-50,'-CfgDHLM':50,
                         '-SftLimFwdEna-RB':1,'-SftLimBwdEna-RB':1,'-MsgTxt':'','-IlockTxt':''}
@@ -389,7 +390,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             self.on_plot([a['motor']+suffix for a,_,_,_ in self.cards],demo_value=self._demo_value if self.demo else None)
 
     def _trend(self,axis):
-        self.on_plot([axis['motor']+s for s in ('-PosAct','-TgtPosCmd')],
+        self.on_plot([axis['motor']+s for s in ('-PosAct','-PosSet','-TgtPosCmd')],
                      demo_value=self._demo_value if self.demo else None)
 
     def _start(self):
@@ -456,6 +457,14 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             for icon in self.icons[axis['motor']]: icon.set_values(samples)
             self._prefill(axis['motor'],samples,track)
             track.set_values(samples)
+            unit=samples.get('-TgtPosCmd.EGU')
+            unit=str(unit).strip() if unit is not None else ''
+            for suffix in ('-PosAct','-TgtPosCmd','-PosErr','-VelAct'):
+                label=labels[suffix]
+                text,_=display_sample(suffix,samples[suffix])
+                if unit and samples[suffix] is not None:
+                    text+=' '+unit+('/s' if suffix=='-VelAct' else '')
+                if label.text()!=text: label.setText(text)
 
     def _stop(self):
         self.cancel_pending_motion()
