@@ -28,6 +28,7 @@ class SeriesPlotWidget(QtWidgets.QWidget):
         self._y_label = ""
         self._empty_text = "No data"
         self._x_floor = None
+        self._x_extent = None
         self._y_floor = None
         self._selection_enabled = False
         self._selection_range = None
@@ -56,6 +57,10 @@ class SeriesPlotWidget(QtWidgets.QWidget):
 
     def set_x_floor(self, value):
         self._x_floor = None if value is None else float(value)
+        self.update()
+
+    def set_x_extent(self, minimum, maximum):
+        self._x_extent=(float(minimum),float(maximum))
         self.update()
 
     def set_y_floor(self, value):
@@ -245,6 +250,9 @@ class SeriesPlotWidget(QtWidgets.QWidget):
         all_y = [y_val for _name, points in visible for _x_val, y_val in points]
         x_min = min(all_x)
         x_max = max(all_x)
+        if self._x_extent is not None:
+            x_min=min(x_min,self._x_extent[0])
+            x_max=max(x_max,self._x_extent[1])
         y_min = min(all_y)
         y_max = max(all_y)
         if self._x_floor is not None:
