@@ -56,10 +56,36 @@ class OptionsTask(QtCore.QRunnable):
         self.signals.finished.emit(result)
 
 
+class AxisLinksTask(QtCore.QRunnable):
+    def __init__(self,pvs,timeout):
+        super().__init__()
+        self.pvs,self.timeout=pvs,timeout
+        self.signals=ReadSignals()
+
+    def run(self):
+        result=[]
+        try:
+            client=EpicsClient(timeout=self.timeout)
+            for pv in self.pvs:
+                try:
+                    value=client.get(pv,as_string=True)
+                    if value is not None and str(value).strip():
+                        prefix=client.get(pv+".DESC",as_string=True)
+                        result.append((pv,str(value).strip(),str(prefix or "").strip()))
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        self.signals.finished.emit(result)
+
+
 class HardwarePanel(QtWidgets.QWidget):
-    def __init__(self, prefix, master, slaves, timeout=1.0, demo=False, on_plot=None):
+    def __init__(self, prefix, master, slaves, timeout=1.0, demo=False, on_plot=None,on_axis=None,axis_context=None):
         super().__init__()
         self.timeout, self.demo, self.on_plot = timeout, demo, on_plot
+        self.on_axis,self.axis_context=on_axis,axis_context
+        self._axis_link_generation=0
+        self._axis_link_tasks=set()
         self._task = None
         self._options_task = None
         self._options_note = ""
@@ -106,6 +132,12 @@ class HardwarePanel(QtWidgets.QWidget):
         self.device_header_layout = QtWidgets.QHBoxLayout(self.device_header)
         self.device_header_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.device_header)
+        self.axis_links=QtWidgets.QToolButton()
+        self.axis_links.setText("Open axis")
+        self.axis_links.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.axis_links.setMenu(QtWidgets.QMenu(self.axis_links))
+        self.axis_links.hide()
+        layout.addWidget(self.axis_links,0,QtCore.Qt.AlignLeft)
         self.status = QtWidgets.QLabel("Hardware diagnostics")
         layout.addWidget(self.status)
         self.table = QtWidgets.QTableWidget(0, 4)
@@ -168,6 +200,9 @@ class HardwarePanel(QtWidgets.QWidget):
         slave = self.selector.currentData()
         if not slave:
             return
+        self._axis_link_generation+=1
+        self.axis_links.hide()
+        self.axis_links.menu().clear()
         self._stop_monitors()
         self._scope_initialized = False
         candidates = slave.get("panels") or [slave.get("panel"), slave.get("name")]
@@ -243,7 +278,49 @@ class HardwarePanel(QtWidgets.QWidget):
         self._expert_selector = None
         self.expert.setWidget(QtWidgets.QLabel('Open Expert to load diagnostics'))
         self._scope_initialized = True
+        self._load_axis_links(slave,pairs)
         self._scope_changed(force=True)
+
+    def _load_axis_links(self,slave,pairs):
+        if not self.on_axis:
+            return
+        menu=self.axis_links.menu()
+        menu.clear()
+        if self.axis_context:
+            prefix,motor=self.axis_context
+            action=menu.addAction("Return to "+motor)
+            action.triggered.connect(lambda checked=False,p=prefix,m=motor:self.on_axis(p,m))
+        if self.demo:
+            self.axis_links.setVisible(bool(menu.actions()))
+            return
+        self.axis_links.setVisible(bool(menu.actions()))
+        channels=set()
+        for name,_ in pairs:
+            match=re.match(r"^(Drv|Enc)(\d+)(?:-|$)",name)
+            if match:
+                channels.add(match.group(1)+match.group(2))
+        if not channels:
+            return
+        base=f"{self.prefix.rstrip(':')}:m{int(slave.get('master',self.master))}s{int(slave['id']):03d}-"
+        pvs=[base+channel+"-CfgLnkAxName" for channel in sorted(channels)]
+        generation=self._axis_link_generation
+        task=AxisLinksTask(pvs,min(self.timeout,.25))
+        self._axis_link_tasks.add(task)
+        def done(rows):
+            self._axis_link_tasks.discard(task)
+            if self._closed or generation!=self._axis_link_generation:
+                return
+            for pv,name,prefix in rows:
+                if not prefix:
+                    continue
+                from ecmc_context import combine_motor_record
+                motor=combine_motor_record(prefix,name)
+                channel=pv.rsplit(":",1)[-1].split("-",1)[-1].removesuffix("-CfgLnkAxName")
+                action=menu.addAction(f"{channel} · {motor}")
+                action.triggered.connect(lambda checked=False,p=prefix,m=motor:self.on_axis(p,m))
+            self.axis_links.setVisible(bool(menu.actions()))
+        task.signals.finished.connect(done)
+        QtCore.QThreadPool.globalInstance().start(task)
 
     def _visible_scope(self):
         if self.views.currentWidget() is self.table:
