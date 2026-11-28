@@ -100,9 +100,10 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             return
         if not self.demo:
             try:
-                import epics
+                from ecmc_pv_subscriptions import shared_subscriptions
                 for _,pv,_ in self.rows:
-                    self._pvs[pv]=epics.PV(pv,auto_monitor=True)
+                    if pv not in self._pvs:
+                        self._pvs[pv]=shared_subscriptions.acquire(pv)
             except Exception:
                 self.status.setText("Channel Access unavailable")
                 self._stop()
@@ -135,8 +136,10 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             else:
                 pv=self._pvs.get(name)
                 try:
-                    if pv is not None and pv.connected and pv.severity!=3:
-                        value=pv.get(use_monitor=True,timeout=.001,as_string=mode=="text")
+                    if pv is not None:
+                        snap=pv.snapshot()
+                        if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
+                            value=snap.get("value")
                 except Exception: pass
             self._values[name]=value
             count+=value is not None
