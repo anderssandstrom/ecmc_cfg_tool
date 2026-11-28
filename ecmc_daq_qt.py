@@ -369,6 +369,30 @@ def _analyze_signal(samples, *, origin_ts=None, analysis_start_s=None, analysis_
     }
 
 
+def spectrum_peaks(spectrum, limit=5):
+    """Prominent non-DC local maxima, separated by at least three FFT bins."""
+    points=list(spectrum)
+    if len(points)<4:
+        return []
+    amplitudes=[v for _,v in points]
+    top=max(amplitudes[1:])
+    if not math.isfinite(top) or top<=0:
+        return []
+    floor=_median(amplitudes[1:])
+    threshold=max(top*0.02, floor*4.0)
+    candidates=[]
+    for i in range(2,len(points)-1):
+        v=amplitudes[i]
+        if v>=threshold and v>amplitudes[i-1] and v>=amplitudes[i+1]:
+            candidates.append(i)
+    chosen=[]
+    for i in sorted(candidates,key=lambda i:amplitudes[i],reverse=True):
+        if all(abs(i-j)>=3 for j in chosen):
+            chosen.append(i)
+            if len(chosen)>=limit:break
+    return [points[i] for i in chosen]
+
+
 def estimate_frf(input_samples, output_samples, segment=256, overlap=0.5):
     """Welch H1, one-sided PSD and coherence on a shared uniform time grid."""
     from bisect import bisect_right
@@ -995,7 +1019,16 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.time_plot.set_selection_enabled(True)
         self.analysis_tabs = QtWidgets.QTabWidget()
         self.analysis_tabs.addTab(self.time_plot, "Time domain")
-        self.analysis_tabs.addTab(self.spectrum_window.plot_widget, "FFT")
+        fft_page=QtWidgets.QWidget()
+        fft_layout=QtWidgets.QVBoxLayout(fft_page)
+        fft_layout.setContentsMargins(0,0,0,0)
+        fft_layout.setSpacing(2)
+        fft_layout.addWidget(self.spectrum_window.plot_widget,1)
+        self.peak_summary=QtWidgets.QLabel("Select a signal to inspect spectral peaks")
+        self.peak_summary.setWordWrap(True)
+        self.peak_summary.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        fft_layout.addWidget(self.peak_summary)
+        self.analysis_tabs.addTab(fft_page, "FFT")
         self.frf_panel=FrfWindow({},self)
         self.analysis_tabs.addTab(self.frf_panel,"Bode / PSD")
         self.analysis_tabs.currentChanged.connect(self._analysis_tab_changed)
@@ -1735,7 +1768,26 @@ class DaqWindow(QtWidgets.QMainWindow):
             text+=f"ΔY: {vb-va:.6g}" if va is not None and vb is not None else "ΔY: — (outside samples)"
         self.cursor_readout.setText(text)
         self._update_motion_metrics(name,origin,a,b)
+        self._update_peak_summary(name)
         self.cursor_readout.setToolTip("ΔY uses raw values of the selected PV, linearly interpolated at the time markers. 1/Δt is reciprocal interval, not a detected frequency.")
+
+    def _update_peak_summary(self,name):
+        if not hasattr(self,"peak_summary"):
+            return
+        analysis=self._analysis_by_pv.get(name,{})
+        peaks=spectrum_peaks(analysis.get("spectrum",[]))
+        fs=analysis.get("sample_rate_hz")
+        n=analysis.get("fft_size",0)
+        if not fs or not n:
+            self.peak_summary.setText("Capture data to inspect spectral peaks")
+            self.spectrum_window.plot_widget.set_markers({})
+            return
+        self.peak_summary.setText(
+            f"Bin spacing {fs/n:.4g} Hz · Nyquist {fs/2:.4g} Hz\n"
+            + ("Peaks: "+"  |  ".join(f"{f:.4g} Hz ({v:.4g})" for f,v in peaks)
+               if peaks else "No prominent interior peaks"))
+        self.peak_summary.setToolTip("Candidate spectral peaks of selected signal, not confirmed mechanical resonances. DC, first nonzero bin and Nyquist endpoint excluded. Threshold: max(2% of maximum, four times median amplitude).")
+        self.spectrum_window.plot_widget.set_markers({name:peaks} if name in self._visible_pvs() else {})
 
     def _update_motion_metrics(self,name,origin,a,b):
         if not hasattr(self,"motion_metrics"):
