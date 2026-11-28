@@ -17,8 +17,17 @@ class TroubleshootingTest(unittest.TestCase):
         pane.show()
         app.processEvents()
         self.assertEqual(len(pane.cards),2)
-        self.assertEqual(pane.cards[0][1]['-PosAct'].text(),'10 mm')
-        self.assertEqual(pane.cards[1][1]['-PosAct'].text(),'15 mm')
+        # Offscreen Qt backends choose different default window sizes.
+        # Explicitly reveal each card before checking its live readback.
+        for index,base,expected in ((0,'DEMO:A','10 mm'),(1,'DEMO:B','15 mm')):
+            pane.scroll.ensureWidgetVisible(pane._axis_widgets[index],0,0)
+            app.processEvents()
+            pane._tick()
+            self.assertIn(base,pane._visible_axes())
+            self.assertEqual(pane.cards[index][1]['-PosAct'].text(),expected)
+        pane.scroll.ensureWidgetVisible(pane._axis_widgets[0],0,0)
+        app.processEvents()
+        pane._tick()
         self.assertFalse(pane.leases)
         pane._move('DEMO:A','20','5')
         self.assertTrue(pane.models['DEMO:A'].active)
