@@ -207,6 +207,8 @@ class RtLogWindow(QtWidgets.QMainWindow):
         self._monitor_pvs = []
         self._monitor_mode = False
         self._refresh_pending = False
+        self._monitor_generation = 0
+        self._live_running = False
         self._daq_windows = []
 
         self._build_ui(timeout=float(timeout), poll_ms=int(poll_ms or 250), launch_axis_id=launch_axis_id)
@@ -219,14 +221,12 @@ class RtLogWindow(QtWidgets.QMainWindow):
 
         self._refresh_timer = QtCore.QTimer(self)
         self._refresh_timer.setSingleShot(True)
-        self._refresh_timer.setInterval(25)
+        self._refresh_timer.setInterval(max(50, int(poll_ms or 250)))
         self._refresh_timer.timeout.connect(self._run_scheduled_refresh)
 
         self.prefix_edit.editingFinished.connect(self._reconnect_live_updates)
         self._detect_filter_support()
-        self._configure_live_updates()
         QtCore.QTimer.singleShot(0, self._refresh_axis_pick_combo)
-        QtCore.QTimer.singleShot(0, self.refresh_status)
 
     def _build_ui(self, timeout, poll_ms, launch_axis_id):
         root = QtWidgets.QWidget()
@@ -471,6 +471,10 @@ class RtLogWindow(QtWidgets.QMainWindow):
         trend_btn.setToolTip("Open live axis signals and logger counters in DAQ; does not reconstruct past samples")
         trend_btn.clicked.connect(self._open_diagnostic_daq)
         history_top.addWidget(trend_btn)
+        self.background_log = QtWidgets.QCheckBox("Record while hidden")
+        self.background_log.setToolTip("Keep collecting log updates when this tab is hidden; otherwise release monitors and pause reads.")
+        self.background_log.toggled.connect(self._sync_live_visibility)
+        history_top.addWidget(self.background_log)
         history_top.addStretch(1)
         self.clear_history_btn = QtWidgets.QPushButton("Clear Log")
         self.clear_history_btn.setAutoDefault(False)
@@ -521,6 +525,8 @@ class RtLogWindow(QtWidgets.QMainWindow):
     def _set_poll_ms(self, value):
         if hasattr(self, "_poll_timer"):
             self._poll_timer.setInterval(max(50, int(value or 250)))
+        if hasattr(self, '_refresh_timer'):
+            self._refresh_timer.setInterval(max(50, int(value or 250)))
 
     def _set_filter_controls_enabled(self):
         self.filter_group.setEnabled(self._filter_supported)
@@ -557,16 +563,18 @@ class RtLogWindow(QtWidgets.QMainWindow):
         self._set_filter_controls_enabled()
 
     def _schedule_monitor_refresh(self):
-        if self._refresh_pending:
+        if not self._live_running or self._refresh_pending:
             return
         self._refresh_pending = True
         self._refresh_timer.start()
 
     def _run_scheduled_refresh(self):
         self._refresh_pending = False
-        self.refresh_status()
+        if self._live_running:
+            self.refresh_status()
 
     def _clear_monitors(self):
+        self._monitor_generation += 1
         for pv in self._monitor_pvs:
             try:
                 if hasattr(pv, "clear_callbacks"):
@@ -606,15 +614,16 @@ class RtLogWindow(QtWidgets.QMainWindow):
             self._pv("MCU-RTLog-SrcIndex"),
         ]
         self._monitor_pvs = []
+        generation=self._monitor_generation
         for name in pv_names:
             try:
                 pv = ep.PV(name, auto_monitor=True)
+                self._monitor_pvs.append(pv)
                 if hasattr(pv, "wait_for_connection") and not pv.wait_for_connection(timeout=float(self.client.timeout)):
                     self._log(f"PV monitor failed to connect: {name}")
                     self._clear_monitors()
                     return False
-                pv.add_callback(callback=self._monitor_callback)
-                self._monitor_pvs.append(pv)
+                pv.add_callback(callback=lambda _generation=generation, **kw: self._monitor_callback(**kw) if _generation==self._monitor_generation else None)
             except Exception as ex:
                 self._log(f"PV monitor setup failed for {name}: {ex}")
                 self._clear_monitors()
@@ -625,6 +634,11 @@ class RtLogWindow(QtWidgets.QMainWindow):
         self._clear_monitors()
         self._refresh_timer.stop()
         self._refresh_pending = False
+        self._poll_timer.stop()
+        self._live_running = self.isVisible() or self.background_log.isChecked()
+        if not self._live_running:
+            self._monitor_mode=False
+            return
         if self._setup_monitors():
             self._monitor_mode = True
             self._poll_timer.stop()
@@ -633,6 +647,33 @@ class RtLogWindow(QtWidgets.QMainWindow):
         self._monitor_mode = False
         self._poll_timer.start()
         self._log("Using polling for log updates")
+
+    def _pause_live_updates(self):
+        self._live_running=False
+        self._poll_timer.stop()
+        self._refresh_timer.stop()
+        self._refresh_pending=False
+        self._clear_monitors()
+        self._monitor_mode=False
+        self.backend_edit.setText('Paused')
+
+    def _sync_live_visibility(self,*_):
+        if self.isVisible() or self.background_log.isChecked():
+            if not self._live_running:
+                self._configure_live_updates()
+                self.refresh_status()
+        else:
+            self._pause_live_updates()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if hasattr(self,'_poll_timer'):
+            QtCore.QTimer.singleShot(0,self._sync_live_visibility)
+
+    def hideEvent(self,event):
+        super().hideEvent(event)
+        if hasattr(self,'_poll_timer') and not self.background_log.isChecked():
+            self._pause_live_updates()
 
     def _reconnect_live_updates(self):
         self._last_count = None
@@ -926,6 +967,8 @@ class RtLogWindow(QtWidgets.QMainWindow):
             return default
 
     def refresh_status(self):
+        if not self.isVisible() and not self.background_log.isChecked():
+            return
         try:
             level = self._get_pv_text("MCU-RTLog-Level")
             level_text = self._get_pv_text("MCU-RTLog-LevelTxt")
@@ -1086,6 +1129,10 @@ class RtLogWindow(QtWidgets.QMainWindow):
             self._log(f"Failed to start caQtDM main panel: {ex}")
 
     def closeEvent(self, event):
+        self._live_running=False
+        self.background_log.blockSignals(True)
+        self.background_log.setChecked(False)
+        self.background_log.blockSignals(False)
         if self._filter_supported:
             try:
                 self.client.put(self._pv("MCU-RTLog-FilterMode"), FILTER_MODE_NONE, wait=False)
