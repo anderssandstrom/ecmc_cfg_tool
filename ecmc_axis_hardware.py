@@ -32,12 +32,14 @@ def resolve_link(value, description, master):
     return None
 
 
-def axis_hardware(client, prefix, motor, master):
-    count = object_id(text_value(client, f"{motor}-EncCnt"))
+def axis_link_addresses(client, motor, master, roles=None):
+    count = object_id(text_value(client, f"{motor}-EncCnt")) if roles is None else "0"
     n=max(0,min(8,int(count))) if count else 1
     links = [(f"Encoder {i}", f"Enc{i:02d}-CfgLnkPosAct") for i in range(1,n+1)]
     slaves = {}
     for role, suffix in [*AXIS_LINKS,*links]:
+        if roles is not None and role not in roles:
+            continue
         pv=f"{motor}-{suffix}"
         value=text_value(client,pv)
         description=text_value(client,pv+".DESC")
@@ -48,6 +50,11 @@ def axis_hardware(client, prefix, motor, master):
         if role not in entry["roles"]: entry["roles"].append(role)
         entry["links"].append({"role":role,"pv":pv,"path":description or value})
 
+    return slaves
+
+
+def axis_hardware(client, prefix, motor, master):
+    slaves=axis_link_addresses(client,motor,master)
     hardware=[]
     for (master_id,slave_id),entry in slaves.items():
         base=join_pv(prefix,f"m{master_id}s{slave_id:03d}")
@@ -57,6 +64,21 @@ def axis_hardware(client, prefix, motor, master):
         hardware.append(dict(master=master_id,id=slave_id,name=hw_desc or hw_type or panel,
                              panels=[p for p in (panel,hw_desc,hw_type) if p],**entry))
     return hardware
+
+
+def monitor_axis_links(client, axes, master, slave, default_master=None):
+    """Resolve existing limit/home associations only; no live subscriptions."""
+    result=[]
+    address=(int(master),int(slave))
+    for axis in axes:
+        motor=axis.get("motor")
+        if not motor:
+            continue
+        links=axis_link_addresses(client,motor,master if default_master is None else default_master,
+                                  roles={"Forward limit","Backward limit","Home switch"})
+        if address in links:
+            result.append((motor,links[address]["roles"]))
+    return result
 
 
 def _display_panel(candidates, directories):
