@@ -813,7 +813,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(root)
         layout = QtWidgets.QVBoxLayout(root)
         layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
+        layout.setSpacing(4)
 
         top_row = QtWidgets.QHBoxLayout()
         self.prefix_edit = QtWidgets.QLineEdit()
@@ -833,7 +833,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.poll_interval_spin.setSuffix(" ms")
         self.poll_interval_spin.setValue(20)
         self.backend_label = QtWidgets.QLabel(self.source.backend_name())
-        self.backend_label.setStyleSheet("color: #475569;")
+
         self.backend_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.open_app_combo = QtWidgets.QComboBox()
         self.open_app_combo.setMinimumWidth(170)
@@ -877,7 +877,11 @@ class DaqWindow(QtWidgets.QMainWindow):
         setup_layout.addWidget(setup_body)
         setup_body.setVisible(False)
         setup.toggled.connect(setup_body.setVisible)
-        layout.addWidget(setup)
+        advanced=QtWidgets.QWidget()
+        advanced_layout=QtWidgets.QVBoxLayout(advanced)
+        advanced_layout.setContentsMargins(0,0,0,0)
+        advanced_layout.setSpacing(3)
+        advanced_layout.addWidget(setup)
 
         proc_row = QtWidgets.QHBoxLayout()
         self.remove_mean_chk = QtWidgets.QCheckBox("Remove Mean")
@@ -920,7 +924,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         analysis_layout.addWidget(analysis_body)
         analysis_body.setVisible(False)
         analysis_group.toggled.connect(analysis_body.setVisible)
-        layout.addWidget(analysis_group)
+        advanced_layout.addWidget(analysis_group)
 
         file_row = QtWidgets.QHBoxLayout()
         self.log_toggle_btn = QtWidgets.QPushButton("Show Log")
@@ -947,7 +951,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         QtWidgets.QVBoxLayout(files).addWidget(files_body)
         files_body.hide()
         files.toggled.connect(files_body.setVisible)
-        layout.addWidget(files)
+        advanced_layout.addWidget(files)
 
         pv_row = QtWidgets.QHBoxLayout()
         self.pv_edit = QtWidgets.QLineEdit()
@@ -958,10 +962,13 @@ class DaqWindow(QtWidgets.QMainWindow):
         start_btn = QtWidgets.QPushButton("Start Capture")
         stop_btn = QtWidgets.QPushButton("Stop")
         clear_samples_btn = QtWidgets.QPushButton("Clear Samples")
-        show_freq_btn = QtWidgets.QPushButton("FFT")
-        for btn in (add_btn, remove_btn, clear_pvs_btn, start_btn, stop_btn, clear_samples_btn, show_freq_btn):
+        for btn in (add_btn, remove_btn, clear_pvs_btn, start_btn, stop_btn, clear_samples_btn):
             btn.setAutoDefault(False)
             btn.setDefault(False)
+        start_btn.setText("Start")
+        start_btn.setToolTip("Start a new capture (replaces previous samples)")
+        clear_samples_btn.setText("Reset data")
+        clear_samples_btn.setToolTip("Clear captured data; keep signal list")
         self.start_btn = start_btn
         self.stop_btn = stop_btn
 
@@ -982,11 +989,14 @@ class DaqWindow(QtWidgets.QMainWindow):
         pv_row.addWidget(start_btn)
         pv_row.addWidget(stop_btn)
         pv_row.addWidget(clear_samples_btn)
-        show_freq_btn.hide()
-        frf_btn = QtWidgets.QPushButton("FRF / PSD")
-        frf_btn.clicked.connect(self._show_frf)
-        frf_btn.hide()
+        settings_btn=QtWidgets.QToolButton()
+        settings_btn.setText("Settings ▾")
+        settings_btn.setCheckable(True)
+        settings_btn.toggled.connect(advanced.setVisible)
+        pv_row.addWidget(settings_btn)
         layout.addLayout(pv_row)
+        layout.addWidget(advanced)
+        advanced.hide()
         trigger_row = QtWidgets.QHBoxLayout()
         self.trigger_enabled = QtWidgets.QCheckBox('Triggered capture')
         self.trigger_pv = QtWidgets.QLineEdit()
@@ -1019,7 +1029,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         QtWidgets.QVBoxLayout(trigger_group).addWidget(trigger_body)
         trigger_body.hide()
         trigger_group.toggled.connect(trigger_body.setVisible)
-        layout.addWidget(trigger_group)
+        advanced_layout.insertWidget(1,trigger_group)
         self.trigger_controls=(self.trigger_enabled,self.trigger_pv,self.trigger_edge,self.trigger_threshold,self.trigger_pre,self.trigger_post)
         self.capture_edit_buttons=(add_btn,remove_btn,clear_pvs_btn,clear_samples_btn,load_session_btn)
 
@@ -1036,7 +1046,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
-        left_layout.addWidget(QtWidgets.QLabel("Selected PVs"))
+        left_layout.addWidget(QtWidgets.QLabel("Signals"))
         self.pv_list = QtWidgets.QListWidget()
         self.pv_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.pv_list.setAlternatingRowColors(True)
@@ -1045,7 +1055,8 @@ class DaqWindow(QtWidgets.QMainWindow):
         left_layout.addWidget(self.pv_list, 1)
         signal_actions = QtWidgets.QHBoxLayout()
         remove_btn.setText("Remove")
-        clear_pvs_btn.setText("Clear")
+        clear_pvs_btn.setText("Remove all")
+        clear_pvs_btn.setToolTip("Remove all signals and their captured data")
         signal_actions.addWidget(remove_btn)
         signal_actions.addWidget(clear_pvs_btn)
         self.derive_btn=QtWidgets.QToolButton()
@@ -1088,11 +1099,11 @@ class DaqWindow(QtWidgets.QMainWindow):
             "Drag the start/end markers in the time plot, or left double-click there to reset to the full capture."
         )
         note.setToolTip(note.text())
-        note.setText('Wheel: zoom · right drag: pan · drag range markers to select FFT interval.')
+        note.setText("Plot help ⓘ")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #516079;")
+
         left_layout.addWidget(note)
-        left.setMaximumWidth(260)
+        left.setMaximumWidth(280)
         upper_layout.addWidget(left, 0)
 
         self.time_plot = SeriesPlotWidget()
@@ -1143,7 +1154,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         lower_layout.setSpacing(6)
 
         self.capture_status = QtWidgets.QLabel("Idle")
-        self.capture_status.setStyleSheet("font-weight: 600; color: #0f172a;")
+        self.capture_status.setStyleSheet("font-weight: 600;")
         lower_layout.addWidget(self.capture_status)
 
         self.stats_table = QtWidgets.QTableWidget(0, 8)
@@ -1151,6 +1162,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             ["PV", "Samples", "Span [s]", "Fs [Hz]", "FFT N", "Peak [Hz]", "Peak Amp", "Last"]
         )
         self.stats_table.setAlternatingRowColors(True)
+        self.stats_table.verticalHeader().setDefaultSectionSize(max(20,self.fontMetrics().height()+4))
         self.stats_table.verticalHeader().setVisible(False)
         self.stats_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.stats_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -1158,7 +1170,14 @@ class DaqWindow(QtWidgets.QMainWindow):
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         for column in range(1, 8):
             header.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)
+        details=QtWidgets.QToolButton()
+        details.setText("Signal statistics ▾")
+        details.setCheckable(True)
+        details.toggled.connect(self.stats_table.setVisible)
+        details.toggled.connect(lambda checked: self._reload_stats_table(self._selected_pvs()) if checked else None)
+        lower_layout.addWidget(details)
         lower_layout.addWidget(self.stats_table, 1)
+        self.stats_table.hide()
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -1169,7 +1188,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         lower_layout.addWidget(self.log)
         splitter.addWidget(lower)
         splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(1, 0)
 
         self.timeout_spin.valueChanged.connect(self._on_timeout_changed)
         self.poll_interval_spin.valueChanged.connect(self._on_poll_interval_changed)
@@ -1188,7 +1207,6 @@ class DaqWindow(QtWidgets.QMainWindow):
         start_btn.clicked.connect(self.start_capture)
         stop_btn.clicked.connect(self.stop_capture)
         clear_samples_btn.clicked.connect(self.clear_samples)
-        show_freq_btn.clicked.connect(self._show_spectrum_window)
         reset_range_btn.clicked.connect(self._reset_analysis_range_to_full_capture)
         reset_time_zoom_btn.clicked.connect(self.time_plot.reset_zoom)
         save_session_btn.clicked.connect(self.save_session)
@@ -1414,6 +1432,7 @@ class DaqWindow(QtWidgets.QMainWindow):
 
     def _add_signal_item(self, name):
         item = QtWidgets.QListWidgetItem(name)
+        item.setToolTip(name)
         item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
         item.setCheckState(QtCore.Qt.Checked)
         self.pv_list.addItem(item)
@@ -1980,7 +1999,8 @@ class DaqWindow(QtWidgets.QMainWindow):
             self.spectrum_window.set_plots({}, {k:v for k,v in freq_series.items() if k in visible}, " | ".join(summary_parts))
         else:
             self.spectrum_window.plot_widget.set_series({})
-        self._reload_stats_table(selected)
+        if not self.stats_table.isHidden():
+            self._reload_stats_table(selected)
         self._update_cursor_readout()
         self._update_capture_status()
 
