@@ -61,8 +61,9 @@ class LivePVMonitor:
             self.reason = 'Live requires pyepics'
             return
         try:
+            from ecmc_pv_subscriptions import shared_subscriptions
             for key,suffix in SUFFIXES.items():
-                self.pvs[key] = epics.PV(base+'-'+suffix, auto_monitor=True)
+                self.pvs[key] = shared_subscriptions.acquire(base+'-'+suffix)
         except Exception:
             self.close()
             self.reason = 'Live CA unavailable'
@@ -76,10 +77,9 @@ class LivePVMonitor:
         result = {}
         for key,pv in self.pvs.items():
             try:
-                if pv.connected:
-                    # Cached CA monitor value only. Never wait for a missing PV.
-                    if getattr(pv, 'severity', None) != 3:
-                        result[key] = numeric(pv.value)
+                snap=pv.snapshot()
+                if snap.get('connected') and snap.get('received') is not None and snap.get('severity')!=3:
+                    result[key]=numeric(snap.get('value'))
             except Exception:
                 pass
         return result
