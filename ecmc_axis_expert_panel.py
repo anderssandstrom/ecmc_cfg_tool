@@ -1046,6 +1046,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         core=("-PosAct","-PosSet","-TgtPosCmd","-TgtVelCmd","-VelAct","-PosErr","-TgtPosCmd.EGU","-EnaAct","-EnaCmd-RB","-Homed","-Moving","-AtTarget","-InRT","-ErrId","-WrnId","-MsgTxt","-IlockTxt","-Blocked","-SumIlockFwd","-SumIlockBwd","-LimFwd","-LimBwd","-SftLimFwdIlock","-SftLimBwdIlock","-SftLimFwdEna-RB","-SftLimBwdEna-RB","-CfgDLLM","-CfgDHLM","-HomeSwitch","-Busy") if native else (".RBV",".VAL",".VELO",".EGU",".CNEN",".DMOV",".MSTA",".LVIO",".HLS",".LLS",".LLM",".HLM")
         wanted={self.base+s for s in core}
         wanted.update(pv for pv,w in self._labels.items() if w.isVisible())
+        wanted.update(self.base+s for s,w in self._summary_values.items() if w.isVisible())
+        wanted.update(self.base+s for s,w in self._controller_live.items() if w.isVisible())
         wanted.update(self.base+s for b,s in self._shortcut_readbacks.items() if b.isVisible())
         tab=self.detail_tabs.tabText(self.detail_tabs.currentIndex())
         if tab in ("Encoders","Homing"):
@@ -1102,6 +1104,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         if hasattr(self,'_readiness'): self._readiness.update_samples({})
         self.status.setText("Paused")
         self.alarm_summary.set_summary("unknown", "Monitoring paused")
+        self._update_controls()
         self.status.setStyleSheet("")
 
     def _tick(self):
