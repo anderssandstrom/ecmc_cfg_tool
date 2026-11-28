@@ -1325,7 +1325,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         actions = [("Hardware",lambda: self._open_axis_hardware(data,prefix=prefix,master=master))]
         if not self._demo:
             actions.extend([("Controller",lambda: self._open_controller(data,prefix=prefix)),
-                            ("Axis config",lambda: self._open_axis_config(data,prefix=prefix))])
+                            ("Axis config",lambda: self._open_axis_config(data,separate=True,prefix=prefix))])
         panel = AxisExpertPanel(base,data["id"],demo=self._demo,on_plot=self._open_hardware_trend,
                                 actions=actions,interface=interface)
         panel._axis_expert_key = key

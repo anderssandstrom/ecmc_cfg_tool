@@ -221,6 +221,108 @@ class AxisPositionBar(QtWidgets.QWidget):
                 p.drawText(bounds,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(text,QtCore.Qt.ElideRight,int(bounds.width())))
         p.end()
 
+class CompactAxisPositionBar(AxisPositionBar):
+    """One-line travel/limit graphic; dragging stages, never executes."""
+    def __init__(self,native,on_target=None,on_limit=None):
+        super().__init__(native,on_target,on_limit)
+        self.setFixedHeight(30)
+        self._dragging=False
+
+    def _range(self):
+        keys=("-CfgDLLM","-CfgDHLM") if self.native else (".LLM",".HLM")
+        low,high=(number(self.values.get(k)) for k in keys)
+        return (low,high) if low is not None and high is not None and high>low else None
+
+    def _track(self):
+        return 22.,max(23.,self.width()-22.)
+
+    def _stage_at(self,event):
+        bounds=self._range()
+        if not self.armed or not bounds or not self.on_target:
+            return False
+        left,right=self._track()
+        fraction=max(0.,min(1.,(event.pos().x()-left)/(right-left)))
+        self.on_target(bounds[0]+fraction*(bounds[1]-bounds[0]))
+        event.accept()
+        return True
+
+    def mousePressEvent(self,event):
+        left,right=self._track()
+        if event.button()==QtCore.Qt.LeftButton and left<=event.pos().x()<=right:
+            self._dragging=self._stage_at(event)
+            if self._dragging: return
+        super(AxisPositionBar,self).mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if self._dragging and event.buttons() & QtCore.Qt.LeftButton:
+            if self._stage_at(event): return
+        super(AxisPositionBar,self).mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        if event.button()==QtCore.Qt.LeftButton and self._dragging:
+            self._dragging=False
+            if self._stage_at(event): return
+        super(AxisPositionBar,self).mouseReleaseEvent(event)
+
+    def set_armed(self,armed):
+        super().set_armed(bool(armed and self._range()))
+        if not self.armed: self._dragging=False
+
+    def set_values(self,values):
+        super().set_values(values)
+        severity,message,sides,*_=travel_status(values,self.native)
+        details=[]
+        for side,(hard,ena,soft,ilk) in zip(("Reverse","Forward"),sides):
+            details.append(f"{side}: HW={hard}, SW enabled={ena}, SW active={soft}, interlock={ilk}")
+        bounds=self._range()
+        self.setToolTip("Blue actual · cyan setpoint · green target · purple draft. Red limit/fault; amber soft limit; grey unavailable/off.\\n"+message+"\\n"+"\\n".join(details)+"\\n"+(f"Range {bounds[0]:.6g} … {bounds[1]:.6g}. Drag to stage; Move executes." if bounds else "No valid travel range; target dragging unavailable."))
+
+    def paintEvent(self,event):
+        p=QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        left,right=self._track()
+        y=self.height()/2
+        severity,_,sides,*_=travel_status(self.values,self.native)
+        gray="#89939e"; red="#c43c3c"; green="#26804b"; amber="#d6a324"
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(red if severity=="fault" else amber if severity=="warning" else green if severity=="ok" else gray))
+        p.drawEllipse(QtCore.QPointF(self.width()/2,4),3,3)
+        for i,(hard,ena,soft,ilk) in enumerate(sides):
+            x=left if i==0 else right
+            sign=1 if i==0 else -1
+            for dx,color in ((-sign*14,red if hard==1 else green if hard==0 else gray),
+                             (-sign*7,red if soft==1 else amber if ena==1 else gray),
+                             (0,red if ilk==1 else green if ilk==0 else gray)):
+                p.setBrush(QtGui.QColor(color))
+                p.drawRoundedRect(QtCore.QRectF(x+dx-2,y-8,4,16),1,1)
+        bounds=self._range()
+        p.setPen(QtGui.QPen(QtGui.QColor(gray),2,QtCore.Qt.SolidLine if bounds else QtCore.Qt.DashLine))
+        p.drawLine(QtCore.QPointF(left+4,y),QtCore.QPointF(right-4,y))
+        if bounds:
+            low,high=bounds
+            def x(value):
+                return left+4+(right-left-8)*max(0.,min(1.,(value-low)/(high-low)))
+            actual=number(self.values.get("-PosAct" if self.native else ".RBV"))
+            target=number(self.values.get("-TgtPosCmd" if self.native else ".VAL"))
+            setpoint=number(self.values.get("-PosSet")) if self.native else None
+            if actual is not None:
+                p.setPen(QtCore.Qt.NoPen)
+                p.setBrush(QtGui.QColor("#287bc0"))
+                p.drawRoundedRect(QtCore.QRectF(x(actual)-4,y-6,8,12),2,2)
+            if setpoint is not None:
+                pos=x(setpoint)
+                p.setPen(QtCore.Qt.NoPen)
+                p.setBrush(QtGui.QColor("#0891b2"))
+                p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(pos,y-8),QtCore.QPointF(pos+4,y-4),QtCore.QPointF(pos,y),QtCore.QPointF(pos-4,y-4)]))
+            for val,color in ((target,green),(self.pending,"#8661c5")):
+                if val is not None:
+                    pos=x(val)
+                    p.setPen(QtCore.Qt.NoPen)
+                    p.setBrush(QtGui.QColor(color))
+                    p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(pos,y+2),QtCore.QPointF(pos-5,y+11),QtCore.QPointF(pos+5,y+11)]))
+        p.end()
+
+
 class AxisStatusIcon(QtWidgets.QLabel):
     """Semantic read-only badge with explicit unavailable state."""
     def __init__(self,caption,glyph,key,active_bad=False):

@@ -6,7 +6,7 @@ from ecmc_axis_diagnostics import position_trend_pvs, axis_signals, NATIVE_EDIT,
 from ecmc_hardware_widgets import SignalValue, BooleanValue, BooleanStatus, AlarmSummary
 from ecmc_axis_write import AxisWriteTask
 from ecmc_axis_position import PositionTask, HomeTask, VelocityTask, MotorStopTask, KillTask, EncoderModeTask, SourceModeTask
-from ecmc_axis_overview import AxisPositionBar, AxisStatusIcon, LivePositionTrend
+from ecmc_axis_overview import CompactAxisPositionBar, AxisStatusIcon, LivePositionTrend
 from ecmc_compact_layout import BoundedTabWidget
 from ecmc_encoder_homing_panel import EncoderHomingPanel
 from ecmc_encoder_overview import EncoderOverview
@@ -220,7 +220,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.setSpacing(2)
         native = self.interface.currentData() == "native"
         editable = NATIVE_EDIT if native else MOTOR_EDIT
-        self._overview = AxisPositionBar(native,self._stage_target,self._edit_graph_limit)
+        self._overview = CompactAxisPositionBar(native,self._stage_target,self._edit_graph_limit)
         self._status_icons = []
         self._msta_icons = []
         overview_row = QtWidgets.QHBoxLayout()
@@ -269,7 +269,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._live_trend = LivePositionTrend(native)
         overview_layout.addWidget(self._live_trend)
         overview_layout.addWidget(self._overview)
-        self._overview.setVisible(False)
         layout.addWidget(overview_card)
         command = QtWidgets.QWidget()
         command_grid = QtWidgets.QGridLayout(command)
@@ -1205,10 +1204,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
         self._overview.set_values(samples)
-        low,high=(samples.get(k) for k in (("-CfgDLLM","-CfgDHLM") if self.interface.currentData()=="native" else (".LLM",".HLM")))
-        try: valid_range=math.isfinite(float(low)) and math.isfinite(float(high)) and float(high)>float(low)
-        except (TypeError,ValueError): valid_range=False
-        self._overview.setVisible(valid_range)
         self._live_trend.append(samples)
         for suffix,label in self._controller_live.items():
             text=format_axis_value(samples.get(suffix),self._precision)
