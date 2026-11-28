@@ -20,14 +20,17 @@ class ControllerDiagram(QtWidgets.QWidget):
     """Compact conceptual position-feedback diagram; not a drive-mode model."""
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(100)
+        self.setFixedHeight(104)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
         self.setMinimumWidth(250)
         self.setToolTip("Conceptual position feedback. Actual drive mode, feedforward, inner loops and limits are shown in the Controller App.")
 
     def paintEvent(self,event):
         p=QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        p.scale(self.width()/360.0,self.height()/100.0)
+        scale=min(self.width()/360.0,self.height()/100.0,1.0)
+        p.translate((self.width()-360*scale)/2,(self.height()-100*scale)/2)
+        p.scale(scale,scale)
         fg=self.palette().color(QtGui.QPalette.Text)
         p.setPen(QtGui.QPen(fg,1.2))
         def line(x,y,a,b):
@@ -351,14 +354,20 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.jog_speed.textEdited.connect(lambda *_:self._draft_dirty.add("jog_speed"))
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
+        self.detail_tabs.setMinimumHeight(220)
         layout.addWidget(self.detail_tabs,1)
         pages={}
         for title in (("Motion","Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Motion","Limits","Diagnostics")):
             page=QtWidgets.QWidget()
             page_layout=QtWidgets.QVBoxLayout(page)
             page_layout.setContentsMargins(2,2,2,2)
+            page_layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
             pages[title]=page_layout
-            self.detail_tabs.addTab(page,title)
+            page_scroll=QtWidgets.QScrollArea()
+            page_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+            page_scroll.setWidgetResizable(True)
+            page_scroll.setWidget(page)
+            self.detail_tabs.addTab(page_scroll,title)
         from ecmc_axis_readiness_panel import AxisReadiness
         self._readiness=AxisReadiness(self.base,native,None if self.demo else self.on_plot)
         self.detail_tabs.addTab(self._readiness,"Readiness")
@@ -366,6 +375,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._encoder_overview=EncoderOverview(self.base,demo=self.demo,on_plot=self.on_plot,on_select=self._select_encoder_mode)
             pages["Encoders"].addWidget(self._encoder_overview)
         for index,(group,rows) in enumerate(axis_signals(self.base,self.interface.currentData())):
+            if group=="Controller":
+                pages["Controller"].addWidget(self._build_controller_page(rows))
+                continue
             box = QtWidgets.QGroupBox(group)
             grid = QtWidgets.QGridLayout(box)
             grid.setContentsMargins(4,2,4,2)
@@ -430,38 +442,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 grid.setColumnStretch(2,1)
             elif compact:
                 grid.setColumnStretch(3,1)
-            if group == "Controller":
-                # Reuse the existing editable gain widgets and protected write path.
-                for widget in self._labels.values():
-                    if widget.parent() is box:
-                        grid.removeWidget(widget)
-                for i in reversed(range(grid.count())):
-                    item=grid.takeAt(i)
-                    w=item.widget()
-                    if w is not None and w not in self._labels.values(): w.deleteLater()
-                diagram=ControllerDiagram()
-                grid.addWidget(diagram,0,0,1,4)
-                for col,(caption,suffix) in enumerate((("Setpoint","-PosSet"),("Actual","-PosAct"),("Following error","-PosErr"))):
-                    grid.addWidget(QtWidgets.QLabel(caption),1,col)
-                    value=QtWidgets.QLabel("—")
-                    value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-                    value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
-                    grid.addWidget(value,2,col)
-                    self._controller_live[suffix]=value
-                for col,(caption,suffix) in enumerate((("P · Kp","-Ctrl-Kp"),("I · Ki","-Ctrl-Ki"),("D · Kd","-Ctrl-Kd"))):
-                    grid.addWidget(QtWidgets.QLabel(caption),3,col)
-                    grid.addWidget(self._labels[self.base+suffix],4,col)
-                actions_row=QtWidgets.QHBoxLayout()
-                if self._controller_action:
-                    launch=QtWidgets.QPushButton("Open Controller App")
-                    launch.clicked.connect(lambda checked=False:self._controller_action())
-                    actions_row.addWidget(launch)
-                if self.on_plot:
-                    trend=QtWidgets.QPushButton("Trend signals")
-                    trend.clicked.connect(lambda checked=False:self.on_plot([self.base+s for s in ("-PosSet","-PosAct","-PosErr","-VelAct")],demo_value=self._demo_value if self.demo else None))
-                    actions_row.addWidget(trend)
-                actions_row.addStretch()
-                grid.addLayout(actions_row,5,0,1,4)
             if group == "Homing":
                 home_row=QtWidgets.QHBoxLayout()
                 self.home_selector=QtWidgets.QComboBox()
@@ -510,6 +490,56 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.scroll.setWidget(root)
         self._update_controls()
         self._start()
+
+    def _build_controller_page(self,rows):
+        box=QtWidgets.QWidget()
+        layout=QtWidgets.QVBoxLayout(box)
+        layout.setContentsMargins(3,2,3,2)
+        layout.setSpacing(4)
+        layout.addWidget(ControllerDiagram())
+        values=QtWidgets.QGridLayout()
+        values.setContentsMargins(0,0,0,0)
+        values.setSpacing(3)
+        for col,(caption,suffix) in enumerate((("Setpoint","-PosSet"),("Actual","-PosAct"),("Following error","-PosErr"))):
+            values.addWidget(QtWidgets.QLabel(caption),0,col)
+            value=QtWidgets.QLabel("—")
+            value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
+            values.addWidget(value,1,col)
+            values.setColumnStretch(col,1)
+            self._controller_live[suffix]=value
+        layout.addLayout(values)
+        gains=QtWidgets.QGridLayout()
+        gains.setContentsMargins(0,0,0,0)
+        gains.setSpacing(3)
+        captions={"Kp":"P · Kp","Ki":"I · Ki","Kd":"D · Kd"}
+        for col,(caption,pv) in enumerate(rows):
+            gains.addWidget(QtWidgets.QLabel(captions.get(caption,caption)),0,col)
+            value=SignalValue("—",lambda pv=pv:self._edit(pv))
+            value.setAlignment(QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter)
+            value.setToolTip(pv)
+            value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            value.customContextMenuRequested.connect(lambda pos,w=value,pv=pv:self._menu(w,pos,pv))
+            self._labels[pv]=value
+            self._edit_widgets[pv]=value
+            gains.addWidget(value,1,col)
+            gains.setColumnStretch(col,1)
+        layout.addLayout(gains)
+        actions=QtWidgets.QHBoxLayout()
+        launch=QtWidgets.QPushButton("Open Controller App")
+        launch.setEnabled(self._controller_action is not None and not self.demo)
+        if self._controller_action is not None and not self.demo:
+            launch.clicked.connect(lambda checked=False:self._controller_action())
+        else:
+            launch.setToolTip("Controller App is unavailable in demo mode or without a navigator launcher.")
+        actions.addWidget(launch)
+        if self.on_plot:
+            trend=QtWidgets.QPushButton("Trend signals")
+            trend.clicked.connect(lambda checked=False:self.on_plot([self.base+s for s in ("-PosSet","-PosAct","-PosErr","-VelAct")],demo_value=self._demo_value if self.demo else None))
+            actions.addWidget(trend)
+        actions.addStretch()
+        layout.addLayout(actions)
+        return box
 
     def _update_controls(self,*_):
         armed = self.arm.isChecked() and self.isVisible() and not self._writes and self._enum_task is None and not self._closed and self._jog_native is None and not self._jog_stops
