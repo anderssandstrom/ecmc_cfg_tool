@@ -520,7 +520,7 @@ class HardwarePanel(QtWidgets.QWidget):
         kind = re.sub(r"\d+$", "", title)
         number = title[len(kind):]
         display = {'Drv':'Drive', 'Enc':'Encoder', 'Tp':'Touch probe', 'AI':'Analog input', 'AO':'Analog output'}.get(kind)
-        heading = (display if compact_title else f'{display} {number}') if display else ('Channel' if compact_title else 'Channel '+number) if kind=='CH' else title
+        heading = (display if compact_title else f'{display} {number}') if display else ('Channel' if compact_title else 'Channel '+number) if kind in ('CH','Ch') else title
         card = QtWidgets.QGroupBox(heading)
         card.setMaximumWidth(540)
         outer = QtWidgets.QVBoxLayout(card)
@@ -576,11 +576,15 @@ class HardwarePanel(QtWidgets.QWidget):
                 actions.addWidget(button)
             outer.addLayout(actions)
         detail = [r for r in detail if self.writable.get(r[1]) != 'caMessageButton']
+        if kind=="CH":
+            order={"ArrIn":0,"ArrOut":1,"Cmd":2,"Stat":3,"Stat_":3,"StatIA":4,"StatRR":5,"StatTA":6}
+            detail.sort(key=lambda row:(order.get(row[2],10 if row[2].endswith("Alrm") else 8),row[2]))
         if detail:
             form = QtWidgets.QGridLayout()
             form.setVerticalSpacing(2)
             for row, (name, pv, short) in enumerate(detail):
-                key = QtWidgets.QLabel(signal_caption(short))
+                captions={"ArrIn":"Rx buffer","ArrOut":"Tx buffer","BFAlrm":"Buffer full","FrmAlrm":"Framing error","OvrrunAlrm":"Overrun","PrtyAlrm":"Parity error","Cmd":"Command","Stat_":"Status","Stat":"Status"} if kind=="CH" else {}
+                key = QtWidgets.QLabel(captions.get(short,signal_caption(short)))
                 self._bind(key, pv)
                 form.addWidget(key, row, 0)
                 form.addWidget(self._value_widget(name, pv), row, 1)
@@ -791,9 +795,10 @@ class HardwarePanel(QtWidgets.QWidget):
             if io:
                 digital[io[1]].append((name, pv, int(io[2]), io[3]))
                 continue
-            m = re.fullmatch(r"(Drv|Enc|Tp|AI|AO|BI|BO|CH)(\d+)(?:-?(.*))", name)
+            m = re.fullmatch(r"(Drv|Enc|Tp|AI|AO|BI|BO|CH|Ch)(\d+)(?:-?(.*))", name)
             if m:
                 kind, number, suffix = m.groups()
+                kind="CH" if kind in ("CH","Ch") else kind
                 channels.setdefault(int(number), {}).setdefault(kind + number, []).append((name, pv, suffix or "Value"))
             else:
                 other.append((name, pv, name))
@@ -1000,7 +1005,7 @@ class HardwarePanel(QtWidgets.QWidget):
                 column = QtWidgets.QVBoxLayout(page)
                 groups = {}
                 for name, pv in pairs:
-                    match = re.fullmatch(r"(Drv|Enc|Tp|AI|AO|BI|BO|CH)(\d+)(?:-?(.*))", name)
+                    match = re.fullmatch(r"(Drv|Enc|Tp|AI|AO|BI|BO|CH|Ch)(\d+)(?:-?(.*))", name)
                     group = match[1] + match[2] if match else "Other signals"
                     short = match[3] or "Value" if match else name
                     groups.setdefault(group, []).append((name, pv, short))
