@@ -1259,6 +1259,7 @@ class DaqWindow(QtWidgets.QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._pending_refresh=True
         self._refresh_views()
 
     def closeEvent(self, event):
@@ -2012,6 +2013,10 @@ class DaqWindow(QtWidgets.QMainWindow):
         if self._capture_active and self._trigger_deadline is not None and time.monotonic()>=self._trigger_deadline:
             self._trigger_deadline=None
             self.stop_capture()
+            return
+        # Acquisition and trigger deadlines remain active independently of drawing.
+        if not self.isVisible():
+            self._pending_refresh=True
             return
         if not self._pending_refresh and self._capture_active:
             self._update_capture_status()
