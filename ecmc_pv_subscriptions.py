@@ -11,7 +11,7 @@ class Subscription:
     def __init__(self, pool, name, token):
         self.pool, self.name, self.token = pool, name, token
     def snapshot(self):
-        return self.pool.snapshot(self.name)
+        return self.pool.snapshot(self.name, self.token)
     def close(self):
         self.pool.release(self.name, self.token)
     disconnect = close
@@ -59,7 +59,7 @@ class SubscriptionPool:
 
     def _event(self, name, entry, value=None, severity=None, timestamp=None, **kw):
         with self.lock:
-            if self.entries.get(name) is not entry:
+            if self.entries.get(name) is not entry or not entry['connected']:
                 return
             self.event_count += 1
             entry.update(value=value, severity=severity, timestamp=timestamp,
@@ -76,16 +76,18 @@ class SubscriptionPool:
                 return
             entry['connected'] = bool(conn)
             if not conn:
-                entry.update(value=None, severity=None, received=None)
+                entry.update(value=None, severity=None, timestamp=None, received=None)
             callbacks = [pair[1] for pair in entry['users'].values()]
         for callback in callbacks:
             if callback:
                 try: callback(pvname=name, conn=conn)
                 except Exception: pass
 
-    def snapshot(self, name):
+    def snapshot(self, name, token=None):
         with self.lock:
             e = self.entries.get(name, {})
+            if token is not None and token not in e.get('users', {}):
+                e = {}
             return {key:e.get(key) for key in ('connected','value','severity','timestamp','received')}
 
     def diagnostics(self):
@@ -107,8 +109,10 @@ class SubscriptionPool:
             del self.entries[name]
             pv = e['pv']
         if pv is not None:
-            pv.clear_callbacks()
-            pv.disconnect()
+            try:
+                pv.clear_callbacks()
+            finally:
+                pv.disconnect()
 
 
 shared_subscriptions = SubscriptionPool()
