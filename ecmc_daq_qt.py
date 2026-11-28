@@ -83,6 +83,41 @@ def motion_sample_metrics(samples):
     return result
 
 
+def phase_error_metrics(velocity, error):
+    """Classify sampled following error by changes in commanded speed."""
+    from bisect import bisect_left
+    v,e=_sanitize_samples(velocity),_sanitize_samples(error)
+    if len(v)<5 or len(e)<3:
+        raise ValueError("Capture commanded velocity and following error.")
+    peak=max(abs(x) for _,x in v)
+    if peak<=0:
+        raise ValueError("No commanded motion in selected range.")
+    dt=_median([y[0]-x[0] for x,y in zip(v,v[1:])])
+    times=[t for t,_ in v]
+    buckets={k:[] for k in ("Standstill","Acceleration","Constant speed","Deceleration")}
+    for t,err in e:
+        i=bisect_left(times,t)
+        if i==0 or i>=len(v)-1:
+            continue
+        t0,u=v[i-1]
+        t1,w=v[i+1]
+        if t1-t0>5*dt:
+            continue
+        speed=abs(v[i][1])
+        slope=(abs(w)-abs(u))/(t1-t0)
+        if max(abs(u),speed,abs(w))<=peak*.01:
+            phase="Standstill"
+        elif slope>peak*.02/dt:
+            phase="Acceleration"
+        elif slope< -peak*.02/dt:
+            phase="Deceleration"
+        else:
+            phase="Constant speed"
+        buckets[phase].append(err)
+    return {k:{"count":len(x),"rms":math.sqrt(math.fsum(a*a for a in x)/len(x)),
+               "peak":max(abs(a) for a in x)} for k,x in buckets.items() if x}
+
+
 def move_response_metrics(command, actual, tolerance=None):
     """One selected point-to-point move; final command must remain constant."""
     c,a=_sanitize_samples(command),_sanitize_samples(actual)
@@ -1014,7 +1049,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         signal_actions.addWidget(remove_btn)
         signal_actions.addWidget(clear_pvs_btn)
         self.derive_btn=QtWidgets.QToolButton()
-        self.derive_btn.setText("Derive")
+        self.derive_btn.setText("Analyze")
         self.derive_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         derive_menu=QtWidgets.QMenu(self.derive_btn)
         for label,key in (("Difference A − kB − offset","difference"),("Velocity (d/dt)","velocity"),("Acceleration (d²/dt²)","acceleration")):
@@ -1023,6 +1058,8 @@ class DaqWindow(QtWidgets.QMainWindow):
         derive_menu.addSeparator()
         response=derive_menu.addAction("Move response…")
         response.triggered.connect(self._show_move_response)
+        phase=derive_menu.addAction("Following error by phase…")
+        phase.triggered.connect(self._show_phase_error)
         self.derive_btn.setMenu(derive_menu)
         signal_actions.addWidget(self.derive_btn)
         left_layout.addLayout(signal_actions)
@@ -1492,6 +1529,59 @@ class DaqWindow(QtWidgets.QMainWindow):
         if log:
             self._log(f"Added PV: {name}")
         self._refresh_views()
+
+    def _show_phase_error(self):
+        if self._capture_active or self._capture_start_ts is None:
+            return
+        names=[n for n in self._selected_pvs() if len(self._samples_by_pv.get(n,[]))>=5]
+        if len(names)<2:
+            QtWidgets.QMessageBox.information(self,"Following error","Capture commanded velocity or position and following error first.")
+            return
+        dialog=QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Following error by motion phase")
+        form=QtWidgets.QFormLayout(dialog)
+        command,error=QtWidgets.QComboBox(),QtWidgets.QComboBox()
+        for combo in (command,error): combo.addItems(names)
+        index=next((i for i,n in enumerate(names) if n.endswith("-VelSet")),None)
+        pos=next((i for i,n in enumerate(names) if n.endswith("-PosSet")),None)
+        command.setCurrentIndex(index if index is not None else pos if pos is not None else 0)
+        error.setCurrentIndex(next((i for i,n in enumerate(names) if n.endswith("-PosErr")),1))
+        position=QtWidgets.QCheckBox("Command is position (derive velocity)")
+        position.setChecked(index is None and pos is not None)
+        form.addRow("Command",command)
+        form.addRow(position)
+        form.addRow("Following error",error)
+        result=QtWidgets.QTableWidget(4,4)
+        result.setHorizontalHeaderLabels(["Phase","Samples","RMS","Peak abs."])
+        result.verticalHeader().hide()
+        result.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        result.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
+        form.addRow(result)
+        note=QtWidgets.QLabel()
+        note.setWordWrap(True)
+        form.addRow(note)
+        run=QtWidgets.QPushButton("Analyze")
+        form.addRow(run)
+        def analyze():
+            result.clearContents()
+            def rows(name):
+                return _slice_samples_by_relative_time(self._samples_by_pv.get(name,[]),self._capture_start_ts,self._analysis_start_s,self._analysis_end_s)
+            try:
+                if command.currentText()==error.currentText():
+                    raise ValueError("Select different signals.")
+                v=rows(command.currentText())
+                if position.isChecked(): v=derive_motion_signal(v,"velocity")
+                metrics=phase_error_metrics(v,rows(error.currentText()))
+                for i,k in enumerate(("Standstill","Acceleration","Constant speed","Deceleration")):
+                    m=metrics.get(k)
+                    for j,value in enumerate((k,str(m["count"]) if m else "0",f"{m['rms']:.6g}" if m else "—",f"{m['peak']:.6g}" if m else "—")):
+                        result.setItem(i,j,QtWidgets.QTableWidgetItem(value))
+                note.setText("Estimated phases from commanded speed; event-based statistics, not time-weighted.")
+            except ValueError as exc:
+                note.setText(str(exc))
+        run.clicked.connect(analyze)
+        analyze()
+        (getattr(dialog,"exec",None) or dialog.exec_)()
 
     def _show_move_response(self):
         if self._capture_active or self._capture_start_ts is None:
