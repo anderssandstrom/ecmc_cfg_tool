@@ -261,7 +261,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         overview_layout.addWidget(self.position_summary)
         overview_layout.addLayout(overview_row)
         overview_layout.addWidget(self._overview)
-        layout.addWidget(overview_card)
+        overview_card.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        layout.addWidget(overview_card,0)
         command = QtWidgets.QWidget()
         command_grid = QtWidgets.QGridLayout(command)
         command_grid.setContentsMargins(0,0,0,0)
@@ -292,10 +293,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_target,0,1)
         command_grid.addWidget(self.move_velocity,0,2)
         command_grid.addWidget(self.move_button,0,3)
-        command_grid.setColumnStretch(4,1)
+        command_grid.setColumnStretch(7,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
-        command_grid.addWidget(QtWidgets.QLabel("Target / distance"),1,1)
-        command_grid.addWidget(QtWidgets.QLabel("Velocity"),1,2)
+        self.move_velocity.setToolTip("Target velocity")
+        self.move_target.setAccessibleName("Target position or distance")
+        self.move_velocity.setAccessibleName("Target velocity")
         overview_layout.addWidget(command)
         advanced=QtWidgets.QWidget()
         advanced_layout=QtWidgets.QVBoxLayout(advanced)
@@ -303,13 +305,16 @@ class AxisExpertPanel(QtWidgets.QWidget):
         advanced_layout.setSpacing(2)
         action_row = QtWidgets.QHBoxLayout()
         action_row.setSpacing(4)
+        tweak_row = QtWidgets.QHBoxLayout()
+        tweak_row.setSpacing(2)
+        tweak_row.addWidget(QtWidgets.QLabel("Tweak"))
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
         self.enable_button.setToolTip(self.base+("-EnaCmd-RB" if native else ".CNEN"))
         command_grid.addWidget(QtWidgets.QLabel("Drive"),0,4)
         command_grid.addWidget(self.enable_button,0,5)
         command_grid.setColumnStretch(4,0)
-        command_grid.setColumnStretch(6,1)
+        command_grid.setColumnStretch(7,1)
         self._shortcut_readbacks={}
         available = {caption:(suffix,values) for caption,suffix,values in
                      (NATIVE_ACTIONS if native else MOTOR_ACTIONS)}
@@ -338,12 +343,17 @@ class AxisExpertPanel(QtWidgets.QWidget):
             else:
                 button.setEnabled(False)
                 button.setToolTip(caption+" unavailable in this interface")
-            if caption=="Reset error":
+            if caption.startswith("Tweak"):
+                button.setText("◀" if caption == "Tweak −" else "▶")
+                tweak_row.addWidget(button)
+            elif caption=="Reset error":
                 command_grid.addWidget(button,0,6)
                 command_grid.setColumnStretch(6,0)
                 command_grid.setColumnStretch(7,1)
             else:
                 action_row.addWidget(button)
+        tweak_row.addStretch(1)
+        command_grid.addLayout(tweak_row,0,7)
         action_row.addStretch()
         advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
@@ -368,7 +378,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         jog_row.addStretch()
         advanced_layout.addLayout(jog_row)
         more=QtWidgets.QToolButton()
-        more.setText("Jog / Tweak / Home")
+        more.setText("Jog / Home")
         more.setCheckable(True)
         more.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         more.setArrowType(QtCore.Qt.RightArrow)
@@ -385,6 +395,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
         self.detail_tabs.setMinimumHeight(90)
+        self.detail_tabs.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         layout.addWidget(self.detail_tabs,1)
         pages={}
         for title in (("Motion","Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Motion","Limits","Diagnostics")):
