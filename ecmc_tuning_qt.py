@@ -141,7 +141,7 @@ class Trend(QtWidgets.QWidget):
 
 
 class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
-    sample = QtCore.Signal(str,float,object) if hasattr(QtCore,'Signal') else QtCore.pyqtSignal(str,float,object)
+    sample = QtCore.Signal(str,float,object,int) if hasattr(QtCore,'Signal') else QtCore.pyqtSignal(str,float,object,int)
 
     def __init__(self,parent,client,base,demo=False,read_config=None,read_lag=None,read_jerk=None,write_jerk=None,read_auto_enable=None):
         super().__init__(parent)
@@ -177,11 +177,13 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.pvs={}
         self._daq_windows=[]
         self.latest={}
+        self._monitor_generation=0
+        self._monitor_running=False
         self.points=[]
         self.sim_pos=0.
         self.sim_target=0.
         self.last_tick=time.monotonic()
-        self.sample.connect(self._sample)
+        self.sample.connect(self._queued_sample)
         layout=QtWidgets.QVBoxLayout(self)
         controls=QtWidgets.QGridLayout()
         self.inputs={}
@@ -305,27 +307,70 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.traj_type=1
             self.jerk_edit.setText('50')
             self.jerk_edit.setEnabled(True)
-        else:
-            self._connect()
-        self.timer.start()
+        # Passive monitors start when the dialog becomes visible.
 
     def _history(self,value):
         self.position.history=self.error.history=value
 
     def _connect(self):
+        if self.demo or self._monitor_running:
+            return
         ep=getattr(self.client,'_epics',None)
         if ep is None:
             self.status.setText('Tuning popup requires pyepics for CA monitors')
             self.start_btn.setEnabled(False)
             return
+        self._monitor_generation+=1
+        generation=self._monitor_generation
+        self._monitor_running=True
         # Keep all graph samples, not just the most recent value at repaint.
         for key,suffix in NATIVE_PV_SUFFIXES.items():
             def cb(pvname=None,value=None,severity=None,_key=key,**kw):
-                self.sample.emit(_key,time.monotonic(),numeric_readback(value,severity))
+                self.sample.emit(_key,time.monotonic(),numeric_readback(value,severity),generation)
             try:
                 self.pvs[key]=ep.PV(self.base+'-'+suffix,auto_monitor=True,callback=cb)
             except Exception:
                 pass
+
+    def _queued_sample(self,key,stamp,value,generation):
+        if self._monitor_running and generation==self._monitor_generation:
+            self._sample(key,stamp,value)
+
+    def _pause_idle_monitoring(self):
+        if self.active or self.stop_pending:
+            return
+        self.timer.stop()
+        self._monitor_generation+=1
+        self._monitor_running=False
+        for pv in self.pvs.values():
+            try:
+                pv.clear_callbacks()
+                pv.disconnect()
+            except Exception:
+                pass
+        self.pvs.clear()
+        self.latest.clear()
+        self.start_btn.setEnabled(False)
+        self.enable_btn.setEnabled(False)
+        self.status.setText('Monitoring paused')
+        now=time.monotonic()
+        for trend in (self.position,self.error):
+            for key in trend.samples:
+                trend.append(key,now,None)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if not self.timer.isActive():
+            self.last_tick=time.monotonic()
+            self._connect()
+            self.timer.start()
+            if not self.active and not self.stop_pending:
+                self.start_btn.setEnabled(self.demo or bool(self.pvs))
+                self.status.setText('Ready' if self.demo else 'Waiting for native readbacks')
+
+    def hideEvent(self,event):
+        self._pause_idle_monitoring()
+        super().hideEvent(event)
 
     def _sample(self,key,stamp,value):
         self.latest[key]=value
@@ -653,6 +698,9 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.start_btn.setEnabled(True)
 
     def _tick(self):
+        if not self.isVisible() and not self.active and not self.stop_pending:
+            self._pause_idle_monitoring()
+            return
         now=time.monotonic()
         mode=self._mode()
         self.mode_label.setText('Mode: '+('auto execute' if mode==1 else 'execute required' if mode==0 else 'unknown'))
@@ -731,6 +779,8 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 self.status.setText('Waiting for STOP confirmation before closing')
                 return
         self.timer.stop()
+        self._monitor_generation+=1
+        self._monitor_running=False
         for pv in self.pvs.values():
             try:
                 pv.clear_callbacks()
@@ -738,4 +788,5 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             except Exception:
                 pass
         self.pvs.clear()
+        self.latest.clear()
         super().closeEvent(event)
