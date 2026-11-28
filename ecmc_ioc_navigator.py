@@ -1000,8 +1000,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         except Exception as ex:
             QtWidgets.QMessageBox.critical(self, "Launch failed", str(ex))
 
-    def _open_script(self, script_name, object_id):
-        self._spawn(script_command(script_name, self._prefix(), object_id, app_dir=self.app_dir), self.app_dir)
+    def _open_script(self, script_name, object_id, prefix=None):
+        self._spawn(script_command(script_name, prefix or self._prefix(), object_id, app_dir=self.app_dir), self.app_dir)
 
     def _open_script_no_object(self, script_name):
         self._spawn(script_command(script_name, self._prefix(), app_dir=self.app_dir), self.app_dir)
@@ -1108,9 +1108,9 @@ class IocNavigator(QtWidgets.QMainWindow):
             return
         self._open_script("start_mtn.sh", data["id"])
 
-    def _open_axis_config(self, data, separate=False):
+    def _open_axis_config(self, data, separate=False, prefix=None):
+        prefix = prefix or self._snapshot.get("prefix") or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
-            prefix = self._prefix()
             axis_id = str(data.get("id", ""))
             try:
                 window = AxisYamlConfigWindow(
@@ -1133,11 +1133,11 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
             self._add_tool_tab(window, f"Axis {axis_id}")
             return
-        self._open_script("start_axis.sh", data["id"])
+        self._open_script("start_axis.sh", data["id"], prefix=prefix)
 
-    def _open_controller(self, data, separate=False):
+    def _open_controller(self, data, separate=False, prefix=None):
+        prefix = prefix or self._snapshot.get("prefix") or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
-            prefix = self._prefix()
             axis_id = str(data.get("id", ""))
             try:
                 window = CntrlWindow(
@@ -1158,7 +1158,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
             self._add_tool_tab(window, f"Controller {axis_id}")
             return
-        self._open_script("start_cntrl.sh", data["id"])
+        self._open_script("start_cntrl.sh", data["id"], prefix=prefix)
 
     def _open_iso230(self, data, separate=False):
         if self.embed_tools_check.isChecked() and not separate:
@@ -1300,17 +1300,20 @@ class IocNavigator(QtWidgets.QMainWindow):
         if not base:
             self.statusBar().showMessage("No axis PV base discovered.", 5000)
             return
-        key = (base, self._demo)
+        prefix=self._snapshot.get("prefix") or self._prefix()
+        master=self._snapshot.get("master","0")
+        data=dict(data)
+        key = (prefix, base, self._demo)
         for index in range(self.tabs.count()):
             panel = self.tabs.widget(index)
             if getattr(panel,"_axis_expert_key",None) == key:
                 panel.interface.setCurrentIndex(1 if interface == "motor" else 0)
                 self.tabs.setCurrentIndex(index)
                 return
-        actions = [("Hardware",lambda: self._open_axis_hardware(data))]
+        actions = [("Hardware",lambda: self._open_axis_hardware(data,prefix=prefix,master=master))]
         if not self._demo:
-            actions.extend([("Controller",lambda: self._open_controller(data)),
-                            ("Axis config",lambda: self._open_axis_config(data))])
+            actions.extend([("Controller",lambda: self._open_controller(data,prefix=prefix)),
+                            ("Axis config",lambda: self._open_axis_config(data,prefix=prefix))])
         panel = AxisExpertPanel(base,data["id"],demo=self._demo,on_plot=self._open_hardware_trend,
                                 actions=actions,interface=interface)
         panel._axis_expert_key = key
@@ -1331,16 +1334,17 @@ class IocNavigator(QtWidgets.QMainWindow):
             for directory in panel_directories(self.caqtdm_override)) else "motorx_all.ui"
         self._caqtdm(panel, macro)
 
-    def _open_axis_hardware(self, data):
-        prefix = self._snapshot.get("prefix") or self._prefix()
+    def _open_axis_hardware(self, data, prefix=None, master=None):
+        prefix = prefix or self._snapshot.get("prefix") or self._prefix()
+        master = self._snapshot.get("master","0") if master is None else master
         motor = data.get("motor")
         if not motor:
             self.statusBar().showMessage("This axis has no motor PV prefix.", 5000)
             return
         if self._demo:
-            self._show_axis_hardware(prefix, motor, data.get("hardware_links", []))
+            self._show_axis_hardware(prefix, motor, data.get("hardware_links", []),master=master)
             return
-        task = AxisHardwareTask(prefix, motor, self._snapshot.get("master", "0"), self.timeout)
+        task = AxisHardwareTask(prefix, motor, master, self.timeout)
         self._tasks.add(task)
         self.statusBar().showMessage(f"Reading hardware links for {motor}…")
 
@@ -1350,12 +1354,12 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self.statusBar().showMessage(f"Could not read hardware links for {motor}.", 5000)
                 QtWidgets.QMessageBox.warning(self, "Axis hardware lookup failed", error)
                 return
-            self._show_axis_hardware(prefix, motor, hardware)
+            self._show_axis_hardware(prefix, motor, hardware,master=master)
 
         task.signals.finished.connect(done)
         self.thread_pool.start(task)
 
-    def _show_axis_hardware(self, prefix, motor, hardware):
+    def _show_axis_hardware(self, prefix, motor, hardware,master="0"):
         if not hardware:
             self.statusBar().showMessage(f"No EtherCAT hardware links found for {motor}.", 5000)
             return
@@ -1368,7 +1372,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self.tabs.setCurrentIndex(index)
                 return
         from ecmc_axis_hardware_panel import AxisHardwarePanel
-        panel=AxisHardwarePanel(prefix,self._snapshot.get("master","0"),hardware,
+        panel=AxisHardwarePanel(prefix,master,hardware,
                                 timeout=self.timeout,demo=self._demo,on_plot=self._open_hardware_trend)
         panel._axis_hardware_key=key
         self._add_tool_tab(panel,f"{motor} Hardware")
