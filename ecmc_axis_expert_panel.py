@@ -1041,20 +1041,34 @@ class AxisExpertPanel(QtWidgets.QWidget):
                   ".CNEN":1,".MSTA":0x4102,".HLM":50,".LLM":-50,".TWV":0.1}
         return values.get(suffix,0)
 
+    def _monitor_scope(self):
+        native=self.interface.currentData()=="native"
+        core=("-PosAct","-PosSet","-TgtPosCmd","-TgtVelCmd","-VelAct","-PosErr","-TgtPosCmd.EGU","-EnaAct","-EnaCmd-RB","-Homed","-Moving","-AtTarget","-InRT","-ErrId","-WrnId","-MsgTxt","-IlockTxt","-Blocked","-SumIlockFwd","-SumIlockBwd","-LimFwd","-LimBwd","-SftLimFwdIlock","-SftLimBwdIlock","-SftLimFwdEna-RB","-SftLimBwdEna-RB","-CfgDLLM","-CfgDHLM","-HomeSwitch","-Busy") if native else (".RBV",".VAL",".VELO",".EGU",".CNEN",".DMOV",".MSTA",".LVIO",".HLS",".LLS",".LLM",".HLM")
+        wanted={self.base+s for s in core}
+        wanted.update(pv for pv,w in self._labels.items() if w.isVisible())
+        wanted.update(self.base+s for b,s in self._shortcut_readbacks.items() if b.isVisible())
+        tab=self.detail_tabs.tabText(self.detail_tabs.currentIndex())
+        if tab in ("Encoders","Homing"):
+            wanted.update(self.base+s for s in ("-EncCnt","-SetEncIdCmd-RB","-EncMode-RB","-movHomCmd","-SeqState"))
+        if tab=="Readiness":
+            from ecmc_axis_readiness import diagnose
+            wanted.update(self.base+k for row in diagnose({},native) for k in row[3])
+        return wanted & (set(self._labels)|{self.base+s for s in self._shortcut_readbacks.values()})
+
+    def _sync_monitor_scope(self):
+        wanted=self._monitor_scope()
+        if not self.demo:
+            from ecmc_pv_subscriptions import shared_subscriptions
+            for name in set(self._pvs)-wanted:
+                self._pvs.pop(name).close()
+            for name in wanted-set(self._pvs):
+                try: self._pvs[name]=shared_subscriptions.acquire(name)
+                except Exception: pass
+        return wanted
+
     def _start(self):
         if self._closed or not self.isVisible() or self.timer.isActive():
             return
-        if not self.demo:
-            try:
-                import epics
-                for pv in set(self._labels) | {self.base+s for s in self._shortcut_readbacks.values()}:
-                    try:
-                        self._pvs[pv] = epics.PV(pv,auto_monitor=True)
-                    except Exception:
-                        pass
-            except ImportError:
-                self.status.setText("Channel Access unavailable")
-                return
         self.timer.start()
         self._tick()
 
@@ -1106,19 +1120,20 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._overrides.update({"-PosAct":x.position,"-PosSet":x.position,"-VelAct":x.velocity,
                 "-PosErr":0,"-Busy":int(x.active),"-Moving":int(x.active),"-AtTarget":int(not x.active),
                 ".RBV":m.position,".DMOV":int(not m.active),".MSTA":0x4100 | (0x400 if m.active else 2)})
+        wanted=self._sync_monitor_scope()
         count = 0
         samples = {}
         for name,label in self._labels.items():
             value = None
-            if self.demo:
-                value = self._demo_value(name)
-            else:
-                pv = self._pvs.get(name)
-                try:
-                    if pv is not None and pv.connected and pv.severity != 3:
-                        value = pv.get(use_monitor=True,timeout=0.001)
-                except Exception:
-                    pass
+            if name in wanted:
+                if self.demo:
+                    value = self._demo_value(name)
+                else:
+                    lease=self._pvs.get(name)
+                    if lease is not None:
+                        snap=lease.snapshot()
+                        if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
+                            value=snap.get("value")
             samples[name[len(self.base):]] = value
             count += value is not None
             if isinstance(label,(BooleanValue,BooleanStatus)):
@@ -1149,8 +1164,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if not self.demo:
                 try:
                     pv=self._pvs.get(self.base+suffix)
-                    if pv is not None and pv.connected and pv.severity!=3:
-                        value=pv.get(use_monitor=True,timeout=.001)
+                    if pv is not None:
+                        snap=pv.snapshot()
+                        if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
+                            value=snap.get("value")
                 except Exception: pass
             style="QPushButton:pressed { background-color: #26804b; color: white; }"
             if value==1: style+=" QPushButton { background-color: #26804b; color: white; }"
@@ -1163,7 +1180,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._encoder_homing.set_axis_state(samples.get("-EncCnt"),samples.get("-SetEncIdCmd-RB"))
         if self._encoder_overview is not None:
             self._encoder_overview.set_axis_state(samples.get("-EncCnt"),samples.get("-SetEncIdCmd-RB"),samples.get("-EncMode-RB"),self.arm.isChecked() and not self._writes and self._jog_native is None and not self._jog_stops and all(samples.get(k)==0 for k in ("-EnaAct","-EnaCmd-RB","-Busy","-Moving")))
-        self._readiness.update_samples(samples)
+        if self._readiness.isVisible(): self._readiness.update_samples(samples)
         severity,message=axis_alarm_summary(samples, self.interface.currentData() == 'native')
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
@@ -1183,8 +1200,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         samples.update({"msta:"+label: bit for label,bit in decode_msta(samples.get(".MSTA")).items()})
         for icon in self._status_icons + self._msta_icons:
             icon.set_values(samples)
-        self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{len(self._labels)} signals available")
-        status_style = "color: #26804b;" if count == len(self._labels) else "color: #b7791f;" if count else "color: #c43c3c;"
+        expected=len(wanted & set(self._labels))
+        self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{expected} visible / essential signals")
+        status_style = "color: #26804b;" if count == expected else "color: #b7791f;" if count else "color: #c43c3c;"
         if self.status.styleSheet() != status_style:
             self.status.setStyleSheet(status_style)
 
