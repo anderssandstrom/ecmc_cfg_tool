@@ -254,11 +254,11 @@ class IocNavigator(QtWidgets.QMainWindow):
         health_row = QtWidgets.QHBoxLayout()
         health_row.setSpacing(4)
         self.health_check = QtWidgets.QCheckBox("Live")
-        self.health_check.setToolTip("Monitor IOC and object health")
+        self.health_check.setToolTip("Monitor visible object health. Problems mode scans all objects while enabled.")
         self.health_check.setChecked(True)
         self.health_check.toggled.connect(self._configure_health)
         self.errors_only = QtWidgets.QCheckBox("Problems")
-        self.errors_only.setToolTip("Show only objects with reported problems")
+        self.errors_only.setToolTip("Monitor all discovered objects and show reported problems (more subscriptions).")
         self.errors_only.toggled.connect(self._filter_tree)
         health_row.addWidget(self.health_check)
         health_row.addWidget(self.errors_only)
@@ -568,24 +568,31 @@ class IocNavigator(QtWidgets.QMainWindow):
                 if names:
                     yield item,kind,names
 
+    def _visible_health_scope(self,items):
+        if not self.health_check.isChecked() or not self.isVisible() or not self.tree.isVisible():
+            return set()
+        # Problems mode must also inspect hidden rows or new faults would never appear.
+        if self.errors_only.isChecked():
+            return {name for _,_,names in items for name in names}
+        viewport=self.tree.viewport().rect()
+        return {name for item,_,names in items
+                if not item.isHidden() and item.parent().isExpanded()
+                and viewport.intersects(self.tree.visualItemRect(item))
+                for name in names}
+
+    def _sync_health_scope(self,wanted):
+        if self._demo:
+            return
+        from ecmc_pv_subscriptions import shared_subscriptions
+        for name in set(self._health_pvs)-wanted:
+            try: self._health_pvs.pop(name).close()
+            except Exception: pass
+        for name in wanted-set(self._health_pvs):
+            try: self._health_pvs[name]=shared_subscriptions.acquire(name)
+            except Exception: pass
+
     def _configure_health(self, *_):
         self._disconnect_health()
-        if not self.health_check.isChecked():
-            self._update_health()
-            return
-        if not self._demo:
-            if self._health_client is None:
-                self._health_client=EpicsClient(timeout=self.timeout)
-            ep=getattr(self._health_client,'_epics',None)
-            if ep is not None:
-                for _,_,names in self._health_items():
-                    for name in names:
-                        if name not in self._health_pvs:
-                            try:
-                                from ecmc_pv_subscriptions import shared_subscriptions
-                                self._health_pvs[name]=shared_subscriptions.acquire(name)
-                            except Exception:
-                                pass
         self._update_health()
 
     def _health_value(self,name):
@@ -601,12 +608,17 @@ class IocNavigator(QtWidgets.QMainWindow):
 
     def _update_health(self):
         enabled=self.health_check.isChecked()
+        items=list(self._health_items())
+        wanted=self._visible_health_scope(items)
+        self._sync_health_scope(wanted)
         from ecmc_event_history import EventHistory
         if not hasattr(self,'_event_history'): self._event_history=EventHistory()
         self._health_values={}
-        for item,kind,names in self._health_items():
+        for item,kind,names in items:
             if not enabled:
                 status=''
+            elif not all(name in wanted for name in names):
+                status='Paused'
             elif self._demo:
                 status={'hardware':'OP','axis':'Enabled','plc':'Enabled','state_machine':'Enabled','cpp_logic':'Connected','data_storage':'Ready'}.get(kind,'Unknown')
             else:
@@ -641,10 +653,11 @@ class IocNavigator(QtWidgets.QMainWindow):
             parent=self.tree.topLevelItem(i)
             statuses=[parent.child(j).text(4) for j in range(parent.childCount())]
             count=sum(is_problem(v) for v in statuses)
-            parent.setText(4,f'{count} problems' if count else '')
+            parent.setText(4,f'{count} observed' if count else '')
+            parent.setToolTip(4,'Count includes monitored rows only; paused rows are not evaluated.')
         prefix=self._snapshot.get("prefix","")
         if enabled and prefix:
-            self._event_history.observe(prefix,{key:row["status"] for key,row in self._health_values.items()})
+            self._event_history.observe(prefix,{key:row["status"] if row["status"] not in ("Paused","Unknown") else None for key,row in self._health_values.items()})
         else:
             self._event_history.reset_scope(prefix)
         self._filter_tree()
