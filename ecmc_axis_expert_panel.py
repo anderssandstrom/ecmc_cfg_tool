@@ -27,6 +27,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._demo_motion={True:DemoMotion(10),False:DemoMotion(15)}
         self._demo_tick_time=self._started
         self._overrides = {}
+        self._demo_scenario="Normal"
         self._writes = set()
         self._enum_task = None
         self._precision = 8
@@ -98,6 +99,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         action=QtWidgets.QWidgetAction(self.settings_menu)
         action.setDefaultWidget(settings)
         self.settings_menu.addAction(action)
+        if self.demo:
+            scenarios=self.settings_menu.addMenu("Demo status")
+            for name in ("Normal","Forward hard limit","Backward hard limit","Forward soft limit","Backward soft limit","Axis fault","Home switch","Not homed"):
+                a=scenarios.addAction(name)
+                a.triggered.connect(lambda checked=False,n=name:self._set_demo_scenario(n))
         self.stop_button = QtWidgets.QPushButton("STOP")
         self.stop_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Fixed)
         self.stop_button.setStyleSheet("font-weight: bold; color: #c43c3c;")
@@ -176,6 +182,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         summary_grid.setContentsMargins(2,0,2,0)
         summary_grid.setSpacing(3)
         self._summary_values = {}
+        self._summary_captions = {}
         summary_fields = (('Actual','-PosAct'),('Target','-TgtPosCmd'),('Velocity','-VelAct'),('Following error','-PosErr')) if native else (('Actual','.RBV'),('Target','.VAL'),('Velocity setting','.VELO'))
         for i,(caption,suffix) in enumerate(summary_fields):
             label = QtWidgets.QLabel(caption)
@@ -192,6 +199,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
             value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
             self._summary_values[suffix] = value
+            self._summary_captions[suffix] = (label,caption)
         overview_card=QtWidgets.QGroupBox("Motion overview")
         overview_layout=QtWidgets.QVBoxLayout(overview_card)
         overview_layout.setContentsMargins(5,3,5,3)
@@ -272,8 +280,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         jog_row=QtWidgets.QHBoxLayout()
         self.jog_speed=QtWidgets.QLineEdit()
         self.jog_speed.setPlaceholderText("Jog speed")
-        self.jog_speed.setMaximumWidth(110)
-        jog_row.addWidget(QtWidgets.QLabel("Hold to jog"))
+        self.jog_speed.setMaximumWidth(90)
+        jog_row.setSpacing(3)
+        jog_row.addWidget(QtWidgets.QLabel("Jog (hold)"))
         jog_row.addWidget(self.jog_speed)
         self._jog_buttons=[]
         for direction,title in ((-1,"◀ Jog"),(1,"Jog ▶")):
@@ -410,6 +419,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             pages["Diagnostics"].addWidget(details)
             details.hide()
         for page_layout in pages.values():
+            page_layout.setSpacing(3)
             page_layout.addStretch()
         self.scroll.setWidget(root)
         self._update_controls()
@@ -847,8 +857,23 @@ class AxisExpertPanel(QtWidgets.QWidget):
         else:
             menu.exec_(widget.mapToGlobal(pos))
 
+    def _set_demo_scenario(self,name):
+        self._demo_scenario=name
+        self._tick()
+
     def _demo_value(self,pv):
         suffix = pv[len(self.base):]
+        scenario={
+            "Forward hard limit":{"-LimFwd":0,"-SumIlockFwd":1,".HLS":1},
+            "Backward hard limit":{"-LimBwd":0,"-SumIlockBwd":1,".LLS":1},
+            "Forward soft limit":{"-SftLimFwdIlock":1,"-SumIlockFwd":1,".LVIO":1},
+            "Backward soft limit":{"-SftLimBwdIlock":1,"-SumIlockBwd":1,".LVIO":1},
+            "Axis fault":{"-ErrId":4660,"-Blocked":1,"-MsgTxt":"Simulated axis fault",".MSTA":0x4302},
+            "Home switch":{"-HomeSwitch":1},
+            "Not homed":{"-Homed":0},
+        }.get(self._demo_scenario,{})
+        if suffix in scenario:
+            return scenario[suffix]
         if suffix in self._overrides:
             return self._overrides[suffix]
         t = time.monotonic()-self._started
@@ -988,7 +1013,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
         self._overview.set_values(samples)
+        units=samples.get("-TgtPosCmd.EGU" if self.interface.currentData()=="native" else ".EGU")
+        units=str(units).strip() if units is not None else ""
         for suffix,label in self._summary_values.items():
+            caption,base_caption=self._summary_captions[suffix]
+            unit=units+("/s" if suffix in ("-VelAct",".VELO") else "") if units else ""
+            caption.setText(base_caption+(" ["+unit+"]" if unit else ""))
             text = format_axis_value(samples.get(suffix),self._precision)
             if label.text()!=text:
                 label.setText(text)
