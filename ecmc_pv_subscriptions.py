@@ -24,6 +24,7 @@ class SubscriptionPool:
         self.factory = factory
         self.lock = RLock()
         self.entries = {}
+        self.event_count = 0
 
     def acquire(self, name, callback=None, connection_callback=None):
         name = str(name).strip()
@@ -60,6 +61,7 @@ class SubscriptionPool:
         with self.lock:
             if self.entries.get(name) is not entry:
                 return
+            self.event_count += 1
             entry.update(value=value, severity=severity, timestamp=timestamp,
                          received=time.monotonic())
             callbacks = [pair[0] for pair in entry['users'].values()]
@@ -85,6 +87,14 @@ class SubscriptionPool:
         with self.lock:
             e = self.entries.get(name, {})
             return {key:e.get(key) for key in ('connected','value','severity','timestamp','received')}
+
+    def diagnostics(self):
+        """Metadata only: do not copy waveform values or perform CA reads."""
+        with self.lock:
+            return self.event_count, [
+                (name, len(entry["users"]), bool(entry["connected"]))
+                for name,entry in sorted(self.entries.items())
+            ]
 
     def release(self, name, token):
         with self.lock:
