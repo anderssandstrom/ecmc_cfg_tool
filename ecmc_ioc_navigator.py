@@ -161,6 +161,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                             ("Axis parameter comparison", "axis_compare"),
                             ("Physical EtherCAT port map", "topology")):
             tools_menu.addAction(title, lambda checked=False, kind=kind: self._open_engineering_tool(kind))
+        tools_menu.addAction("Subscription diagnostics", self._open_subscription_diagnostics)
         self._snapshot = {}
         self._demo=demo
         self._health_pvs={}
@@ -1539,6 +1540,14 @@ class IocNavigator(QtWidgets.QMainWindow):
                               timeout=self.timeout, demo=self._demo,
                               on_plot=self._open_hardware_trend,on_axis=self._open_linked_axis)
         self._add_tool_tab(panel, title)
+
+    def _open_subscription_diagnostics(self):
+        from ecmc_subscription_diagnostics import SubscriptionDiagnostics
+        for index in range(self.tabs.count()):
+            if isinstance(self.tabs.widget(index),SubscriptionDiagnostics):
+                self.tabs.setCurrentIndex(index)
+                return
+        self._add_tool_tab(SubscriptionDiagnostics(),"Subscriptions")
 
     def _open_engineering_tool(self, kind):
         if kind == "dashboard":
