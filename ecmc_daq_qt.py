@@ -1108,14 +1108,27 @@ class DaqWindow(QtWidgets.QMainWindow):
         display_row.addWidget(QtWidgets.QLabel("View"))
         display_row.addWidget(self.display_mode,1)
         left_layout.addLayout(display_row)
-        self.cursor_readout=QtWidgets.QLabel("Drag time markers to measure")
+        self.cursor_readout=QtWidgets.QLabel("Δt: —  ·  ΔY: —")
         self.cursor_readout.setWordWrap(True)
         self.cursor_readout.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         left_layout.addWidget(self.cursor_readout)
-        self.motion_metrics=QtWidgets.QLabel("Select a signal to inspect noise and sampling")
+        self.motion_metrics=QtWidgets.QLabel("Sampling: —")
         self.motion_metrics.setWordWrap(True)
         self.motion_metrics.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         left_layout.addWidget(self.motion_metrics)
+        metrics_toggle=QtWidgets.QToolButton()
+        metrics_toggle.setText("Measurement details")
+        metrics_toggle.setCheckable(True)
+        metrics_toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        metrics_toggle.setArrowType(QtCore.Qt.RightArrow)
+        self.measurement_details=QtWidgets.QLabel("")
+        self.measurement_details.setWordWrap(True)
+        self.measurement_details.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.measurement_details.hide()
+        metrics_toggle.toggled.connect(self.measurement_details.setVisible)
+        metrics_toggle.toggled.connect(lambda on:metrics_toggle.setArrowType(QtCore.Qt.DownArrow if on else QtCore.Qt.RightArrow))
+        left_layout.addWidget(metrics_toggle,0,QtCore.Qt.AlignLeft)
+        left_layout.addWidget(self.measurement_details)
 
         note = QtWidgets.QLabel(
             "FFT uses the captured timestamps to estimate the effective sample rate per PV. "
@@ -1128,7 +1141,9 @@ class DaqWindow(QtWidgets.QMainWindow):
         note.setText("Plot help ⓘ")
         note.setWordWrap(True)
 
-        left_layout.addWidget(note)
+        metrics_toggle.setToolTip(note.toolTip())
+        note.hide()
+        note.deleteLater()
         left.setMaximumWidth(280)
         upper_layout.addWidget(left, 0)
 
@@ -2077,15 +2092,16 @@ class DaqWindow(QtWidgets.QMainWindow):
         from bisect import bisect_left
         a,b=self._analysis_start_s,self._analysis_end_s
         dt=b-a
-        text=f"Δt: {dt:.6g} s"
-        if dt>0:
-            text+=f"  |  1/Δt: {1/dt:.6g} Hz"
+        text=f"Δt: {dt:.4g} s"
+        reciprocal=f"1/Δt: {1/dt:.6g} Hz" if dt>0 else "1/Δt: —"
+        delta="ΔY: —"
         item=self.pv_list.currentItem()
         name=item.text() if item is not None else next(iter(self._selected_pvs()),None)
         origin=self._capture_start_ts
         if self._capture_active:
-            self.cursor_readout.setText(text+"\nStop capture to measure signal values.")
-            self.motion_metrics.setText("Stop capture for noise and sampling statistics.")
+            self.cursor_readout.setText(text)
+            self.motion_metrics.setText("Capturing…")
+            self.measurement_details.setText("Stop capture for cursor values and sampling statistics.")
             if self.analysis_tabs.currentIndex()==1:
                 self._update_peak_summary(name)
             return
@@ -2101,9 +2117,9 @@ class DaqWindow(QtWidgets.QMainWindow):
                 x1,y1=rows[i]
                 return y0+(y1-y0)*(t-x0)/(x1-x0)
             va,vb=at(a),at(b)
-            text+="\n"+name+"\n"
-            text+=f"ΔY: {vb-va:.6g}" if va is not None and vb is not None else "ΔY: — (outside samples)"
-        self.cursor_readout.setText(text)
+            delta=f"ΔY: {vb-va:.5g}" if va is not None and vb is not None else "ΔY: —"
+        self.cursor_readout.setText(text+"  ·  "+delta)
+        self._cursor_details="\n".join(x for x in (name,reciprocal,delta) if x)
         self._update_motion_metrics(name,origin,a,b)
         self._update_peak_summary(name)
         self.cursor_readout.setToolTip("ΔY uses raw values of the selected PV, linearly interpolated at the time markers. 1/Δt is reciprocal interval, not a detected frequency.")
@@ -2135,7 +2151,8 @@ class DaqWindow(QtWidgets.QMainWindow):
         rows=_slice_samples_by_relative_time(self._samples_by_pv.get(name,[]),origin,a,b) if name and origin is not None else []
         m=motion_sample_metrics(rows)
         if not m:
-            self.motion_metrics.setText("No samples in selected range")
+            self.motion_metrics.setText("No samples in range")
+            self.measurement_details.setText(getattr(self,"_cursor_details",""))
             return
         lines=[f"Mean: {m['mean']:.6g}",f"Noise σ: {m['std']:.6g}  |  P-P: {m['pp']:.6g}",f"RMS: {m['rms']:.6g}"]
         if "rate" in m:
@@ -2144,8 +2161,11 @@ class DaqWindow(QtWidgets.QMainWindow):
                 f"Long intervals: {m['gaps']}  |  Max: {m['max_gap_ms']:.3g} ms"])
             if m["gaps"] or m["jitter_ms"]*m["rate"]>100:
                 lines.append("Irregular sampling — interpret FFT carefully")
-        self.motion_metrics.setText("\n".join(lines))
-        self.motion_metrics.setToolTip("Statistics use raw events within the time markers. Noise σ includes any motion or drift. Jitter is RMS deviation from median sample interval. Long intervals exceed twice the median; they do not prove lost samples.")
+        irregular="rate" in m and (m["gaps"] or m["jitter_ms"]*m["rate"]>100)
+        rate=f"Fs: {m['rate']:.4g} Hz" if "rate" in m else "Fs: —"
+        self.motion_metrics.setText(rate+(" · Irregular" if irregular else "")+f"\nσ: {m['std']:.4g} · P-P: {m['pp']:.4g}")
+        self.measurement_details.setText(getattr(self,"_cursor_details","")+"\n"+"\n".join(lines))
+        self.motion_metrics.setToolTip("\n".join(lines)+"\nStatistics use raw events within the time markers. Noise σ includes motion or drift. Jitter is RMS deviation from median sample interval.")
 
     def _reload_stats_table(self, pvs):
         self.stats_table.setRowCount(len(pvs))
@@ -2188,7 +2208,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             )
         else:
             self.capture_status.setText(
-                f"Idle: min {min(counts)} / {self._capture_goal}, max {max(counts)} / {self._capture_goal}"
+                f"Idle · {min(counts)}"+(f"–{max(counts)}" if min(counts)!=max(counts) else "")+f" / {self._capture_goal} samples/PV"
             )
         if self._capture_active and self._rolling_capture:
             self.capture_status.setText(f"Continuous capture · {min(counts)}–{max(counts)} buffered / PV · Stop to analyze")
