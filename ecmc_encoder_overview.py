@@ -159,11 +159,11 @@ class EncoderOverview(QtWidgets.QWidget):
     def _connect(self):
         if self.demo or self.pvs: return
         try:
-            import epics
+            from ecmc_pv_subscriptions import shared_subscriptions
             for i in range(1,self.count+1):
                 for field in FIELDS:
                     name=self._name(i,field)
-                    self.pvs[name]=epics.PV(name,auto_monitor=True)
+                    self.pvs[name]=shared_subscriptions.acquire(name)
         except Exception: pass
 
     def _disconnect(self):
@@ -177,8 +177,10 @@ class EncoderOverview(QtWidgets.QWidget):
         if self.demo: return self._demo_value(name)
         try:
             pv=self.pvs.get(name)
-            if pv is not None and pv.connected and pv.severity!=3:
-                return pv.get(use_monitor=True,timeout=.001)
+            if pv is not None:
+                snap=pv.snapshot()
+                if snap.get('connected') and snap.get('received') is not None and snap.get('severity')!=3:
+                    return snap.get('value')
         except Exception: pass
         return None
 
