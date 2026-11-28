@@ -40,7 +40,7 @@ class AxisPositionBar(QtWidgets.QWidget):
         self.armed = False
         self.pending = None
         self.values = {}
-        self.setMinimumHeight(76)
+        self.setFixedHeight(88)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
         self.setToolTip("Blue: actual · cyan diamond: trajectory setpoint · green: target · purple: staged target. Red HW: active hard switch; yellow SW: soft-limit state. End indicators are status, not measured switch positions. Click track to stage; Move executes.")
 
@@ -70,7 +70,7 @@ class AxisPositionBar(QtWidgets.QWidget):
         px,py = event.pos().x(),event.pos().y()
         keys = ("-CfgDLLM","-CfgDHLM") if self.native else (".LLM",".HLM")
         low,high = (number(self.values.get(k)) for k in keys)
-        if 56 <= py <= 76 and self.on_limit:
+        if 56 <= py <= 74 and self.on_limit:
             self.on_limit(keys[0 if px < self.width()/2 else 1])
         elif 24 <= py < 55 and self.on_target and low is not None and high is not None and high > low:
             fraction = max(0.0,min(1.0,(px-left)/(right-left)))
@@ -113,6 +113,12 @@ class AxisPositionBar(QtWidgets.QWidget):
             bounds=QtCore.QRectF(left if idx==0 else self.width()/2,2,(right-left)/2,17)
             p.setPen(red if hard==1 or interlock==1 else yellow if soft==1 else fg)
             p.drawText(bounds,align,p.fontMetrics().elidedText(side_caption(side),QtCore.Qt.ElideRight,int(bounds.width())))
+            if hard==1 or interlock==1 or soft==1:
+                tint=QtGui.QColor(red if hard==1 or interlock==1 else yellow)
+                tint.setAlpha(65)
+                p.setPen(QtCore.Qt.NoPen)
+                p.setBrush(tint)
+                p.drawRoundedRect(QtCore.QRectF(x0-5 if idx==0 else x0-13,y-13,18,26),3,3)
             p.setPen(QtGui.QPen(red if hard==1 else gray,4 if hard==1 else 2))
             p.drawLine(QtCore.QPointF(x0,y-12),QtCore.QPointF(x0,y+12))
             if interlock==1:
@@ -134,10 +140,30 @@ class AxisPositionBar(QtWidgets.QWidget):
         p.setPen(QtCore.Qt.NoPen)
         p.setBrush(gray)
         p.drawRoundedRect(QtCore.QRectF(left+8,y-3,max(1,right-left-16),6),3,3)
+        if actual is not None and target is not None:
+            a,b=sorted((x(actual),x(target)))
+            tint=QtGui.QColor(green)
+            tint.setAlpha(90)
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(tint)
+            p.drawRoundedRect(QtCore.QRectF(a,y-4,b-a,8),3,3)
         if actual is not None:
             pos=x(actual)
-            p.setPen(QtGui.QPen(red if actual<low or actual>high else blue,3))
-            p.drawLine(QtCore.QPointF(pos,y-12),QtCore.QPointF(pos,y+7))
+            outside=(actual<low or actual>high)
+            carriage=red if outside else blue
+            p.setPen(QtGui.QPen(carriage,1))
+            p.setBrush(carriage)
+            p.drawRoundedRect(QtCore.QRectF(pos-6,y-12,12,23),3,3)
+            p.setPen(QtGui.QPen(QtGui.QColor("#ffffff"),1.2))
+            p.drawLine(QtCore.QPointF(pos,y-7),QtCore.QPointF(pos,y+6))
+            if moving==1 and velocity is not None and velocity!=0:
+                sign=1 if velocity>0 else -1
+                tip=pos+sign*23
+                if left+3<=tip<=right-3:
+                    p.setPen(QtGui.QPen(blue,2))
+                    p.drawLine(QtCore.QPointF(pos+sign*9,y-15),QtCore.QPointF(tip,y-15))
+                    p.drawLine(QtCore.QPointF(tip-sign*5,y-19),QtCore.QPointF(tip,y-15))
+                    p.drawLine(QtCore.QPointF(tip-sign*5,y-11),QtCore.QPointF(tip,y-15))
         setpoint=number(v.get("-PosSet")) if native else None
         if setpoint is not None:
             pos=x(setpoint)
@@ -167,6 +193,16 @@ class AxisPositionBar(QtWidgets.QWidget):
         if self.pending is not None: center+=" · Draft"
         center_rect=QtCore.QRectF(left+10,18,max(1,right-left-20),15)
         p.drawText(center_rect,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(center,QtCore.Qt.ElideRight,int(center_rect.width())))
+        if actual is not None and target is not None:
+            unit=v.get("-TgtPosCmd.EGU" if native else ".EGU")
+            unit=" "+str(unit).strip() if unit else ""
+            distance=target-actual
+            text=f"Target Δ {distance:+.6g}{unit}"
+            if self.pending is not None:
+                text+=f"  ·  Draft Δ {self.pending-actual:+.6g}{unit}"
+            p.setPen(fg)
+            bounds=QtCore.QRectF(left,73,right-left,15)
+            p.drawText(bounds,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(text,QtCore.Qt.ElideRight,int(bounds.width())))
         p.end()
 
 class AxisStatusIcon(QtWidgets.QLabel):
@@ -180,13 +216,14 @@ class AxisStatusIcon(QtWidgets.QLabel):
     def set_values(self,values):
         raw=number(values.get(self.key))
         active=None if raw is None else bool(raw)
-        color="#89939e" if active is None else "#c43c3c" if active and self.active_bad else "#26804b" if active else "#89939e"
+        rt_fault=self.key=="-InRT" and active is False
+        color="#89939e" if active is None else "#c43c3c" if rt_fault or (active and self.active_bad) else "#26804b" if active else "#89939e"
         text=f"{self.glyph} {self.caption}"
         if active is None:
             text+=" ?"
         if self.text()!=text:
             self.setText(text)
-        style=f"color: {color};"
+        style=f"color: {color}; padding: 1px 2px;"+(" font-weight: bold;" if rt_fault or (active and self.active_bad) else "")
         if self.styleSheet()!=style:
             self.setStyleSheet(style)
         self.setToolTip(f"{self.caption}: {'unavailable' if active is None else 'active' if active else 'inactive'}")
