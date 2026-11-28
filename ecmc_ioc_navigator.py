@@ -141,9 +141,10 @@ class IocNavigator(QtWidgets.QMainWindow):
     DATA_ROLE = int(QtCore.Qt.UserRole)
 
     def __init__(
-        self, prefix="IOC:ECMC", ssh_host="", ssh_host_pv="MCU-Cfg-Hostname", timeout=1.0, caqtdm_dir="", demo=False
+        self, prefix="IOC:ECMC", ssh_host="", ssh_host_pv="MCU-Cfg-Hostname", timeout=1.0, caqtdm_dir="", demo=False,
+        parent=None, live_health=True
     ):
-        super().__init__()
+        super().__init__(parent, QtCore.Qt.Widget if parent is not None else QtCore.Qt.Window)
         self.setWindowTitle("ecmc IOC Navigator")
         self.resize(980, 700)
         self.timeout = float(timeout)
@@ -176,7 +177,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self.widget_protection.setToolTip("Disable writes in native axis and hardware widgets. STOP and KILL remain available.")
         protection_bar.addWidget(self.widget_protection)
         self.widget_protection.toggled.connect(self._apply_widget_protection)
-        self._ui_settings = None if demo else UiSettings('navigator')
+        self._ui_settings = None if demo or parent is not None else UiSettings('navigator')
         if self._ui_settings is not None:
             self._ui_settings.restore_geometry(self)
             self._ui_settings.restore_layout('workspace', self.workspace)
@@ -185,6 +186,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._health_timer=QtCore.QTimer(self)
         self._health_timer.setInterval(500)
         self._health_timer.timeout.connect(self._update_health)
+        self.health_check.setChecked(live_health)
         self._health_timer.start()
         if demo:
             self._snapshot = demo_ioc(prefix)
@@ -410,6 +412,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self._close_tool_tab(index)
 
     def refresh(self):
+        if not self.refresh_btn.isEnabled():
+            return
         prefix = self.prefix_edit.text().strip().rstrip(":")
         if not prefix:
             QtWidgets.QMessageBox.warning(self, "Missing IOC", "Enter an IOC prefix.")

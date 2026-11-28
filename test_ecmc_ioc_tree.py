@@ -29,6 +29,21 @@ class IocTreeTests(unittest.TestCase):
         client = FakeClient({"first": "1", "next1": "2", "next2": "1"})
         self.assertEqual(linked_ids(client, "first", lambda value: f"next{value}"), ["1", "2"])
 
+    def test_unloaded_safety_does_not_probe_groups(self):
+        class ProbeClient(FakeClient):
+            def get_optional(self, pv, as_string=True):
+                if pv.endswith("SS1-GrpCnt"):
+                    raise AssertionError("Unloaded safety group probe")
+                self.probes.append(pv)
+                return self.values.get(pv)
+        client = ProbeClient({"SIMIOC:SS1-Loaded": "0"})
+        client.probes = []
+        result = discover_ioc(client, "SIMIOC")
+        self.assertEqual(result["safety_plugins"], [])
+        self.assertEqual(result["cpp_logic"], [])
+        self.assertIn("SIMIOC:CPP00-RateMsAct", client.probes)
+        self.assertNotIn("SIMIOC:SS1-GrpCnt", client.probes)
+
     def test_discovers_all_primary_categories(self):
         p = "IOC:ECMC"
         values = {
