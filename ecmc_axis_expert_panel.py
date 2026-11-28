@@ -308,6 +308,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         tweak_row = QtWidgets.QHBoxLayout()
         tweak_row.setSpacing(2)
         tweak_row.addWidget(QtWidgets.QLabel("Tweak"))
+        tweak_pv = self.base+("-TwkDstCmd" if native else ".TWV")
+        self.tweak_distance = SignalValue("—",lambda pv=tweak_pv: self._edit(pv))
+        self.tweak_distance.setMinimumWidth(55)
+        self.tweak_distance.setAlignment(QtCore.Qt.AlignCenter)
+        self.tweak_distance.setToolTip(tweak_pv+" · click to edit tweak distance")
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
         self.enable_button.setToolTip(self.base+("-EnaCmd-RB" if native else ".CNEN"))
@@ -346,6 +351,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if caption.startswith("Tweak"):
                 button.setText("◀" if caption == "Tweak −" else "▶")
                 tweak_row.addWidget(button)
+                if caption == "Tweak −":
+                    tweak_row.addWidget(self.tweak_distance)
             elif caption=="Reset error":
                 command_grid.addWidget(button,0,6)
                 command_grid.setColumnStretch(6,0)
@@ -438,7 +445,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 name = QtWidgets.QLabel(short_labels.get(label,label))
                 name.setToolTip(label+" · "+pv)
                 name.setWordWrap(True)
-                if suffix in SOURCE_COMMANDS:
+                if pv == tweak_pv:
+                    value = self.tweak_distance
+                elif suffix in SOURCE_COMMANDS:
                     value = SignalValue('—',lambda suffix=suffix:self._select_source(suffix))
                     self._source_widgets[suffix]=value
                 elif suffix in BOOL_COMMANDS:
@@ -450,10 +459,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 else:
                     value = SignalValue("—",lambda pv=pv: self._edit(pv))
                 value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                value.setToolTip(pv)
+                value.setToolTip(pv+" · click to edit tweak distance" if pv == tweak_pv else pv)
                 if suffix in editable or suffix in BOOL_COMMANDS or suffix in MOTION_ENUMS:
                     self._edit_widgets[pv] = value
-                if (suffix in self._summary_values and suffix not in editable and group.startswith("Motion")) or (group.startswith("Motion") and suffix in ("-TgtPosCmd.EGU",".EGU")):
+                if pv == tweak_pv:
+                    name.deleteLater()
+                elif (suffix in self._summary_values and suffix not in editable and group.startswith("Motion")) or (group.startswith("Motion") and suffix in ("-TgtPosCmd.EGU",".EGU")):
                     name.deleteLater()
                     value.setParent(box)
                     value.hide()
@@ -1044,7 +1055,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         actual = 10+0.01*math.sin(t)
         values = {"-PosAct":actual,"-PosSet":10,"-TgtPosCmd":10,"-PosErr":10-actual,
                   "-VelAct":0,"-TgtVelCmd":1,"-AccCmd":2,"-DecCmd":2,
-                  "-TgtPosCmd.EGU":"mm","-EnaCmd":1,"-EnaCmd-RB":1,"-EnaAct":1,"-Homed":1,
+                  "-TgtPosCmd.EGU":"mm","-TwkDstCmd":0.1,"-EnaCmd":1,"-EnaCmd-RB":1,"-EnaAct":1,"-Homed":1,
                   "-CfgDLLM":-50,"-CfgDHLM":50,"-LimFwd":1,"-LimBwd":1,"-SftLimFwdEna":1,"-SftLimBwdEna":1,"-SftLimFwdEna-RB":1,"-SftLimBwdEna-RB":1,
                   "-Enc01-HmeProc":11,"-Enc01-HmeVelToCam":1,"-Enc01-HmeVelFrmCam":0.2,"-Enc01-HmeAcc":2,"-Enc01-HmeDec":2,"-Enc01-Homed":1,"-movHomCmd":14,"-AtTarget":1,"-InRT":1,"-EncCnt":2,"-SetEncIdCmd-RB":1,
                   "-MsgTxt":"","-IlockTxt":"","-Ctrl-Kp":1,"-Ctrl-Ki":0,"-Ctrl-Kd":0,
