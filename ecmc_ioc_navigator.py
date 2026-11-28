@@ -1539,7 +1539,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         master=self._snapshot.get("master","0")
         panel = HardwarePanel(prefix,master,slaves,
                               timeout=self.timeout, demo=self._demo,
-                              on_plot=self._open_hardware_trend,on_axis=self._open_linked_axis)
+                              on_plot=self._open_hardware_trend,on_axis=self._open_linked_axis,
+                              known_axes=self._snapshot.get('axes',[]))
         self._add_tool_tab(panel, title)
 
     def _open_subscription_diagnostics(self):
