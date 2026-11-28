@@ -956,7 +956,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
             actions = NATIVE_ACTIONS if native else MOTOR_ACTIONS
             if suffix not in allowed and not (suffix in BOOL_COMMANDS and suffix in ("-SftLimFwdEna","-SftLimBwdEna") and native and values in ((0,),(1,))) and not (enum and native and suffix in MOTION_ENUMS) and not any(suffix==s and tuple(values)==v for _,s,v in actions):
                 return
-            if not self.demo and QtWidgets.QMessageBox.question(self,"Confirm axis write",
+            # A deliberate tweak button press is a bounded motion request.
+            # Keep arming, action allowlists and write-in-progress guards.
+            tweak = suffix in ("-TwkBwdCmd", "-TwkFwdCmd", ".TWR", ".TWF") and tuple(values) == (1,)
+            if not tweak and not self.demo and QtWidgets.QMessageBox.question(self,"Confirm axis write",
                     f"Write {values} to {pv}? This may start motion.",
                     QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                     QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
