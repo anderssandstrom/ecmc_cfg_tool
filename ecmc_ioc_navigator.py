@@ -1359,7 +1359,19 @@ class IocNavigator(QtWidgets.QMainWindow):
         if not hardware:
             self.statusBar().showMessage(f"No EtherCAT hardware links found for {motor}.", 5000)
             return
-        self._open_native_hardware(hardware, f"{motor} Hardware")
+        # One workspace with one directly accessible tab per unique linked slave.
+        # HardwarePanel monitors only the visible page; propagate write protection.
+        key=(prefix,motor,self._demo)
+        for index in range(self.tabs.count()):
+            existing=self.tabs.widget(index)
+            if getattr(existing,"_axis_hardware_key",None)==key:
+                self.tabs.setCurrentIndex(index)
+                return
+        from ecmc_axis_hardware_panel import AxisHardwarePanel
+        panel=AxisHardwarePanel(prefix,self._snapshot.get("master","0"),hardware,
+                                timeout=self.timeout,demo=self._demo,on_plot=self._open_hardware_trend)
+        panel._axis_hardware_key=key
+        self._add_tool_tab(panel,f"{motor} Hardware")
 
     def _launch_generated_overview(self, write_display, name, *args):
         directory = tempfile.TemporaryDirectory(prefix="ecmc_overview_")
