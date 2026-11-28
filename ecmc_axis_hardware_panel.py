@@ -5,10 +5,10 @@ from ecmc_hardware_panel import HardwarePanel
 
 
 class AxisHardwarePanel(QtWidgets.QWidget):
-    def __init__(self,prefix,master,hardware,timeout=1.0,demo=False,on_plot=None):
+    def __init__(self,prefix,master,hardware,timeout=1.0,demo=False,on_plot=None,on_axis=None,axis_context=None):
         super().__init__()
         self.args=(prefix,master)
-        self.kwargs=dict(timeout=timeout,demo=demo,on_plot=on_plot)
+        self.kwargs=dict(timeout=timeout,demo=demo,on_plot=on_plot,on_axis=on_axis,axis_context=axis_context)
         self._protected=True
         self._panels={}
         self._slaves=[]
