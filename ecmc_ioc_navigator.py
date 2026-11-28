@@ -1401,6 +1401,11 @@ class IocNavigator(QtWidgets.QMainWindow):
         panel._hardware_tab_key = key
         self.tabs.setTabToolTip(self.tabs.currentIndex(), f"{prefix}: m{master} s{slave:03d} {name}")
 
+    def _open_signal_daq(self,pvs):
+        if self._demo or not pvs:
+            return
+        self._open_daq(pvs,title="DAQ / FFT — "+(pvs[0] if len(pvs)==1 else "Signals"))
+
     def _open_hardware_trend(self, pvs, add=False, demo_value=None):
         if not pvs or (self._demo and demo_value is None):
             return
