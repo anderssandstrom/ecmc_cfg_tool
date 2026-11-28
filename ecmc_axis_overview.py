@@ -1,5 +1,7 @@
 """Interactive target staging and limit editing; never commands motion directly."""
 import math
+import time
+from collections import deque
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_axis_diagnostics import axis_status_value, axis_alarm_summary, decode_msta
 
@@ -241,3 +243,97 @@ class AxisStatusIcon(QtWidgets.QLabel):
         if self.styleSheet()!=style:
             self.setStyleSheet(style)
         self.setToolTip(f"{self.caption}: {'unavailable' if active is None else 'active' if active else 'inactive'}")
+
+
+class LivePositionTrend(QtWidgets.QWidget):
+    """Small host-side rolling plot, sampled from existing GUI readbacks."""
+    def __init__(self,native,parent=None):
+        super().__init__(parent)
+        self.fields=(("-PosAct","Actual","#287bc0"),("-PosSet","Setpoint","#0891b2"),("-TgtPosCmd","Target","#26804b")) if native else ((".RBV","Actual","#287bc0"),(".VAL","Target","#26804b"))
+        self.native=native
+        self.history=deque(maxlen=160)
+        self.unit=""
+        self.limit_text=""
+        self.setFixedHeight(140)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
+        self.setToolTip("Last 20 seconds of GUI position samples (5 Hz), not synchronous DAQ.")
+
+    def clear(self):
+        self.history.clear()
+        self.limit_text=""
+        self.update()
+
+    def append(self,samples):
+        now=time.monotonic()
+        self.history.append((now,tuple(number(samples.get(k)) for k,_,_ in self.fields)))
+        while self.history and self.history[0][0]<now-20:
+            self.history.popleft()
+        self.unit=str(samples.get("-TgtPosCmd.EGU" if self.native else ".EGU") or "")
+        _,_,sides,*_=travel_status(samples,self.native)
+        def side_text(side):
+            hard,ena,soft,interlock=side
+            return "HW "+("?" if hard is None else "ON" if hard else "OK")+(" / SW "+("?" if ena is None else "ACTIVE" if soft else "ON" if ena else "OFF") if self.native else "")+(" / ILK" if interlock else "")
+        self.limit_text="− "+side_text(sides[0])+"    + "+side_text(sides[1])
+        self.update()
+
+    def paintEvent(self,event):
+        p=QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        fg=self.palette().color(QtGui.QPalette.Text)
+        p.fillRect(self.rect(),self.palette().color(QtGui.QPalette.Base))
+        fm=p.fontMetrics()
+        h=fm.height()+2
+        p.setPen(fg)
+        p.drawText(5,h,"Position"+(" ["+self.unit+"]" if self.unit else "")+" · 20 s")
+        x=max(140,self.width()-sum(fm.horizontalAdvance(label)+22 for _,label,_ in self.fields)-6)
+        for _,label,color in self.fields:
+            p.setPen(QtGui.QPen(QtGui.QColor(color),2))
+            p.drawLine(x,h-5,x+12,h-5)
+            p.setPen(fg)
+            p.drawText(x+15,h,label)
+            x+=fm.horizontalAdvance(label)+22
+        values=[v for _,row in self.history for v in row if v is not None]
+        if not values:
+            p.drawText(self.rect(),QtCore.Qt.AlignCenter,"Waiting for position data")
+        else:
+            lo,hi=min(values),max(values)
+            pad=max((hi-lo)*.08,abs(hi)*1e-8,1e-9)
+            lo,hi=lo-pad,hi+pad
+            labels=[format(v,'.6g') for v in (hi,lo)]
+            left=max(48,max(fm.horizontalAdvance(v) for v in labels)+8)
+            rect=QtCore.QRectF(left,h+4,max(1,self.width()-left-8),max(1,self.height()-3*h-9))
+            grid=QtGui.QColor(fg)
+            grid.setAlpha(40)
+            p.setPen(grid)
+            for i in range(5):
+                x=rect.left()+rect.width()*i/4
+                p.drawLine(QtCore.QPointF(x,rect.top()),QtCore.QPointF(x,rect.bottom()))
+            for i in range(3):
+                y=rect.top()+rect.height()*i/2
+                p.drawLine(QtCore.QPointF(rect.left(),y),QtCore.QPointF(rect.right(),y))
+            p.setPen(fg)
+            p.drawText(3,int(rect.top()+fm.ascent()),labels[0])
+            p.drawText(3,int(rect.bottom()),labels[1])
+            p.drawText(int(rect.left()),int(rect.bottom()+h),"-20 s")
+            p.drawText(int(rect.right()-fm.horizontalAdvance("0 s")),int(rect.bottom()+h),"0 s")
+            now=self.history[-1][0]
+            p.save()
+            p.setClipRect(rect.adjusted(-1,-1,1,1))
+            for j,(_,label,color) in enumerate(self.fields):
+                pen=QtGui.QPen(QtGui.QColor(color),2 if j==0 else 1.3)
+                if label=="Target": pen.setStyle(QtCore.Qt.DashLine)
+                p.setPen(pen)
+                previous=None
+                for stamp,row in self.history:
+                    val=row[j]
+                    if val is None:
+                        previous=None
+                        continue
+                    point=QtCore.QPointF(rect.right()+(stamp-now)*rect.width()/20,rect.bottom()-(val-lo)*rect.height()/(hi-lo))
+                    if previous is not None: p.drawLine(previous,point)
+                    else: p.drawPoint(point)
+                    previous=point
+            p.restore()
+        p.setPen(fg)
+        p.drawText(QtCore.QRectF(4,self.height()-h,self.width()-8,h),QtCore.Qt.AlignCenter,fm.elidedText(self.limit_text,QtCore.Qt.ElideRight,self.width()-8))
+        p.end()

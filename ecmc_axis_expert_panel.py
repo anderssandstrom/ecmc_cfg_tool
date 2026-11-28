@@ -6,7 +6,7 @@ from ecmc_axis_diagnostics import position_trend_pvs, axis_signals, NATIVE_EDIT,
 from ecmc_hardware_widgets import SignalValue, BooleanValue, BooleanStatus, AlarmSummary
 from ecmc_axis_write import AxisWriteTask
 from ecmc_axis_position import PositionTask, HomeTask, VelocityTask, MotorStopTask, KillTask, EncoderModeTask, SourceModeTask
-from ecmc_axis_overview import AxisPositionBar, AxisStatusIcon
+from ecmc_axis_overview import AxisPositionBar, AxisStatusIcon, LivePositionTrend
 from ecmc_compact_layout import BoundedTabWidget
 from ecmc_encoder_homing_panel import EncoderHomingPanel
 from ecmc_encoder_overview import EncoderOverview
@@ -99,7 +99,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._stop_pool.setMaxThreadCount(1)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(4,4,4,4)
-        layout.setSpacing(3)
+        layout.setSpacing(2)
         title = QtWidgets.QLabel(f"Axis {axis_id} — {base}")
         title.setWordWrap(True)
         header=QtWidgets.QHBoxLayout()
@@ -219,7 +219,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._status_icons = []
         self._msta_icons = []
         overview_row = QtWidgets.QHBoxLayout()
-        overview_row.setSpacing(8)
+        overview_row.setSpacing(4)
         states = (("Enabled","⏻","-EnaAct",False),("Homed","⌂","-Homed",False),
                   ("Moving","↔","-Moving",False),("At target","◎","-AtTarget",False),
                   ("RT","◷","-InRT",False),("Error","!","-ErrId",True)) if native else (
@@ -256,16 +256,20 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._summary_captions[suffix] = (label,caption)
         overview_card=QtWidgets.QGroupBox("Motion overview")
         overview_layout=QtWidgets.QVBoxLayout(overview_card)
-        overview_layout.setContentsMargins(4,2,4,2)
-        overview_layout.setSpacing(1)
+        overview_layout.setContentsMargins(3,1,3,1)
+        overview_layout.setSpacing(2)
         overview_layout.addWidget(self.position_summary)
         overview_layout.addLayout(overview_row)
+        self._overview.setToolTip('Travel range and limit status; click to stage a target when limits are available.')
+        self._live_trend = LivePositionTrend(native)
+        overview_layout.addWidget(self._live_trend)
         overview_layout.addWidget(self._overview)
+        self._overview.setVisible(False)
         layout.addWidget(overview_card)
         command = QtWidgets.QWidget()
         command_grid = QtWidgets.QGridLayout(command)
         command_grid.setContentsMargins(0,0,0,0)
-        command_grid.setSpacing(3)
+        command_grid.setSpacing(2)
         self.move_mode = QtWidgets.QComboBox()
         self.move_mode.addItem("Absolute","abs")
         self.move_mode.setToolTip("Absolute position, relative distance or continuous velocity")
@@ -1093,6 +1097,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def _stop(self):
         self.timer.stop()
+        if hasattr(self,'_live_trend'):
+            self._live_trend.clear()
         for pv in self._pvs.values():
             try:
                 pv.disconnect()
@@ -1210,6 +1216,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
         self._overview.set_values(samples)
+        low,high=(samples.get(k) for k in (("-CfgDLLM","-CfgDHLM") if self.interface.currentData()=="native" else (".LLM",".HLM")))
+        try: valid_range=math.isfinite(float(low)) and math.isfinite(float(high)) and float(high)>float(low)
+        except (TypeError,ValueError): valid_range=False
+        self._overview.setVisible(valid_range)
+        self._live_trend.append(samples)
         for suffix,label in self._controller_live.items():
             text=format_axis_value(samples.get(suffix),self._precision)
             if label.text()!=text: label.setText(text)
