@@ -615,7 +615,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for pv,w in self._edit_widgets.items():
             available = w.value is not None if isinstance(w,BooleanValue) else w.text() != "—"
             w.set_editable(armed and available)
-            w.setCursor(QtCore.Qt.PointingHandCursor if armed else QtCore.Qt.ArrowCursor)
+            w.setCursor(QtCore.Qt.PointingHandCursor if armed and available else QtCore.Qt.ArrowCursor)
 
     def _select_source(self,suffix):
         if not self.arm.isChecked() or self._writes or self._enum_task is not None or not self.isVisible() or self.interface.currentData()!="native":
@@ -1195,7 +1195,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
                             value=snap.get("value")
                 except Exception: pass
             style="QPushButton:pressed { background-color: #26804b; color: white; }"
-            if value==1: style+=" QPushButton { background-color: #26804b; color: white; }"
+            # A latched command PV is not evidence of ongoing motion.
+            # Show only the transient press; motion status comes from feedback.
+            caption = button.accessibleName()
+            tooltip = caption + (" · command unavailable" if value is None and not self.demo else
+                                 " · command readback: "+str(value) if value is not None else "")
+            if button.toolTip()!=tooltip: button.setToolTip(tooltip)
             if button.styleSheet()!=style: button.setStyleSheet(style)
         if self.home_indicators is not None: self.home_indicators.update_samples(samples)
         if self.home_status is not None:
