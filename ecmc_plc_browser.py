@@ -4,7 +4,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at
+from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices
 from ecmc_plc_demo import demo_program, demo_snapshot
 
 
@@ -27,6 +27,7 @@ class PlcBrowser(QtWidgets.QWidget):
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
         self.variables = []
+        self.watchable = set()
         self.values = {}
         self._fetching_values = False
         self.watched = set()
@@ -94,6 +95,7 @@ class PlcBrowser(QtWidgets.QWidget):
         self.refresh.setEnabled(False)
         self.source.clear()
         self.variables = []
+        self.watchable.clear()
         self.values.clear()
         self.watched.clear()
         self.page_times.clear()
@@ -106,6 +108,7 @@ class PlcBrowser(QtWidgets.QWidget):
         self.status.setText('Loading…')
         if self.demo:
             source, self.variables = demo_program()
+            self.watchable = watchable_indices(source, self.variables)
             self._demo_started = time.monotonic()
             self.source.setPlainText(source)
             self._filter()
@@ -124,7 +127,8 @@ class PlcBrowser(QtWidgets.QWidget):
         offset = cursor.position() - block.position()
         line = block.text()
         offset = len(line.encode('utf-16-le')[:offset*2].decode('utf-16-le', errors='ignore'))
-        return registered_index_at(line, offset, self.variables)
+        index = registered_index_at(line, offset, self.variables)
+        return index if index in self.watchable else None
 
     def eventFilter(self, obj, event):
         if obj is self.source.viewport():
@@ -174,6 +178,8 @@ class PlcBrowser(QtWidgets.QWidget):
         execute(self.source.viewport().mapToGlobal(pos))
 
     def _inspect(self, index):
+        if index not in self.watchable:
+            return
         self.hover_index = index
         self.hover_pos = QtGui.QCursor.pos()
         if index in self.values:
@@ -181,6 +187,8 @@ class PlcBrowser(QtWidgets.QWidget):
         self._queue_page(index//32)
 
     def _watch(self, index):
+        if index not in self.watchable:
+            return
         self.watched.add(index)
         self._filter()
         self._queue_page(index//32)
@@ -190,7 +198,7 @@ class PlcBrowser(QtWidgets.QWidget):
         if not query:
             return
         matches = [(i, f'{scope}: {name}') for i,(scope,name) in enumerate(self.variables)
-                   if query in name.casefold()]
+                   if i in self.watchable and query in name.casefold()]
         if not matches:
             self.status.setText('No matching registered variable')
             return
@@ -239,7 +247,7 @@ class PlcBrowser(QtWidgets.QWidget):
             return
         try:
             if self._fetching_values:
-                self.values.update(self.future.result())
+                self.values.update({i:v for i,v in self.future.result().items() if i in self.watchable})
                 self.page_times[self.active_page] = time.monotonic()
                 self._filter()
                 if self.hover_index is not None and self.hover_index//32 == self.active_page:
@@ -247,9 +255,10 @@ class PlcBrowser(QtWidgets.QWidget):
                 self.status.setText('Snapshot received · values are not continuously updated')
             else:
                 source, self.variables = self.future.result()
+                self.watchable = watchable_indices(source, self.variables)
                 self.source.setPlainText(source)
                 self._filter()
-                self.status.setText(f'{len(self.variables)} registered variables · hover or right-click source')
+                self.status.setText(f'{len(self.watchable)} readable variables · expression-local var declarations excluded')
         except Exception as ex:
             self.status.setText(str(ex))
         finally:
