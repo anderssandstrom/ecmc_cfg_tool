@@ -4,6 +4,18 @@ from ecmc_compact_layout import BoundedTabWidget
 from ecmc_hardware_panel import HardwarePanel
 
 
+def linked_role_text(slave):
+    """Display exact configured entry/bit paths; do not infer terminal channels."""
+    from ecmc_axis_hardware import EC_PATH
+    rows=[]
+    for role in slave.get("roles",[]):
+        paths=list(dict.fromkeys(str(link.get("path") or "").strip()
+                    for link in slave.get("links",[]) if link.get("role")==role))
+        entries=[path for path in paths if EC_PATH.match(path)]
+        rows.append(role+" · "+", ".join(entries) if entries else role)
+    return "\n".join(rows) or "Linked hardware"
+
+
 class AxisHardwarePanel(QtWidgets.QWidget):
     def __init__(self,prefix,master,hardware,timeout=1.0,demo=False,on_plot=None,on_axis=None,axis_context=None):
         super().__init__()
@@ -16,10 +28,12 @@ class AxisHardwarePanel(QtWidgets.QWidget):
         for slave in hardware:
             address=(int(slave.get("master",master)),int(slave["id"]))
             if address not in grouped:
-                grouped[address]=dict(slave,roles=list(slave.get("roles",[])))
+                grouped[address]=dict(slave,roles=list(slave.get("roles",[])),links=list(slave.get("links",[])))
             else:
                 roles=grouped[address]["roles"]
                 roles.extend(r for r in slave.get("roles",[]) if r not in roles)
+                links=grouped[address]["links"]
+                links.extend(link for link in slave.get("links",[]) if link not in links)
         self._slaves=list(grouped.values())
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(3,3,3,3)
@@ -34,11 +48,14 @@ class AxisHardwarePanel(QtWidgets.QWidget):
             page_layout=QtWidgets.QVBoxLayout(page)
             page_layout.setContentsMargins(0,0,0,0)
             page_layout.setSpacing(2)
-            role_label=QtWidgets.QLabel(roles or "Linked hardware")
+            role_label=QtWidgets.QLabel(linked_role_text(slave))
+            role_label.setTextFormat(QtCore.Qt.PlainText)
+            role_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+            role_label.setToolTip("Exact configured EtherCAT link paths; role only if no path is available.")
             role_label.setWordWrap(True)
             page_layout.addWidget(role_label)
             index=self.tabs.addTab(page,label)
-            self.tabs.setTabToolTip(index,label+" — "+roles)
+            self.tabs.setTabToolTip(index,label+" — "+linked_role_text(slave))
         self.tabs.currentChanged.connect(self._activate)
         self._activate(self.tabs.currentIndex())
 
