@@ -107,3 +107,15 @@ def registered_index_at(line, offset, variables):
     if len(matches)>1 and matches[0][0]==matches[1][0]:
         return None
     return matches[0][1]
+
+
+def watchable_indices(source, variables):
+    """Exclude expression-local declarations without renumbering IOC metadata.
+    
+    Conservative across lexical scopes: a shadowed registered name is not
+    offered for online inspection anywhere in this source.
+    """
+    import re
+    code = re.sub(r"""//[^\n]*|\#[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", " ", source)
+    locals_ = set(re.findall(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)", code))
+    return {i for i, (_, name) in enumerate(variables) if name not in locals_}
