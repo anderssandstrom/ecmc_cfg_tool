@@ -85,6 +85,9 @@ class HardwarePanel(QtWidgets.QWidget):
         self.timeout, self.demo, self.on_plot = timeout, demo, on_plot
         self.on_axis,self.axis_context=on_axis,axis_context
         self._axis_link_generation=0
+        self._identity_cache={}
+        self._identity_task=None
+        self._identity_pvs=set()
         self._axis_link_tasks=set()
         self._task = None
         self._options_task = None
@@ -201,6 +204,7 @@ class HardwarePanel(QtWidgets.QWidget):
         if not slave:
             return
         self._axis_link_generation+=1
+        self._identity_cache.clear()
         self.axis_links.hide()
         self.axis_links.menu().clear()
         self._stop_monitors()
@@ -255,6 +259,8 @@ class HardwarePanel(QtWidgets.QWidget):
                     self.writable[pv]='int16ArrayOut'
         for pv in self.commands:
             self.writable.setdefault(pv, 'caMessageButton')
+        # Only identification records are static; configuration and readbacks stay live.
+        self._identity_pvs={pv for suffix,pv in pairs if suffix in ('HWType','PnlTyp') and pv not in self.writable}
         self.table.setRowCount(len(pairs))
         self.rows = {}
         for row, (label, pv) in enumerate(pairs):
@@ -370,8 +376,10 @@ class HardwarePanel(QtWidgets.QWidget):
             return
         if self._task is not None or self._write_task is not None:
             return
-        if self.live_check.isChecked() and self._start_monitors():
-            return
+        if self.live_check.isChecked():
+            self._read_identity(scope)
+            if self._start_monitors():
+                return
         self.status.setText("Reading visible PVs…")
         self.selector.setEnabled(False)
         self.refresh_button.setEnabled(False)
@@ -409,17 +417,49 @@ class HardwarePanel(QtWidgets.QWidget):
             except Exception:
                 pass
 
+    def _read_identity(self,scope):
+        wanted=self._identity_pvs & scope
+        for name in wanted & self._identity_cache.keys():
+            self._apply_value(name,self._identity_cache[name],'')
+            self.table.item(self.rows[name],2).setText('Snapshot')
+        missing=wanted-self._identity_cache.keys()
+        if not missing or self._identity_task is not None:
+            return
+        generation=self._axis_link_generation
+        task=ReadTask(sorted(missing),min(self.timeout,1.0))
+        self._identity_task=task
+        def done(results):
+            self._identity_task=None
+            if self._closed:
+                return
+            if generation!=self._axis_link_generation:
+                if self.isVisible() and self.live_check.isChecked():
+                    self._read_identity(self._active_scope)
+                return
+            for name,value,error in results:
+                if value is not None:
+                    self._identity_cache[name]=value
+                if name in self._active_scope and self.isVisible():
+                    self._apply_value(name,value,error)
+                    if value is not None:
+                        self.table.item(self.rows[name],2).setText('Snapshot')
+        task.signals.finished.connect(done)
+        QtCore.QThreadPool.globalInstance().start(task)
+
     def _start_monitors(self):
         if self.demo:
             return False
         from ecmc_pv_subscriptions import shared_subscriptions
-        for name in sorted(self._active_scope):
+        for name in sorted(self._active_scope-self._identity_pvs):
             try:
                 self._monitors[name]=shared_subscriptions.acquire(name)
             except Exception as ex:
                 self._monitor_pending[name]=(None,str(ex))
         if not self._monitors:
             self._stop_monitors()
+            if self._active_scope and self._active_scope <= self._identity_pvs:
+                self.status.setText('Hardware identification snapshot')
+                return True
             return False
         self._monitor_seen={}
         self.status.setText("Live CA monitoring — connecting…")
