@@ -355,9 +355,6 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             elif action=='home' and self.demo_enabled[base]: self.demo_homed[base]=1
             self._tick()
             return
-        if not stop:
-            if QtWidgets.QMessageBox.question(self,'Confirm axis command',f'{action.capitalize()} {base}?',QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
-                return
         if action=='home':
             task=HomeTask(base)
         elif action=='kill':

@@ -791,11 +791,6 @@ class HardwarePanel(QtWidgets.QWidget):
         row=self.rows.get(status)
         if row is None or self.table.item(row,2).text() not in ('Read OK','Simulated'):
             return
-        if not self.demo and QtWidgets.QMessageBox.question(
-                self,'Confirm drive state',f'Request {target}? This may enable motion or remove torque.',
-                QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,
-                QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
-            return
         if not self._can_write(trigger or control):
             return
         if self.demo:
@@ -1464,12 +1459,6 @@ class HardwarePanel(QtWidgets.QWidget):
             if self._can_write(pv):
                 self._demo_model.write(pv, value, ds402=bool(re.search(r'-Drv\d+-', pv)) and self._is_ds402(re.search(r'-(Drv\d+)-', pv)[1]))
                 self._demo_tick()
-            return
-        if not direct and QtWidgets.QMessageBox.question(
-                self, "Confirm hardware write",
-                f"Write {value} to {pv}?\nThis may directly affect connected hardware.",
-                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
             return
         if not self._can_write(pv):
             return

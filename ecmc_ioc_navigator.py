@@ -780,13 +780,6 @@ class IocNavigator(QtWidgets.QMainWindow):
             self.statusBar().showMessage("Refresh IOC before resetting errors",5000)
             return
         reset_pv = _join_prefix_pv(self._prefix(), "MCU-ErrRst")
-        answer = QtWidgets.QMessageBox.question(
-            self,
-            "Reset Error PV",
-            f"Write 1 to {reset_pv}?",
-        )
-        if answer != QtWidgets.QMessageBox.Yes:
-            return
         try:
             client = EpicsClient(timeout=max(self.timeout, 1.0))
             client.put(reset_pv, 1, wait=True)

@@ -172,9 +172,6 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         if pv not in self._widgets or self._widgets[pv][1] not in ("switch","enum"):
             return
         generation=self._generation
-        if not self.demo and QtWidgets.QMessageBox.question(self,"Confirm command",f"Write {value} to {pv}? This can affect motion.",
-                QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
-            return
         if generation!=self._generation or not self.isVisible() or not self.arm.isChecked() or self._tasks:
             return
         if self.demo:
