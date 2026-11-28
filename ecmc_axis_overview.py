@@ -42,11 +42,13 @@ class AxisPositionBar(QtWidgets.QWidget):
         self.values = {}
         self.setMinimumHeight(76)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
-        self.setToolTip("Blue: actual · green: target · purple: staged target. Red HW: active hard switch; yellow SW: soft-limit state. End indicators are status, not measured switch positions. Click track to stage; Move executes.")
+        self.setToolTip("Blue: actual · cyan diamond: trajectory setpoint · green: target · purple: staged target. Red HW: active hard switch; yellow SW: soft-limit state. End indicators are status, not measured switch positions. Click track to stage; Move executes.")
 
     def set_values(self,values):
         if self.values != values:
             self.values = dict(values)
+            severity,message,*_=travel_status(values,self.native)
+            self.setToolTip("Blue: actual · cyan diamond: trajectory setpoint · green: target · purple: draft.\nRed: hard limit / interlock · yellow: soft limit. End markers indicate status, not switch coordinates.\n"+severity.upper()+": "+message)
             self.update()
 
     def set_armed(self,armed):
@@ -110,9 +112,14 @@ class AxisPositionBar(QtWidgets.QWidget):
             align=QtCore.Qt.AlignLeft if idx==0 else QtCore.Qt.AlignRight
             bounds=QtCore.QRectF(left if idx==0 else self.width()/2,2,(right-left)/2,17)
             p.setPen(red if hard==1 or interlock==1 else yellow if soft==1 else fg)
-            p.drawText(bounds,align,side_caption(side))
+            p.drawText(bounds,align,p.fontMetrics().elidedText(side_caption(side),QtCore.Qt.ElideRight,int(bounds.width())))
             p.setPen(QtGui.QPen(red if hard==1 else gray,4 if hard==1 else 2))
             p.drawLine(QtCore.QPointF(x0,y-12),QtCore.QPointF(x0,y+12))
+            if interlock==1:
+                p.setBrush(red)
+                p.setPen(QtCore.Qt.NoPen)
+                sign=1 if idx==0 else -1
+                p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x0+sign*12,y-10),QtCore.QPointF(x0+sign*20,y-5),QtCore.QPointF(x0+sign*12,y)]))
             if native:
                 x1=x0+(6 if idx==0 else -6)
                 p.setPen(QtGui.QPen(yellow if soft==1 or ena==1 else gray,4 if soft==1 else 2,
@@ -131,6 +138,12 @@ class AxisPositionBar(QtWidgets.QWidget):
             pos=x(actual)
             p.setPen(QtGui.QPen(red if actual<low or actual>high else blue,3))
             p.drawLine(QtCore.QPointF(pos,y-12),QtCore.QPointF(pos,y+7))
+        setpoint=number(v.get("-PosSet")) if native else None
+        if setpoint is not None:
+            pos=x(setpoint)
+            p.setPen(QtGui.QPen(QtGui.QColor("#0891b2"),2))
+            p.setBrush(self.palette().color(QtGui.QPalette.Base))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(pos,y-9),QtCore.QPointF(pos+4,y-5),QtCore.QPointF(pos,y-1),QtCore.QPointF(pos-4,y-5)]))
         if target is not None:
             pos=x(target)
             p.setPen(QtCore.Qt.NoPen)
@@ -145,8 +158,15 @@ class AxisPositionBar(QtWidgets.QWidget):
         p.drawText(QtCore.QRectF((left+right)/2,56,(right-left)/2,18),QtCore.Qt.AlignRight,f"{high:.6g}")
         center=("Moving "+("→" if velocity is not None and velocity>0 else "←" if velocity is not None and velocity<0 else "↔")
                 if moving==1 else "Disabled" if enabled==0 else "Idle" if moving==0 else "State ?")
+        if native:
+            if v.get("-HomeSwitch")==1: center+=" · HOME SW"
+            if v.get("-Homed")==0: center+=" · Not homed"
+        else:
+            bits=decode_msta(v.get(".MSTA"))
+            if bits.get("Home switch")==1: center+=" · HOME SW"
         if self.pending is not None: center+=" · Draft"
-        p.drawText(QtCore.QRectF(left+25,18,max(1,right-left-50),15),QtCore.Qt.AlignCenter,center)
+        center_rect=QtCore.QRectF(left+10,18,max(1,right-left-20),15)
+        p.drawText(center_rect,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(center,QtCore.Qt.ElideRight,int(center_rect.width())))
         p.end()
 
 class AxisStatusIcon(QtWidgets.QLabel):
