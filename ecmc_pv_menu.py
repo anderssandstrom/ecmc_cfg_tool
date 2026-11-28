@@ -10,6 +10,12 @@ def pv_menu(parent, global_pos, pvs, on_plot=None, demo_value=None, value=None, 
         action=menu.addAction(title)
         action.setEnabled(bool(on_plot and trendable))
         action.triggered.connect(lambda checked=False,add=add:on_plot(pvs,add=add,demo_value=demo_value))
+    owner=getattr(on_plot,"__self__",None)
+    open_daq=getattr(owner,"_open_signal_daq",None)
+    if callable(open_daq):
+        action=menu.addAction("DAQ / FFT…")
+        action.setEnabled(bool(trendable and not getattr(owner,"_demo",False)))
+        action.triggered.connect(lambda checked=False:open_daq(pvs))
     action=menu.addAction("Copy PV name" if len(pvs)==1 else "Copy PV names")
     action.triggered.connect(lambda checked=False:QtWidgets.QApplication.clipboard().setText("\n".join(pvs)))
     if value is not None:
