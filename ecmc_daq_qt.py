@@ -83,6 +83,38 @@ def motion_sample_metrics(samples):
     return result
 
 
+def derive_motion_signal(a, operation, b=(), scale=1.0, offset=0.0):
+    """Offline derivation from captured events. Never extrapolate or bridge long gaps."""
+    from bisect import bisect_left
+    a=_sanitize_samples(a)
+    if operation in ("velocity","acceleration"):
+        def derivative(rows):
+            dt=_median([y[0]-x[0] for x,y in zip(rows,rows[1:])])
+            if not dt or dt<=0: return []
+            return [(x[0]+(y[0]-x[0])/2,(y[1]-x[1])/(y[0]-x[0]))
+                    for x,y in zip(rows,rows[1:]) if 0<y[0]-x[0]<=2*dt]
+        result=derivative(a)
+        return derivative(result) if operation=="acceleration" else result
+    if operation!="difference":
+        raise ValueError("Unknown derived signal")
+    b=_sanitize_samples(b)
+    times=[t for t,_ in b]
+    dt=_median([y-x for x,y in zip(times,times[1:])])
+    result=[]
+    for t,v in a:
+        i=bisect_left(times,t)
+        if i<len(b) and times[i]==t:
+            other=b[i][1]
+        elif 0<i<len(b) and dt and times[i]-times[i-1]<=2*dt:
+            x0,y0=b[i-1]
+            x1,y1=b[i]
+            other=y0+(y1-y0)*(t-x0)/(x1-x0)
+        else:
+            continue
+        result.append((t,v-scale*other-offset))
+    return result
+
+
 def _largest_power_of_two_leq(value):
     n = int(value or 0)
     if n < 1:
@@ -646,6 +678,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._capture_start_ts = None
         self._capture_goal = 8192
         self._samples_by_pv = {}
+        self._derived_names=set()
         self._analysis_by_pv = {}
         self._default_prefix = str(default_prefix or "").strip()
         self._pending_refresh = False
@@ -913,6 +946,15 @@ class DaqWindow(QtWidgets.QMainWindow):
         clear_pvs_btn.setText("Clear")
         signal_actions.addWidget(remove_btn)
         signal_actions.addWidget(clear_pvs_btn)
+        self.derive_btn=QtWidgets.QToolButton()
+        self.derive_btn.setText("Derive")
+        self.derive_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        derive_menu=QtWidgets.QMenu(self.derive_btn)
+        for label,key in (("Difference A − kB − offset","difference"),("Velocity (d/dt)","velocity"),("Acceleration (d²/dt²)","acceleration")):
+            action=derive_menu.addAction(label)
+            action.triggered.connect(lambda checked=False,k=key:self._derive_signal(k))
+        self.derive_btn.setMenu(derive_menu)
+        signal_actions.addWidget(self.derive_btn)
         left_layout.addLayout(signal_actions)
         self.normalize_plot=QtWidgets.QCheckBox("Normalize each signal")
         self.normalize_plot.setToolTip("Scale each visible time-domain signal independently to 0–1. Raw samples and FFT are unchanged.")
@@ -1221,6 +1263,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             "fallback_poll_ms": int(self.poll_interval_spin.value()),
             "sample_goal": int(self.sample_count_spin.value()),
             "pvs": self._selected_pvs(),
+            "derived_names": sorted(self._derived_names),
             "capture_start_ts": None if self._capture_start_ts is None else float(self._capture_start_ts),
             "samples_by_pv": {
                 str(name): [[float(ts), float(val)] for ts, val in (self._samples_by_pv.get(name) or [])]
@@ -1273,6 +1316,7 @@ class DaqWindow(QtWidgets.QMainWindow):
 
         self.pv_list.clear()
         self._samples_by_pv = {}
+        self._derived_names=set(data.get("derived_names",[])) | {p for p in pvs if p.startswith("[derived] ")}
         self._analysis_by_pv = {}
         for pv in pvs:
             self._add_signal_item(pv)
@@ -1370,6 +1414,44 @@ class DaqWindow(QtWidgets.QMainWindow):
             self._log(f"Added PV: {name}")
         self._refresh_views()
 
+    def _derive_signal(self,operation):
+        if self._capture_active:
+            return
+        names=[n for n in self._selected_pvs() if len(self._samples_by_pv.get(n,[]))>=2]
+        if not names or self._capture_start_ts is None:
+            QtWidgets.QMessageBox.information(self,"Derived signal","Capture data and stop first.")
+            return
+        current=self.pv_list.currentItem()
+        index=names.index(current.text()) if current is not None and current.text() in names else 0
+        a,ok=QtWidgets.QInputDialog.getItem(self,"Derived signal","Signal A:",names,index,False)
+        if not ok:return
+        b=""
+        scale,offset=1.0,0.0
+        if operation=="difference":
+            choices=[n for n in names if n!=a]
+            if not choices:
+                QtWidgets.QMessageBox.information(self,"Difference","Capture two signals first.")
+                return
+            b,ok=QtWidgets.QInputDialog.getItem(self,"Difference","Signal B:",choices,0,False)
+            if not ok:return
+            scale,ok=QtWidgets.QInputDialog.getDouble(self,"Difference","B scale:",1.0,-1e12,1e12,9)
+            if not ok:return
+            offset,ok=QtWidgets.QInputDialog.getDouble(self,"Difference","Offset:",0.0,-1e12,1e12,9)
+            if not ok:return
+        def selected(name):
+            return _slice_samples_by_relative_time(self._samples_by_pv.get(name,[]),self._capture_start_ts,self._analysis_start_s,self._analysis_end_s)
+        rows=derive_motion_signal(selected(a),operation,selected(b),scale,offset)
+        if len(rows)<2:
+            QtWidgets.QMessageBox.information(self,"Derived signal","Not enough valid overlapping samples.")
+            return
+        name="[derived] "+(f"{a} − {scale:g} × {b} − {offset:g}" if b else f"{operation}({a})")
+        if name not in self._derived_names:
+            self._add_signal_item(name)
+        self._derived_names.add(name)
+        self._samples_by_pv[name]=rows
+        self._analysis_by_pv[name]={}
+        self._refresh_views()
+
     def _add_preset(self, key):
         if self._capture_active:
             return
@@ -1430,6 +1512,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             removed.append(item.text().strip())
             self.pv_list.takeItem(self.pv_list.row(item))
         for name in removed:
+            self._derived_names.discard(name)
             self._samples_by_pv.pop(name, None)
             self._analysis_by_pv.pop(name, None)
         self._log(f"Removed {len(removed)} PV(s)")
@@ -1440,6 +1523,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             self.stop_capture()
         self.pv_list.clear()
         self._samples_by_pv.clear()
+        self._derived_names.clear()
         self._analysis_by_pv.clear()
         self._analysis_range_auto = True
         self._log("Cleared PV list")
@@ -1455,7 +1539,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._refresh_views()
 
     def start_capture(self):
-        pvs = self._selected_pvs()
+        pvs = [p for p in self._selected_pvs() if p not in self._derived_names]
         if not pvs:
             self._log("No PVs selected")
             QtWidgets.QMessageBox.information(self, "Capture", "Add at least one PV first.")
@@ -1469,6 +1553,12 @@ class DaqWindow(QtWidgets.QMainWindow):
                 self._log('Enter a trigger PV before arming')
                 return
             self._trigger=TriggerCapture(pvs,trigger_pv,self.trigger_edge.currentIndex(),self.trigger_threshold.value(),self.trigger_pre.value(),self.trigger_post.value(),self._capture_goal)
+        for idx in range(self.pv_list.count()-1,-1,-1):
+            if self.pv_list.item(idx).text() in self._derived_names:
+                name=self.pv_list.takeItem(idx).text()
+                self._samples_by_pv.pop(name,None)
+                self._analysis_by_pv.pop(name,None)
+        self._derived_names.clear()
         self._capture_start_ts = None
         self._capture_active = True
         self.frf_panel.set_samples({})
@@ -1717,7 +1807,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             self.capture_status.setText('Triggered — collecting post-trigger data' if self._trigger.fired else 'Armed — waiting for threshold crossing')
         self.start_btn.setEnabled(not self._capture_active)
         self.stop_btn.setEnabled(self._capture_active)
-        for w in (*self.trigger_controls,*self.capture_edit_buttons,self.sample_count_spin,self.continuous,self.preset_btn,self.pv_edit):
+        for w in (*self.trigger_controls,*self.capture_edit_buttons,self.sample_count_spin,self.continuous,self.preset_btn,self.pv_edit,self.derive_btn):
             w.setEnabled(not self._capture_active)
 
     def _log(self, message):
