@@ -1092,6 +1092,12 @@ class HardwarePanel(QtWidgets.QWidget):
         add = menu.addAction("Add to existing trend…")
         add.setEnabled(trend.isEnabled() and self.on_plot is not None)
         add.triggered.connect(lambda: self._trend_pv(pv, add=True))
+        owner=getattr(self.on_plot,"__self__",None)
+        open_daq=getattr(owner,"_open_signal_daq",None)
+        if callable(open_daq):
+            action=menu.addAction("DAQ / FFT…")
+            action.setEnabled(trend.isEnabled() and not self.demo and not pv.endswith("-Arr"))
+            action.triggered.connect(lambda checked=False:open_daq([pv]))
         if pv.endswith("-Arr") and not is_bit_array(pv):
             action = menu.addAction("Inspect waveform…")
             action.triggered.connect(lambda: self._inspect_waveform(pv))
