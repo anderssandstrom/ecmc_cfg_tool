@@ -1,6 +1,7 @@
 """Interactive target staging and limit editing; never commands motion directly."""
 import math
 from qt_compat import QtCore, QtGui, QtWidgets
+from ecmc_axis_diagnostics import axis_status_value, axis_alarm_summary, decode_msta
 
 def number(value):
     try:
@@ -8,6 +9,28 @@ def number(value):
         return n if math.isfinite(n) else None
     except (TypeError,ValueError,OverflowError):
         return None
+
+def travel_status(values,native):
+    """Readback-only graphical states, not physical switch coordinates."""
+    def flag(key):
+        value=axis_status_value(key,values.get(key))
+        return int(value) if value in (0,1) else None
+    severity,message=axis_alarm_summary(values,native)
+    if native:
+        sides=[(flag(h),flag(e),flag(s),flag(i)) for h,e,s,i in (
+            ("-LimBwd","-SftLimBwdEna-RB","-SftLimBwdIlock","-SumIlockBwd"),
+            ("-LimFwd","-SftLimFwdEna-RB","-SftLimFwdIlock","-SumIlockFwd"))]
+        moving=flag("-Moving")
+        velocity=number(values.get("-VelAct"))
+        enabled=flag("-EnaAct")
+    else:
+        bits=decode_msta(values.get(".MSTA"))
+        sides=[(flag(".LLS"),None,None,None),(flag(".HLS"),None,None,None)]
+        moving=bits.get("Moving")
+        velocity=None
+        enabled=None
+    return severity,message,sides,moving,velocity,enabled
+
 
 class AxisPositionBar(QtWidgets.QWidget):
     def __init__(self,native,on_target=None,on_limit=None):
@@ -17,9 +40,9 @@ class AxisPositionBar(QtWidgets.QWidget):
         self.armed = False
         self.pending = None
         self.values = {}
-        self.setMinimumHeight(54)
+        self.setMinimumHeight(76)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
-        self.setToolTip("Click track to stage an absolute target. Click a limit number to edit it. Move executes the target.")
+        self.setToolTip("Blue: actual · green: target · purple: staged target. Red HW: active hard switch; yellow SW: soft-limit state. End indicators are status, not measured switch positions. Click track to stage; Move executes.")
 
     def set_values(self,values):
         if self.values != values:
@@ -45,9 +68,9 @@ class AxisPositionBar(QtWidgets.QWidget):
         px,py = event.pos().x(),event.pos().y()
         keys = ("-CfgDLLM","-CfgDHLM") if self.native else (".LLM",".HLM")
         low,high = (number(self.values.get(k)) for k in keys)
-        if 34 <= py <= 54 and self.on_limit:
+        if 56 <= py <= 76 and self.on_limit:
             self.on_limit(keys[0 if px < self.width()/2 else 1])
-        elif 15 <= py < 34 and self.on_target and low is not None and high is not None and high > low:
+        elif 24 <= py < 55 and self.on_target and low is not None and high is not None and high > low:
             fraction = max(0.0,min(1.0,(px-left)/(right-left)))
             self.on_target(low+fraction*(high-low))
         else:
@@ -55,52 +78,75 @@ class AxisPositionBar(QtWidgets.QWidget):
         event.accept()
 
     def paintEvent(self,event):
-        p = QtGui.QPainter(self)
+        p=QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        v = self.values
-        native = self.native
-        keys = ("-PosAct","-TgtPosCmd","-CfgDLLM","-CfgDHLM") if native else (".RBV",".VAL",".LLM",".HLM")
-        actual,target,low,high = (number(v.get(k)) for k in keys)
-        le = number(v.get("-SftLimBwdEna-RB")) if native else 1
-        he = number(v.get("-SftLimFwdEna-RB")) if native else 1
-        fg = self.palette().color(QtGui.QPalette.Text)
-        p.setPen(fg)
-        if low is None or high is None or high <= low:
-            p.drawText(self.rect(),QtCore.Qt.AlignCenter,"Position range unavailable")
-            p.end()
+        v=self.values
+        native=self.native
+        keys=("-PosAct","-TgtPosCmd","-CfgDLLM","-CfgDHLM") if native else (".RBV",".VAL",".LLM",".HLM")
+        actual,target,low,high=(number(v.get(k)) for k in keys)
+        severity,message,sides,moving,velocity,enabled=travel_status(v,native)
+        fg=self.palette().color(QtGui.QPalette.Text)
+        red=QtGui.QColor("#c43c3c")
+        yellow=QtGui.QColor("#d6a324")
+        gray=QtGui.QColor("#89939e")
+        blue=QtGui.QColor("#287bc0")
+        green=QtGui.QColor("#26804b")
+        if severity in ("fault","warning"):
+            wash=QtGui.QColor(red if severity=="fault" else yellow)
+            wash.setAlpha(35)
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1,1,-1,-1),5,5)
+        left,right=12.0,max(13.0,self.width()-12.0)
+        y=38.0
+        def side_caption(side):
+            hard,ena,soft,interlock=side
+            return ("HW "+("?" if hard is None else "ON" if hard else "OK")
+                    + (" · SW "+("ACTIVE" if soft==1 else "?" if ena is None or soft is None else "ON" if ena else "OFF") if native else "")
+                    + (" · ILK" if interlock==1 else ""))
+        for idx,side in enumerate(sides):
+            hard,ena,soft,interlock=side
+            x0=left if idx==0 else right
+            align=QtCore.Qt.AlignLeft if idx==0 else QtCore.Qt.AlignRight
+            bounds=QtCore.QRectF(left if idx==0 else self.width()/2,2,(right-left)/2,17)
+            p.setPen(red if hard==1 or interlock==1 else yellow if soft==1 else fg)
+            p.drawText(bounds,align,side_caption(side))
+            p.setPen(QtGui.QPen(red if hard==1 else gray,4 if hard==1 else 2))
+            p.drawLine(QtCore.QPointF(x0,y-12),QtCore.QPointF(x0,y+12))
+            if native:
+                x1=x0+(6 if idx==0 else -6)
+                p.setPen(QtGui.QPen(yellow if soft==1 or ena==1 else gray,4 if soft==1 else 2,
+                                    QtCore.Qt.SolidLine if ena==1 or soft==1 else QtCore.Qt.DashLine))
+                p.drawLine(QtCore.QPointF(x1,y-8),QtCore.QPointF(x1,y+8))
+        if low is None or high is None or high<=low:
+            p.setPen(fg)
+            p.drawText(QtCore.QRectF(left+10,25,max(1,right-left-20),25),QtCore.Qt.AlignCenter,"Position range unavailable")
             return
-        left,right = 12.0,max(13.0,self.width()-12.0)
-        y = 21.0
         def x(value):
             return left+(right-left)*max(0.0,min(1.0,(value-low)/(high-low)))
         p.setPen(QtCore.Qt.NoPen)
-        p.setBrush(QtGui.QColor("#a0a9b2"))
-        p.drawRoundedRect(QtCore.QRectF(left,y-4,right-left,8),4,4)
-        for xpos,enabled in ((left,le),(right,he)):
-            p.setPen(QtGui.QPen(QtGui.QColor("#b7791f" if enabled==1 else "#89939e"),2))
-            p.drawLine(QtCore.QPointF(xpos,y-9),QtCore.QPointF(xpos,y+9))
+        p.setBrush(gray)
+        p.drawRoundedRect(QtCore.QRectF(left+8,y-3,max(1,right-left-16),6),3,3)
         if actual is not None:
             pos=x(actual)
-            p.setPen(QtGui.QPen(QtGui.QColor("#c43c3c" if actual<low or actual>high else "#287bc0"),3))
-            p.drawLine(QtCore.QPointF(pos,y-13),QtCore.QPointF(pos,y+6))
+            p.setPen(QtGui.QPen(red if actual<low or actual>high else blue,3))
+            p.drawLine(QtCore.QPointF(pos,y-12),QtCore.QPointF(pos,y+7))
         if target is not None:
             pos=x(target)
             p.setPen(QtCore.Qt.NoPen)
-            p.setBrush(QtGui.QColor("#26804b"))
+            p.setBrush(green)
             p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(pos,y+5),QtCore.QPointF(pos-5,y+14),QtCore.QPointF(pos+5,y+14)]))
         if self.pending is not None:
             pos=x(self.pending)
             p.setPen(QtGui.QPen(QtGui.QColor("#8661c5"),2,QtCore.Qt.DashLine))
             p.drawLine(QtCore.QPointF(pos,y-12),QtCore.QPointF(pos,y+12))
         p.setPen(fg)
-        p.drawText(QtCore.QRectF(left,34,(right-left)/2,18),QtCore.Qt.AlignLeft,f"{low:.6g}")
-        p.drawText(QtCore.QRectF((left+right)/2,34,(right-left)/2,18),QtCore.Qt.AlignRight,f"{high:.6g}")
-        legend = "Actual · Target"
-        if self.pending is not None:
-            legend += " · Draft (purple)"
-        if native and (le != 1 or he != 1):
-            legend += "   • Limit disabled/unknown"
-        p.drawText(QtCore.QRectF(0,0,self.width(),12),QtCore.Qt.AlignCenter,legend)
+        p.drawText(QtCore.QRectF(left,56,(right-left)/2,18),QtCore.Qt.AlignLeft,f"{low:.6g}")
+        p.drawText(QtCore.QRectF((left+right)/2,56,(right-left)/2,18),QtCore.Qt.AlignRight,f"{high:.6g}")
+        center=("Moving "+("→" if velocity is not None and velocity>0 else "←" if velocity is not None and velocity<0 else "↔")
+                if moving==1 else "Disabled" if enabled==0 else "Idle" if moving==0 else "State ?")
+        if self.pending is not None: center+=" · Draft"
+        p.drawText(QtCore.QRectF(left+25,18,max(1,right-left-50),15),QtCore.Qt.AlignCenter,center)
         p.end()
 
 class AxisStatusIcon(QtWidgets.QLabel):
