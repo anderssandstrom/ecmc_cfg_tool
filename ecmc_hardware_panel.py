@@ -68,10 +68,11 @@ class AxisLinksTask(QtCore.QRunnable):
             client=EpicsClient(timeout=self.timeout)
             for pv in self.pvs:
                 try:
-                    value=client.get(pv,as_string=True)
+                    value=client.get_optional(pv,as_string=True)
                     if value is not None and str(value).strip():
-                        prefix=client.get(pv+".DESC",as_string=True)
-                        result.append((pv,str(value).strip(),str(prefix or "").strip()))
+                        prefix=client.get_optional(pv+".DESC",as_string=True)
+                        if prefix is not None and str(prefix).strip():
+                            result.append((pv,str(value).strip(),str(prefix).strip()))
                 except Exception:
                     continue
         except Exception:
