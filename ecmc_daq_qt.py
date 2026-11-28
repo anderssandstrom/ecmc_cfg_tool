@@ -811,6 +811,7 @@ class DaqWindow(QtWidgets.QMainWindow):
 
         self._refresh_timer = QtCore.QTimer(self)
         self._refresh_timer.setInterval(120)
+        self._last_live_fft=0.0
         self._refresh_timer.timeout.connect(self._refresh_views)
 
         self.prefix_edit.setText(self._default_prefix)
@@ -1319,6 +1320,8 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._capture_goal = int(value)
 
     def _on_analysis_settings_changed(self, _checked=False):
+        self._pending_refresh=True
+        self._last_live_fft=0.0
         self._refresh_views()
 
     def _set_analysis_range(self, start_s, end_s, *, from_plot=False):
@@ -1333,17 +1336,19 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.range_end_spin.setValue(end)
         self.range_start_spin.blockSignals(False)
         self.range_end_spin.blockSignals(False)
-        if not from_plot:
-            self.time_plot.set_selection_range(start, end)
-        self._refresh_views()
+        self.time_plot.set_selection_range(start, end)
+        for plot in self._separate_plots.values():
+            plot.set_selection_range(start,end)
+        self._pending_refresh=True
+        if not self._capture_active:
+            self._refresh_views()
 
     def _analysis_controls_span(self):
         max_span = 0.0
         for samples in self._samples_by_pv.values():
-            clean = _sanitize_samples(samples)
-            if len(clean) >= 2:
-                origin = self._capture_start_ts if self._capture_start_ts is not None else clean[0][0]
-                max_span = max(max_span, float(clean[-1][0]) - float(origin))
+            if len(samples) >= 2:
+                origin = self._capture_start_ts if self._capture_start_ts is not None else min(t for t,_ in samples)
+                max_span = max(max_span, max(t for t,_ in samples) - origin)
         return max_span
 
     def _sync_analysis_range_controls(self, *, keep_manual=True):
@@ -1872,6 +1877,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._derived_names.clear()
         self._capture_start_ts = None
         self._capture_active = True
+        self._last_live_fft=0.0
         self.frf_panel.set_samples({})
         self._rolling_capture = self.continuous.isChecked() and self._trigger is None
         self.analysis_tabs.setCurrentIndex(0)
@@ -1900,6 +1906,7 @@ class DaqWindow(QtWidgets.QMainWindow):
 
     def _analysis_tab_changed(self,index):
         self._pending_refresh=True
+        self._last_live_fft=0.0
         if not self._capture_active:
             self._refresh_views()
         if index==2:
@@ -1971,7 +1978,12 @@ class DaqWindow(QtWidgets.QMainWindow):
         summary_parts = []
         selected = self._selected_pvs()
         self._sync_analysis_range_controls()
-        compute_fft = not self._capture_active or self.analysis_tabs.currentIndex()==1
+        now=time.monotonic()
+        live_fft=self._capture_active and self.analysis_tabs.currentIndex()==1
+        compute_fft=not self._capture_active or (live_fft and now-self._last_live_fft>=1.0)
+        if live_fft and compute_fft:
+            self._last_live_fft=now
+        visible=self._visible_pvs()
         for pv in selected:
             samples = list(self._samples_by_pv.get(pv, []) or [])
             if samples and self._capture_start_ts is None:
@@ -1979,8 +1991,9 @@ class DaqWindow(QtWidgets.QMainWindow):
             if samples:
                 origin = self._capture_start_ts if self._capture_start_ts is not None else samples[0][0]
                 time_series[pv] = [(max(0.0, float(ts) - float(origin)), float(val)) for ts, val in samples]
-            if not compute_fft:
-                self._analysis_by_pv[pv] = {"span_s": max(0.0,samples[-1][0]-samples[0][0]) if len(samples)>1 else None}
+            if not compute_fft or (self._capture_active and pv not in visible):
+                if not live_fft:
+                    self._analysis_by_pv[pv] = {"span_s": max(0.0,samples[-1][0]-samples[0][0]) if len(samples)>1 else None}
                 continue
             analysis = _analyze_signal(
                 samples,
@@ -2015,7 +2028,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             self._update_separate_plots(shown)
         if compute_fft:
             self.spectrum_window.set_plots({}, {k:v for k,v in freq_series.items() if k in visible}, " | ".join(summary_parts))
-        else:
+        elif not live_fft:
             self.spectrum_window.plot_widget.set_series({})
         if not self.stats_table.isHidden():
             self._reload_stats_table(selected)
@@ -2034,6 +2047,12 @@ class DaqWindow(QtWidgets.QMainWindow):
         item=self.pv_list.currentItem()
         name=item.text() if item is not None else next(iter(self._selected_pvs()),None)
         origin=self._capture_start_ts
+        if self._capture_active:
+            self.cursor_readout.setText(text+"\nStop capture to measure signal values.")
+            self.motion_metrics.setText("Stop capture for noise and sampling statistics.")
+            if self.analysis_tabs.currentIndex()==1:
+                self._update_peak_summary(name)
+            return
         if name and origin is not None:
             rows=_sanitize_samples(self._samples_by_pv.get(name,[]))
             stamps=[t for t,_ in rows]
@@ -2065,7 +2084,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             self.spectrum_window.plot_widget.set_markers({})
             return
         self.peak_summary.setText(
-            f"Bin spacing {fs/n:.4g} Hz · Nyquist {fs/2:.4g} Hz\n"
+            ("Live FFT · max 1 update/s\n" if self._capture_active else "")+f"Bin spacing {fs/n:.4g} Hz · Nyquist {fs/2:.4g} Hz\n"
             + ("Peaks: "+"  |  ".join(f"{f:.4g} Hz ({v:.4g})" for f,v in peaks)
                if peaks else "No prominent interior peaks"))
         self.peak_summary.setToolTip("FFT uses the latest power-of-two portion of the longest contiguous sample run. Candidate spectral peaks of selected signal, not confirmed mechanical resonances. DC, first nonzero bin and Nyquist endpoint excluded. Threshold: max(2% of maximum, four times median amplitude).")
