@@ -83,6 +83,49 @@ def motion_sample_metrics(samples):
     return result
 
 
+def move_response_metrics(command, actual, tolerance=None):
+    """One selected point-to-point move; final command must remain constant."""
+    c,a=_sanitize_samples(command),_sanitize_samples(actual)
+    if min(len(c),len(a))<5:
+        raise ValueError("Select one move, including initial and final standstill.")
+    start,target=c[0][1],c[-1][1]
+    distance=target-start
+    if abs(distance)<=1e-15:
+        raise ValueError("Selected command has no net move.")
+    band=abs(distance)*0.02 if tolerance is None else float(tolerance)
+    if not math.isfinite(band) or band<=0:
+        raise ValueError("Tolerance must be positive.")
+    direction=1 if distance>0 else -1
+    eps=abs(distance)*1e-6
+    departures=[i for i,(_,v) in enumerate(c) if abs(v-start)>eps]
+    unfinished=[i for i,(_,v) in enumerate(c) if abs(v-target)>eps]
+    if not departures or not unfinished or departures[0]==0 or unfinished[-1]>=len(c)-2:
+        raise ValueError("Include command standstill before and after the move.")
+    begin=c[departures[0]][0]
+    end=c[unfinished[-1]+1][0]
+    if any(direction*(v-u)<-eps for (_,u),(_,v) in zip(c,c[1:])):
+        raise ValueError("Select a single monotonic commanded move.")
+    tail=[(t,v) for t,v in a if t>=end]
+    if len(tail)<3 or a[0][0]>begin:
+        raise ValueError("Actual position must cover the move and final standstill.")
+    dt=_median([t1-t0 for (t0,_),(t1,_) in zip(a,a[1:])])
+    if not dt or any(t1-t0>2.5*dt for (t0,_),(t1,_) in zip(a,a[1:]) if t1>=begin):
+        raise ValueError("Actual position has long sample gaps; settling cannot be verified.")
+    moving=[(t,v) for t,v in a if t>=begin]
+    def crossing(fraction):
+        return next((t for t,v in moving if direction*(v-start)>=fraction*abs(distance)),None)
+    t10,t90=crossing(.1),crossing(.9)
+    outside=[i for i,(_,v) in enumerate(tail) if abs(v-target)>band]
+    index=outside[-1]+1 if outside else 0
+    settled=tail[index][0]-end if index<len(tail)-2 else None
+    overshoot=max(0.0,max(direction*(v-target) for _,v in moving))
+    last=tail[-max(3,len(tail)//5):]
+    error=math.fsum(v-target for _,v in last)/len(last)
+    return dict(distance=distance, tolerance=band, rise=None if t10 is None or t90 is None else t90-t10,
+                overshoot=overshoot, overshoot_pct=100*overshoot/abs(distance), settling=settled,
+                final_error=error, observed=tail[-1][0]-end, command_duration=end-begin)
+
+
 def derive_motion_signal(a, operation, b=(), scale=1.0, offset=0.0):
     """Offline derivation from captured events. Never extrapolate or bridge long gaps."""
     from bisect import bisect_left
@@ -977,6 +1020,9 @@ class DaqWindow(QtWidgets.QMainWindow):
         for label,key in (("Difference A − kB − offset","difference"),("Velocity (d/dt)","velocity"),("Acceleration (d²/dt²)","acceleration")):
             action=derive_menu.addAction(label)
             action.triggered.connect(lambda checked=False,k=key:self._derive_signal(k))
+        derive_menu.addSeparator()
+        response=derive_menu.addAction("Move response…")
+        response.triggered.connect(self._show_move_response)
         self.derive_btn.setMenu(derive_menu)
         signal_actions.addWidget(self.derive_btn)
         left_layout.addLayout(signal_actions)
@@ -1446,6 +1492,53 @@ class DaqWindow(QtWidgets.QMainWindow):
         if log:
             self._log(f"Added PV: {name}")
         self._refresh_views()
+
+    def _show_move_response(self):
+        if self._capture_active or self._capture_start_ts is None:
+            return
+        names=[n for n in self._selected_pvs() if len(self._samples_by_pv.get(n,[]))>=5]
+        if len(names)<2:
+            QtWidgets.QMessageBox.information(self,"Move response","Capture commanded and actual position first.")
+            return
+        dialog=QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Move response")
+        form=QtWidgets.QFormLayout(dialog)
+        command,actual=QtWidgets.QComboBox(),QtWidgets.QComboBox()
+        for combo in (command,actual): combo.addItems(names)
+        command.setCurrentIndex(next((i for i,n in enumerate(names) if n.endswith("-PosSet")),0))
+        actual.setCurrentIndex(next((i for i,n in enumerate(names) if n.endswith("-PosAct")),1))
+        tolerance=QtWidgets.QLineEdit()
+        tolerance.setPlaceholderText("Auto: 2% of move")
+        form.addRow("Command",command)
+        form.addRow("Actual position",actual)
+        form.addRow("Tolerance ±",tolerance)
+        result=QtWidgets.QLabel("Select one move with standstill before and after.")
+        result.setWordWrap(True)
+        result.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        run=QtWidgets.QPushButton("Analyze")
+        form.addRow(run)
+        form.addRow(result)
+        def analyze():
+            def rows(name):
+                return _slice_samples_by_relative_time(self._samples_by_pv.get(name,[]),self._capture_start_ts,self._analysis_start_s,self._analysis_end_s)
+            try:
+                if command.currentText()==actual.currentText():
+                    raise ValueError("Select distinct command and actual signals.")
+                band=float(tolerance.text()) if tolerance.text().strip() else None
+                m=move_response_metrics(rows(command.currentText()),rows(actual.currentText()),band)
+                rise="Not reached" if m["rise"] is None else f"{m['rise']:.4g} s"
+                settle="Not observed" if m["settling"] is None else f"{m['settling']:.4g} s"
+                result.setText(f"Move: {m['distance']:.6g}  |  Band: ±{m['tolerance']:.6g}\\n"
+                    f"Rise (10–90%): {rise}\\n"
+                    f"Overshoot: {m['overshoot']:.6g} ({m['overshoot_pct']:.3g}%)\\n"
+                    f"Settling after command ends: {settle}\\n"
+                    f"Final error: {m['final_error']:.6g}\\n"
+                    f"Observed after command: {m['observed']:.4g} s")
+            except ValueError as exc:
+                result.setText(str(exc))
+        run.clicked.connect(analyze)
+        analyze()
+        (getattr(dialog,"exec",None) or dialog.exec_)()
 
     def _derive_signal(self,operation):
         if self._capture_active:
