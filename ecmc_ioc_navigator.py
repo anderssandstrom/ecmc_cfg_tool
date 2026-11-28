@@ -369,7 +369,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             widget.set_write_protected(self.widget_protection.isChecked())
             for name in ("arm","write_enable"):
                 control = getattr(widget,name,None)
-                if control is not None:
+                if control is not None and not (name=="arm" and isinstance(widget,AxisExpertPanel)):
                     control.hide()
         if self.tabs.count() == 1 and self.tabs.widget(0).property("placeholder"):
             old = self.tabs.widget(0)
