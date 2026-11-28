@@ -1625,7 +1625,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
 
     def _toggle_live(self, checked):
         self._stop_live()
-        if not checked or not self._startup_axis_probe_ok or self.view_mode.currentText() != 'Controller Sketch':
+        if not checked or not self.isVisible() or not self._startup_axis_probe_ok or self.view_mode.currentText() != 'Controller Sketch':
             return
         ident = self._context_identity()
         if ident != self._controller_mode_identity:
@@ -1735,8 +1735,17 @@ class CntrlWindow(QtWidgets.QMainWindow):
             read_auto_enable=read_auto_enable)
         self._tuning_window.show()
 
+    def showEvent(self,event):
+        super().showEvent(event)
+        if hasattr(self,'live_check') and self.live_check.isChecked():
+            QtCore.QTimer.singleShot(0,lambda:self._toggle_live(self.live_check.isChecked()))
+
+    def hideEvent(self,event):
+        self._stop_live()
+        super().hideEvent(event)
+
     def closeEvent(self, event):
-        if self._tuning_window is not None and self._tuning_window.isVisible():
+        if self._tuning_window is not None and (self._tuning_window.isVisible() or self._tuning_window.active or self._tuning_window.stop_pending):
             if not self._tuning_window.close():
                 event.ignore()
                 return
