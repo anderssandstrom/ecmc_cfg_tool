@@ -328,7 +328,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.enable_button,0,5)
         command_grid.setColumnStretch(4,0)
         command_grid.setColumnStretch(6,1)
-        self._shortcut_readbacks={}
         available = {caption:(suffix,values) for caption,suffix,values in
                      (NATIVE_ACTIONS if native else MOTOR_ACTIONS)}
         for caption,short in (("Tweak −","◀ Tweak"),("Tweak +","Tweak ▶"),
@@ -351,8 +350,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 suffix,values = available[caption]
                 button.clicked.connect(lambda checked=False,suffix=suffix,values=values: self._write(suffix,values))
                 self._action_buttons.append(button)
-                if suffix in ("-TwkBwdCmd","-TwkFwdCmd"):
-                    self._shortcut_readbacks[button]=suffix
             else:
                 button.setEnabled(False)
                 button.setToolTip(caption+" unavailable in this interface")
@@ -1077,14 +1074,13 @@ class AxisExpertPanel(QtWidgets.QWidget):
         wanted.update(pv for pv,w in self._labels.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._summary_values.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._controller_live.items() if w.isVisible())
-        wanted.update(self.base+s for b,s in self._shortcut_readbacks.items() if b.isVisible())
         tab=self.detail_tabs.tabText(self.detail_tabs.currentIndex())
         if tab in ("Encoders","Homing"):
             wanted.update(self.base+s for s in ("-EncCnt","-SetEncIdCmd-RB","-EncMode-RB","-movHomCmd","-SeqState"))
         if tab=="Readiness":
             from ecmc_axis_readiness import diagnose
             wanted.update(self.base+k for row in diagnose({},native) for k in row[3])
-        return wanted & (set(self._labels)|{self.base+s for s in self._shortcut_readbacks.values()})
+        return wanted & set(self._labels)
 
     def _sync_monitor_scope(self):
         wanted=self._monitor_scope()
@@ -1129,8 +1125,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for icon in self._status_icons + self._msta_icons:
             icon.set_values({})
         if hasattr(self,"enable_button"): self.enable_button.set_value(None)
-        for button in getattr(self,"_shortcut_readbacks",{}):
-            button.setStyleSheet("QPushButton:pressed { background-color: #26804b; color: white; }")
         if getattr(self,"home_indicators",None) is not None: self.home_indicators.update_samples({})
         if hasattr(self,'_readiness'): self._readiness.update_samples({})
         self.status.setText("Paused")
@@ -1198,19 +1192,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if self.tweak_value.text()!=text:
                 self.tweak_value.setText(text)
         self.enable_button.set_value(samples.get("-EnaCmd-RB" if self.interface.currentData()=="native" else ".CNEN"))
-        for button,suffix in self._shortcut_readbacks.items():
-            value=None
-            if not self.demo:
-                try:
-                    pv=self._pvs.get(self.base+suffix)
-                    if pv is not None:
-                        snap=pv.snapshot()
-                        if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
-                            value=snap.get("value")
-                except Exception: pass
-            style="QPushButton:pressed { background-color: #26804b; color: white; }"
-            if value==1: style+=" QPushButton { background-color: #26804b; color: white; }"
-            if button.styleSheet()!=style: button.setStyleSheet(style)
         if self.home_indicators is not None: self.home_indicators.update_samples(samples)
         if self.home_status is not None:
             proc=samples.get("-movHomCmd")
