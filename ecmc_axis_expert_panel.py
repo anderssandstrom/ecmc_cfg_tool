@@ -1,7 +1,7 @@
 """Visibility-scoped axis commissioning controls."""
 import math
 import time
-from qt_compat import QtCore, QtWidgets
+from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_axis_diagnostics import position_trend_pvs, axis_signals, NATIVE_EDIT, MOTOR_EDIT, NATIVE_ACTIONS, MOTOR_ACTIONS, BOOL_COMMANDS, BOOL_STATUS, MOTION_ENUMS, format_axis_value, axis_status_value, decode_msta, MSTA_BITS, axis_alarm_summary
 from ecmc_hardware_widgets import SignalValue, BooleanValue, BooleanStatus, AlarmSummary
 from ecmc_axis_write import AxisWriteTask
@@ -16,10 +16,55 @@ from ecmc_homing_spec import HOME_PROCEDURES, home_procedure_label
 from ecmc_homing_indicators import HomingIndicators
 from ecmc_hardware_write import parse_write_value, EnumTask, WriteTask
 
+class ControllerDiagram(QtWidgets.QWidget):
+    """Compact conceptual position-feedback diagram; not a drive-mode model."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(100)
+        self.setMinimumWidth(250)
+        self.setToolTip("Conceptual position feedback. Actual drive mode, feedforward, inner loops and limits are shown in the Controller App.")
+
+    def paintEvent(self,event):
+        p=QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.scale(self.width()/360.0,self.height()/100.0)
+        fg=self.palette().color(QtGui.QPalette.Text)
+        p.setPen(QtGui.QPen(fg,1.2))
+        def line(x,y,a,b):
+            p.drawLine(QtCore.QPointF(x,y),QtCore.QPointF(a,b))
+        def arrow(x,y,a,b):
+            line(x,y,a,b)
+            angle=math.atan2(b-y,a-x)
+            for offset in (-.5,.5):
+                line(a,b,a-6*math.cos(angle+offset),b-6*math.sin(angle+offset))
+        def label(x,y,w,h,text):
+            p.drawText(QtCore.QRectF(x,y,w,h),QtCore.Qt.AlignCenter,text)
+        label(1,7,55,16,"PosSet")
+        arrow(4,36,63,36)
+        p.drawEllipse(QtCore.QPointF(76,36),12,12)
+        label(64,24,24,24,"Σ")
+        label(53,20,12,12,"+")
+        label(81,48,12,12,"−")
+        arrow(88,36,121,36)
+        label(87,7,40,16,"Error")
+        p.drawRoundedRect(QtCore.QRectF(121,16,100,40),4,4)
+        label(121,16,100,20,"Position PID")
+        label(121,36,100,18,"P · I · D")
+        arrow(221,36,258,36)
+        p.drawRoundedRect(QtCore.QRectF(258,16,94,40),4,4)
+        label(258,16,94,40,"Drive / axis")
+        line(305,56,305,80)
+        line(305,80,76,80)
+        arrow(76,80,76,48)
+        label(140,81,100,17,"PosAct feedback")
+        p.end()
+
+
 class AxisExpertPanel(QtWidgets.QWidget):
     def __init__(self, base, axis_id, demo=False, on_plot=None, actions=(), interface="native"):
         super().__init__()
         self.base,self.demo,self.on_plot = base,demo,on_plot
+        self._controller_action=next((fn for caption,fn in actions if caption=="Controller"),None)
         self._closed = False
         self._pvs = {}
         self._labels = {}
@@ -121,6 +166,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.addWidget(self.scroll,1)
         buttons = QtWidgets.QHBoxLayout()
         for caption,action in actions:
+            if caption=="Controller":
+                continue
             b = QtWidgets.QPushButton(caption)
             b.clicked.connect(lambda checked=False, action=action: action())
             buttons.addWidget(b)
@@ -150,6 +197,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._labels = {}
         self._encoder_homing = None
         self._encoder_overview = None
+        self._controller_live={}
         self.home_selector = None
         self.home_status = None
         self.home_indicators = None
@@ -382,6 +430,38 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 grid.setColumnStretch(2,1)
             elif compact:
                 grid.setColumnStretch(3,1)
+            if group == "Controller":
+                # Reuse the existing editable gain widgets and protected write path.
+                for widget in self._labels.values():
+                    if widget.parent() is box:
+                        grid.removeWidget(widget)
+                for i in reversed(range(grid.count())):
+                    item=grid.takeAt(i)
+                    w=item.widget()
+                    if w is not None and w not in self._labels.values(): w.deleteLater()
+                diagram=ControllerDiagram()
+                grid.addWidget(diagram,0,0,1,4)
+                for col,(caption,suffix) in enumerate((("Setpoint","-PosSet"),("Actual","-PosAct"),("Following error","-PosErr"))):
+                    grid.addWidget(QtWidgets.QLabel(caption),1,col)
+                    value=QtWidgets.QLabel("—")
+                    value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+                    value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
+                    grid.addWidget(value,2,col)
+                    self._controller_live[suffix]=value
+                for col,(caption,suffix) in enumerate((("P · Kp","-Ctrl-Kp"),("I · Ki","-Ctrl-Ki"),("D · Kd","-Ctrl-Kd"))):
+                    grid.addWidget(QtWidgets.QLabel(caption),3,col)
+                    grid.addWidget(self._labels[self.base+suffix],4,col)
+                actions_row=QtWidgets.QHBoxLayout()
+                if self._controller_action:
+                    launch=QtWidgets.QPushButton("Open Controller App")
+                    launch.clicked.connect(lambda checked=False:self._controller_action())
+                    actions_row.addWidget(launch)
+                if self.on_plot:
+                    trend=QtWidgets.QPushButton("Trend signals")
+                    trend.clicked.connect(lambda checked=False:self.on_plot([self.base+s for s in ("-PosSet","-PosAct","-PosErr","-VelAct")],demo_value=self._demo_value if self.demo else None))
+                    actions_row.addWidget(trend)
+                actions_row.addStretch()
+                grid.addLayout(actions_row,5,0,1,4)
             if group == "Homing":
                 home_row=QtWidgets.QHBoxLayout()
                 self.home_selector=QtWidgets.QComboBox()
@@ -930,6 +1010,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._overview.set_values({})
             self._overview.set_armed(False)
             self._overview.set_pending(None)
+        for label in getattr(self,"_controller_live",{}).values():
+            label.setText("—")
         for label in getattr(self,"_summary_values",{}).values():
             label.setText("—")
         for icon in self._status_icons + self._msta_icons:
@@ -1021,6 +1103,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
         self._overview.set_values(samples)
+        for suffix,label in self._controller_live.items():
+            text=format_axis_value(samples.get(suffix),self._precision)
+            if label.text()!=text: label.setText(text)
         units=samples.get("-TgtPosCmd.EGU" if self.interface.currentData()=="native" else ".EGU")
         units=str(units).strip() if units is not None else ""
         for suffix,label in self._summary_values.items():
