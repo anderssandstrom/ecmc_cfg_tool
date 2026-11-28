@@ -1141,6 +1141,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.separate_area.hide()
         time_layout.addWidget(self.separate_area,1)
         self._separate_plots={}
+        self.time_plot.x_view_changed.connect(self._sync_time_zoom)
         self.analysis_tabs.addTab(time_page, "Time domain")
         fft_page=QtWidgets.QWidget()
         fft_layout=QtWidgets.QVBoxLayout(fft_page)
@@ -1405,8 +1406,12 @@ class DaqWindow(QtWidgets.QMainWindow):
         separate=self.display_mode.currentText()=="Separate"
         self.time_plot.setVisible(not separate)
         self.separate_area.setVisible(separate)
-        self.time_plot.reset_zoom()
         self._visibility_changed()
+
+    def _sync_time_zoom(self,extent):
+        self.time_plot.set_x_view(extent)
+        for plot in self._separate_plots.values():
+            plot.set_x_view(extent)
 
     def _update_separate_plots(self,series):
         names=list(series)
@@ -1415,7 +1420,7 @@ class DaqWindow(QtWidgets.QMainWindow):
                 plot=self._separate_plots.pop(name)
                 self.separate_layout.removeWidget(plot)
                 plot.deleteLater()
-        xmax=max((t for points in series.values() for t,_ in points),default=1.0)
+        xmax=max((float(q[-1][0])-self._capture_start_ts for q in self._samples_by_pv.values() if q),default=1.0) if self._capture_start_ts is not None else 1.0
         for name,points in series.items():
             if name not in self._separate_plots:
                 plot=SeriesPlotWidget()
@@ -1424,6 +1429,8 @@ class DaqWindow(QtWidgets.QMainWindow):
                 plot.set_x_floor(0.0)
                 plot.set_selection_enabled(True)
                 plot.range_changed.connect(self._on_plot_range_changed)
+                plot.x_view_changed.connect(self._sync_time_zoom)
+                plot.set_x_view(self.time_plot.view_state()["x_range"])
                 self._separate_plots[name]=plot
                 self.separate_layout.addWidget(plot,1)
             plot=self._separate_plots[name]
@@ -2002,6 +2009,7 @@ class DaqWindow(QtWidgets.QMainWindow):
                 hi=max(v for _,v in points)
                 shown[key]=[(t,(v-lo)/(hi-lo) if hi>lo else 0.5) for t,v in points]
         self.time_plot.set_axes(title="Time Domain",x_label="Time [s]",y_label="Normalized [0–1]" if normalized else "Value",empty_text="Add signals and start a capture.")
+        self.time_plot.set_x_extent(0.0,max((t for points in time_series.values() for t,_ in points),default=1.0))
         self.time_plot.set_series(shown)
         if self.display_mode.currentText()=="Separate":
             self._update_separate_plots(shown)
