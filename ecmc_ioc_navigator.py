@@ -1294,14 +1294,14 @@ class IocNavigator(QtWidgets.QMainWindow):
         if not selected:
             pane._choose()
 
-    def _open_native_axis_expert(self, data, interface="native"):
+    def _open_native_axis_expert(self, data, interface="native",prefix=None,master=None):
         from ecmc_axis_expert_panel import AxisExpertPanel
         base = data.get("motor", "")
         if not base:
             self.statusBar().showMessage("No axis PV base discovered.", 5000)
             return
-        prefix=self._snapshot.get("prefix") or self._prefix()
-        master=self._snapshot.get("master","0")
+        prefix=prefix or self._snapshot.get("prefix") or self._prefix()
+        master=self._snapshot.get("master","0") if master is None else master
         data=dict(data)
         key = (prefix, base, self._demo)
         for index in range(self.tabs.count()):
@@ -1333,6 +1333,34 @@ class IocNavigator(QtWidgets.QMainWindow):
             (directory / "ecmc_motorx_all.ui").is_file()
             for directory in panel_directories(self.caqtdm_override)) else "motorx_all.ui"
         self._caqtdm(panel, macro)
+
+    def _open_linked_axis(self,prefix,motor):
+        key=(prefix,motor,self._demo)
+        for i in range(self.tabs.count()):
+            if getattr(self.tabs.widget(i),"_axis_expert_key",None)==key:
+                self.tabs.setCurrentIndex(i)
+                return
+        snapshot=self._snapshot
+        if snapshot.get("prefix")==prefix:
+            matches=[a for a in snapshot.get("axes",[]) if a.get("motor")==motor]
+            if len(matches)==1:
+                self._open_native_axis_expert(matches[0],prefix=prefix,master=snapshot.get("master","0"))
+                return
+        if self._demo:
+            self.statusBar().showMessage("Linked demo axis unavailable",5000)
+            return
+        # Resolve the actual axis ID from discovery, never guess it from channel or slave.
+        task=DiscoveryTask(prefix,self.timeout,self.host_pv_edit.text().strip())
+        self._tasks.add(task)
+        def done(snapshot,error):
+            self._tasks.discard(task)
+            matches=[a for a in snapshot.get("axes",[]) if a.get("motor")==motor] if not error else []
+            if len(matches)!=1:
+                QtWidgets.QMessageBox.warning(self,"Axis unavailable",error or f"No unique axis found for {motor} in {prefix}.")
+                return
+            self._open_native_axis_expert(matches[0],prefix=prefix,master=snapshot.get("master","0"))
+        task.signals.finished.connect(done)
+        self.thread_pool.start(task)
 
     def _open_axis_hardware(self, data, prefix=None, master=None):
         prefix = prefix or self._snapshot.get("prefix") or self._prefix()
@@ -1373,7 +1401,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
         from ecmc_axis_hardware_panel import AxisHardwarePanel
         panel=AxisHardwarePanel(prefix,master,hardware,
-                                timeout=self.timeout,demo=self._demo,on_plot=self._open_hardware_trend)
+                                timeout=self.timeout,demo=self._demo,on_plot=self._open_hardware_trend,
+                                on_axis=self._open_linked_axis,axis_context=(prefix,motor))
         panel._axis_hardware_key=key
         self._add_tool_tab(panel,f"{motor} Hardware")
 
@@ -1491,10 +1520,11 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._add_tool_tab(panel, f"EtherCAT m{master}")
 
     def _open_native_hardware(self, slaves, title):
-        panel = HardwarePanel(self._snapshot.get("prefix") or self._prefix(),
-                              self._snapshot.get("master", "0"), slaves,
+        prefix=self._snapshot.get("prefix") or self._prefix()
+        master=self._snapshot.get("master","0")
+        panel = HardwarePanel(prefix,master,slaves,
                               timeout=self.timeout, demo=self._demo,
-                              on_plot=self._open_hardware_trend)
+                              on_plot=self._open_hardware_trend,on_axis=self._open_linked_axis)
         self._add_tool_tab(panel, title)
 
     def _open_engineering_tool(self, kind):
