@@ -365,6 +365,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 setter(protected)
 
     def _add_tool_tab(self, widget, title):
+        from ecmc_axis_expert_panel import AxisExpertPanel
         if hasattr(widget,"set_write_protected"):
             widget.set_write_protected(self.widget_protection.isChecked())
             for name in ("arm","write_enable"):
