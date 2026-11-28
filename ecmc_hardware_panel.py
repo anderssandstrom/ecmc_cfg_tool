@@ -79,11 +79,29 @@ class AxisLinksTask(QtCore.QRunnable):
         self.signals.finished.emit(result)
 
 
+class MonitorAxisLinksTask(QtCore.QRunnable):
+    def __init__(self,axes,master,slave,default_master,timeout):
+        super().__init__()
+        self.args=axes,master,slave,default_master
+        self.timeout=timeout
+        self.signals=ReadSignals()
+
+    def run(self):
+        from ecmc_axis_hardware import monitor_axis_links
+        try:
+            rows=monitor_axis_links(EpicsClient(timeout=self.timeout),*self.args)
+            self.signals.finished.emit((rows,""))
+        except Exception as ex:
+            self.signals.finished.emit(([],str(ex)))
+
+
 class HardwarePanel(QtWidgets.QWidget):
-    def __init__(self, prefix, master, slaves, timeout=1.0, demo=False, on_plot=None,on_axis=None,axis_context=None):
+    def __init__(self, prefix, master, slaves, timeout=1.0, demo=False, on_plot=None,on_axis=None,axis_context=None,known_axes=()):
         super().__init__()
         self.timeout, self.demo, self.on_plot = timeout, demo, on_plot
         self.on_axis,self.axis_context=on_axis,axis_context
+        self._known_axes=[dict(a) for a in known_axes]
+        self._monitor_link_cache={}
         self._axis_link_generation=0
         self._identity_cache={}
         self._identity_task=None
@@ -205,6 +223,7 @@ class HardwarePanel(QtWidgets.QWidget):
             return
         self._axis_link_generation+=1
         self._identity_cache.clear()
+        self._monitor_link_cache.clear()
         self.axis_links.hide()
         self.axis_links.menu().clear()
         self._stop_monitors()
@@ -299,6 +318,9 @@ class HardwarePanel(QtWidgets.QWidget):
         if self.demo:
             self.axis_links.setVisible(bool(menu.actions()))
             return
+        if self._known_axes:
+            action=menu.addAction('Find axes using limit/home inputs…')
+            action.triggered.connect(lambda checked=False,s=dict(slave),a=action:self._find_monitor_axes(s,a))
         self.axis_links.setVisible(bool(menu.actions()))
         channels=set()
         for name,_ in pairs:
@@ -325,6 +347,40 @@ class HardwarePanel(QtWidgets.QWidget):
                 action=menu.addAction(f"{channel} · {motor}")
                 action.triggered.connect(lambda checked=False,p=prefix,m=motor:self.on_axis(p,m))
             self.axis_links.setVisible(bool(menu.actions()))
+        task.signals.finished.connect(done)
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    def _find_monitor_axes(self,slave,action):
+        if self._closed:
+            return
+        address=(int(slave.get("master",self.master)),int(slave["id"]))
+        generation=self._axis_link_generation
+        def present(rows,error):
+            if self._closed or generation!=self._axis_link_generation:
+                return
+            action.setText("Refresh hardware to search again" if rows else "No limit/home links found" if not error else "Lookup failed — refresh to retry")
+            action.setEnabled(False)
+            if error:
+                action.setToolTip(error)
+                return
+            self._monitor_link_cache[address]=rows
+            menu=self.axis_links.menu()
+            for motor,roles in rows:
+                item=menu.addAction(f"{motor} · {', '.join(roles)}")
+                item.triggered.connect(lambda checked=False,p=self.prefix,m=motor:self.on_axis(p,m))
+            # Reopen the menu after the asynchronous lookup so links are immediately accessible.
+            if self.isVisible():
+                self.axis_links.showMenu()
+        if address in self._monitor_link_cache:
+            present(self._monitor_link_cache[address],"")
+            return
+        action.setEnabled(False)
+        action.setText("Searching existing axis links…")
+        task=MonitorAxisLinksTask(self._known_axes,*address,self.master,min(self.timeout,.25))
+        self._axis_link_tasks.add(task)
+        def done(result):
+            self._axis_link_tasks.discard(task)
+            present(*result)
         task.signals.finished.connect(done)
         QtCore.QThreadPool.globalInstance().start(task)
 
