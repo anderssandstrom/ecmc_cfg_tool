@@ -166,6 +166,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.addLayout(controls)
         self.scroll = QtWidgets.QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         layout.addWidget(self.scroll,1)
         buttons = QtWidgets.QHBoxLayout()
         for caption,action in actions:
@@ -210,13 +211,15 @@ class AxisExpertPanel(QtWidgets.QWidget):
         root = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(root)
         layout.setContentsMargins(4,4,4,4)
-        layout.setSpacing(4)
+        layout.setSpacing(2)
+        layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
         native = self.interface.currentData() == "native"
         editable = NATIVE_EDIT if native else MOTOR_EDIT
         self._overview = AxisPositionBar(native,self._stage_target,self._edit_graph_limit)
         self._status_icons = []
         self._msta_icons = []
         overview_row = QtWidgets.QHBoxLayout()
+        overview_row.setSpacing(8)
         states = (("Enabled","⏻","-EnaAct",False),("Homed","⌂","-Homed",False),
                   ("Moving","↔","-Moving",False),("At target","◎","-AtTarget",False),
                   ("RT","◷","-InRT",False),("Error","!","-ErrId",True)) if native else (
@@ -253,8 +256,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._summary_captions[suffix] = (label,caption)
         overview_card=QtWidgets.QGroupBox("Motion overview")
         overview_layout=QtWidgets.QVBoxLayout(overview_card)
-        overview_layout.setContentsMargins(5,3,5,3)
-        overview_layout.setSpacing(2)
+        overview_layout.setContentsMargins(4,2,4,2)
+        overview_layout.setSpacing(1)
         overview_layout.addWidget(self.position_summary)
         overview_layout.addLayout(overview_row)
         overview_layout.addWidget(self._overview)
@@ -265,6 +268,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.setSpacing(3)
         self.move_mode = QtWidgets.QComboBox()
         self.move_mode.addItem("Absolute","abs")
+        self.move_mode.setToolTip("Absolute position, relative distance or continuous velocity")
         self.move_mode.addItem("Relative","rel")
         self.move_mode.addItem("Velocity","vel")
         self._draft_dirty = set()
@@ -290,6 +294,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_button,0,3)
         command_grid.setColumnStretch(4,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
+        command_grid.addWidget(QtWidgets.QLabel("Target / distance"),1,1)
+        command_grid.addWidget(QtWidgets.QLabel("Velocity"),1,2)
         overview_layout.addWidget(command)
         action_row = QtWidgets.QHBoxLayout()
         action_row.setSpacing(4)
@@ -354,7 +360,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.jog_speed.textEdited.connect(lambda *_:self._draft_dirty.add("jog_speed"))
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
-        self.detail_tabs.setMinimumHeight(220)
+        self.detail_tabs.setMinimumHeight(200)
         layout.addWidget(self.detail_tabs,1)
         pages={}
         for title in (("Motion","Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Motion","Limits","Diagnostics")):
@@ -488,6 +494,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             page_layout.setSpacing(3)
             page_layout.addStretch()
         self.scroll.setWidget(root)
+        self.scroll.verticalScrollBar().setValue(0)
         self._update_controls()
         self._start()
 
