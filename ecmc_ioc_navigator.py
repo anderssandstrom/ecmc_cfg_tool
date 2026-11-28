@@ -1127,6 +1127,11 @@ class IocNavigator(QtWidgets.QMainWindow):
         prefix = prefix or self._snapshot.get("prefix") or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
+            key = (prefix, axis_id, self._demo)
+            for index in range(self.tabs.count()):
+                if getattr(self.tabs.widget(index), "_axis_config_key", None) == key:
+                    self.tabs.setCurrentIndex(index)
+                    return
             try:
                 window = AxisYamlConfigWindow(
                     catalog_path=str(self.app_dir / "ecmc_commands.json"),
@@ -1139,6 +1144,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                     title_prefix=prefix,
                     error_db_path=str(self.app_dir / "ecmc_error_codes.json"),
                     axis_id_was_provided=True,
+                    demo=self._demo,
+                    auto_read_on_startup=False,
                 )
             except Exception as ex:
                 self._add_error_tab(
@@ -1146,7 +1153,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                     f"Could not open Axis Config App inside the navigator.\n\n{ex}",
                 )
                 return
-            self._add_tool_tab(window, f"Axis {axis_id}")
+            window._axis_config_key = key
+            self._add_tool_tab(window, f"Axis {axis_id} Config")
             return
         self._open_script("start_axis.sh", data["id"], prefix=prefix)
 
