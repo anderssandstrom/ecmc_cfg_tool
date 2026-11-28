@@ -217,6 +217,8 @@ class PlcBrowser(QtWidgets.QWidget):
         self._start_page()
 
     def _start_page(self):
+        if not self.isVisible():
+            return
         if self.future is not None or not self.pending_pages or time.monotonic() < self.next_request:
             return
         self.active_page = self.pending_pages.pop(0)
@@ -256,6 +258,17 @@ class PlcBrowser(QtWidgets.QWidget):
             self.active_page = None
             self.refresh.setEnabled(not self.pending_pages)
             self.read_values.setEnabled(bool(self.watched) and not self.pending_pages)
+
+    def hideEvent(self,event):
+        self.hover_timer.stop()
+        self.hover_index=None
+        QtWidgets.QToolTip.hideText()
+        self.pending_pages.clear()
+        if self.future is None:
+            self.timer.stop()
+            self.refresh.setEnabled(True)
+            self.read_values.setEnabled(bool(self.watched))
+        super().hideEvent(event)
 
     def _filter(self):
         self.table.setRowCount(len(self.watched))
