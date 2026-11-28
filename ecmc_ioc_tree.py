@@ -20,7 +20,8 @@ def object_id(value) -> str:
 
 def text_value(client, pv: str) -> str:
     try:
-        return str(client.get(pv, as_string=True) or "").strip().strip('"')
+        value = client.get(pv, as_string=True)
+        return str(value if value is not None else "").strip().strip('"')
     except Exception:
         return ""
 
