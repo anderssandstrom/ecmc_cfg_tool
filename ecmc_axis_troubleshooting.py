@@ -393,18 +393,28 @@ class AxisTroubleshooting(QtWidgets.QWidget):
         self.on_plot([axis['motor']+s for s in ('-PosAct','-PosSet','-TgtPosCmd')],
                      demo_value=self._demo_value if self.demo else None)
 
-    def _start(self):
-        if self.closed or self.timer.isActive() or not self.cards:
+    def _visible_axes(self):
+        viewport=self.scroll.viewport()
+        if not self.isVisible() or not viewport.isVisible():
+            return set()
+        return {axis["motor"] for (axis,_,_,_),card in zip(self.cards,self._axis_widgets)
+                if card.isVisible() and viewport.rect().intersects(
+                    QtCore.QRect(card.mapTo(viewport,QtCore.QPoint(0,0)),card.size()))}
+
+    def _sync_scope(self,visible):
+        if self.demo:
             return
-        if not self.demo:
-            from ecmc_pv_subscriptions import shared_subscriptions
-            for axis,_,_,_ in self.cards:
-                for suffix in SUFFIXES:
-                    name=axis['motor']+suffix
-                    try:
-                        self.leases[name]=shared_subscriptions.acquire(name)
-                    except Exception:
-                        pass
+        from ecmc_pv_subscriptions import shared_subscriptions
+        wanted={base+suffix for base in visible for suffix in SUFFIXES}
+        for name in set(self.leases)-wanted:
+            self.leases.pop(name).close()
+        for name in wanted-set(self.leases):
+            try: self.leases[name]=shared_subscriptions.acquire(name)
+            except Exception: pass
+
+    def _start(self):
+        if self.closed or self.timer.isActive() or not self.cards or not self.isVisible():
+            return
         self.timer.start()
         self._tick()
 
@@ -442,8 +452,17 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             for model in self.models.values():
                 model.step(now-self.last_tick,-50,50)
         self.last_tick=now
+        visible=self._visible_axes()
+        self._sync_scope(visible)
         self._update_controls()
         for axis,labels,alarm,track in self.cards:
+            if axis["motor"] not in visible:
+                for label in labels.values(): label.setText("—")
+                alarm.set_summary("unknown","Monitoring paused")
+                track.set_values({})
+                track.set_armed(False)
+                for icon in self.icons[axis["motor"]]: icon.set_values({})
+                continue
             samples={s:self._read(axis['motor']+s) for s in SUFFIXES}
             for suffix,label in labels.items():
                 text,color=display_sample(suffix,samples[suffix])
