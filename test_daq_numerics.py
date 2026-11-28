@@ -68,6 +68,40 @@ class DaqNumericsTest(unittest.TestCase):
         _,coherence=min(result["Coherence"],key=lambda p:abs(p[0]-6.25))
         self.assertAlmostEqual(coherence,1,places=6)
 
+    def test_frf_inverting_gain_and_phase(self):
+        points=[(i*.01,math.sin(2*math.pi*6.25*i*.01)) for i in range(1024)]
+        result,_,_=estimate_frf(points,[(t,-3*v) for t,v in points],256)
+        _,gain=min(result["Magnitude"],key=lambda p:abs(p[0]-6.25))
+        _,phase=min(result["Phase"],key=lambda p:abs(p[0]-6.25))
+        _,coherence=min(result["Coherence"],key=lambda p:abs(p[0]-6.25))
+        self.assertAlmostEqual(gain,20*math.log10(3),places=6)
+        self.assertAlmostEqual(abs(phase),180,places=6)
+        self.assertAlmostEqual(coherence,1,places=6)
+
+    def test_frf_unexcited_input(self):
+        points=[(i*.01,0.) for i in range(1024)]
+        result,_,_=estimate_frf(points,points,256)
+        self.assertEqual(result["Magnitude"],[])
+        self.assertEqual(result["Phase"],[])
+        self.assertEqual(result["Coherence"],[])
+
+    def test_frf_rejects_discontinuous_segments(self):
+        points=[(j*10+i*.01,math.sin(i*.1)) for j in range(10) for i in range(32)]
+        with self.assertRaises(ValueError):
+            estimate_frf(points,points,128)
+
+    def test_fft_nyquist_not_doubled(self):
+        points=[(i/128,3.*(-1)**i) for i in range(1024)]
+        result=_analyze_signal(points)
+        self.assertAlmostEqual(result["spectrum"][-1][0],64.)
+        self.assertAlmostEqual(result["spectrum"][-1][1],3.,places=8)
+
+    def test_fft_constant_after_mean_removal(self):
+        points=[(i/128,12.) for i in range(1024)]
+        result=_analyze_signal(points)
+        self.assertTrue(result["spectrum"])
+        self.assertTrue(all(abs(amplitude)<1e-12 for _,amplitude in result["spectrum"]))
+
     def test_spectral_peaks(self):
         spectrum=[(i,10 if i==8 else 5 if i==22 else .01) for i in range(51)]
         self.assertEqual(spectrum_peaks(spectrum),[(8,10),(22,5)])
