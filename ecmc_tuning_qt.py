@@ -45,15 +45,102 @@ class Trend(QtWidgets.QWidget):
         self.limit = None
         self.sample_hold = False
         self.setMinimumHeight(145)
+        self._view = None
+        self._paint_view = None
+        self._drag = None
+        self.setToolTip('Wheel: zoom; Shift: X only; Ctrl: Y only. Left drag: box zoom. Right drag: pan. Double-click: reset zoom.')
+
+    def reset_zoom(self):
+        self._view = None
+        self._drag = None
+        self.update()
+
+    def _point(self, event):
+        return event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+
+    def wheelEvent(self, event):
+        if self._paint_view is None:
+            return super().wheelEvent(event)
+        r, ranges = self._paint_view
+        pos = self._point(event)
+        if not r.contains(pos) or not event.angleDelta().y():
+            return super().wheelEvent(event)
+        factor = 0.8 ** (max(-6, min(6, event.angleDelta().y()/120)))
+        fx = (pos.x()-r.left())/r.width()
+        fy = (r.bottom()-pos.y())/r.height()
+        def scale(pair, fraction):
+            a,b = pair
+            center = a+(b-a)*fraction
+            return center+(a-center)*factor, center+(b-center)*factor
+        mods = event.modifiers()
+        xonly = bool(mods & QtCore.Qt.ShiftModifier)
+        yonly = bool(mods & QtCore.Qt.ControlModifier)
+        result = tuple(pair if (k==0 and yonly) or (k>0 and xonly) else scale(pair,fx if k==0 else fy)
+                       for k,pair in enumerate(ranges))
+        self._set_view(result)
+        event.accept()
+
+    def _set_view(self, ranges):
+        if all(math.isfinite(a) and math.isfinite(b) and math.isfinite(b-a) and b>a and
+               b-a>max(abs(a),abs(b),1e-12)*1e-14 for a,b in ranges):
+            self._view = ranges
+            self.update()
+
+    def mousePressEvent(self,event):
+        if self._paint_view is not None and event.button() in (QtCore.Qt.LeftButton,QtCore.Qt.RightButton):
+            r,ranges = self._paint_view
+            pos = self._point(event)
+            if r.contains(pos):
+                self._drag = (event.button(),pos,pos,r,ranges)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if self._drag is None:
+            return super().mouseMoveEvent(event)
+        button,start,_,r,ranges = self._drag
+        pos = self._point(event)
+        self._drag = (button,start,pos,r,ranges)
+        if button == QtCore.Qt.RightButton:
+            dx = (start.x()-pos.x())/r.width()
+            dy = (pos.y()-start.y())/r.height()
+            self._set_view(tuple((a+(b-a)*(dx if k==0 else dy),b+(b-a)*(dx if k==0 else dy))
+                                 for k,(a,b) in enumerate(ranges)))
+        self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self,event):
+        if self._drag is None:
+            return super().mouseReleaseEvent(event)
+        button,start,_,r,ranges = self._drag
+        self._drag = None
+        pos = self._point(event)
+        if button == QtCore.Qt.LeftButton:
+            selection = QtCore.QRectF(start,pos).normalized().intersected(r)
+            if selection.width()>=5 and selection.height()>=5:
+                x0,x1 = (selection.left()-r.left())/r.width(),(selection.right()-r.left())/r.width()
+                y0,y1 = (r.bottom()-selection.bottom())/r.height(),(r.bottom()-selection.top())/r.height()
+                self._set_view(tuple((a+(b-a)*u,a+(b-a)*v) for (a,b),(u,v) in
+                                     zip(ranges,((x0,x1),(y0,y1),(y0,y1)))))
+        self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self,event):
+        self.reset_zoom()
+        event.accept()
 
     def append(self, key, stamp, value):
         append_sample(self.samples[key], stamp, value, keep_gap=True)
 
     def freeze(self,checked):
         self.frozen = (time.monotonic(), {k:list(q) for k,q in self.samples.items()}) if checked else None
+        if not checked:
+            self.reset_zoom()
         self.update()
 
     def clear(self):
+        self.reset_zoom()
         if self.frozen is not None:
             self.frozen = (self.frozen[0], {k:[] for k in self.samples})
         for q in self.samples.values():
@@ -61,6 +148,7 @@ class Trend(QtWidgets.QWidget):
         self.update()
 
     def paintEvent(self,event):
+        self._paint_view = None
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.fillRect(self.rect(),QtGui.QColor('#f7f9fb'))
@@ -69,7 +157,10 @@ class Trend(QtWidgets.QWidget):
         if r.width() < 10 or r.height() < 10:
             return
         now, source = self.frozen if self.frozen is not None else (time.monotonic(),self.samples)
+        reference = now
         start = now-self.history
+        if self._view is not None:
+            start,now = self._view[0]
         curves = {key: held_points(source.get(key, ()), start, now) if self.sample_hold
                   else [(t,v) for t,v in source.get(key, ()) if start<=t<=now]
                   for key, _, _ in self.series}
@@ -82,7 +173,7 @@ class Trend(QtWidgets.QWidget):
                 p.setPen(QtGui.QColor(color))
                 p.drawText(int(x),16,title)
                 x += max(125, self.fontMetrics().horizontalAdvance(title) + 16)
-        if not values:
+        if not values and self._view is None:
             p.drawText(r,QtCore.Qt.AlignCenter,'Waiting for PV samples')
             return
         def bounds(samples, include_zero, fixed):
@@ -99,6 +190,9 @@ class Trend(QtWidgets.QWidget):
         right = [v for key, seq in data.items() if key in self.right_keys for _, v in seq]
         lo, hi = bounds(left, self.include_zero, self.fixed_range)
         rlo, rhi = bounds(right, self.right_include_zero, self.right_fixed_range)
+        if self._view is not None:
+            (lo,hi),(rlo,rhi) = self._view[1:]
+        self._paint_view = (r, ((start,now),(lo,hi),(rlo,rhi)))
         for i in range(5):
             y = r.top()+r.height()*i/4
             x = r.left()+r.width()*i/4
@@ -109,7 +203,7 @@ class Trend(QtWidgets.QWidget):
             p.drawText(QtCore.QRectF(0,y-9,margin-6,18),QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter,f'{hi-(hi-lo)*i/4:.{self.axis_precision}g}')
             if self.dual_axis:
                 p.drawText(QtCore.QRectF(r.right()+6,y-9,margin-8,18),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,f'{rhi-(rhi-rlo)*i/4:.{self.axis_precision}g}')
-            p.drawText(QtCore.QRectF(x-28,r.bottom()+3,56,18),QtCore.Qt.AlignCenter,f'{-self.history*(1-i/4):g}s')
+            p.drawText(QtCore.QRectF(x-28,r.bottom()+3,56,18),QtCore.Qt.AlignCenter,f'{start-reference+(now-start)*i/4:.4g}s')
         p.save()
         p.setClipRect(r)
         if self.limit is not None:
@@ -128,7 +222,7 @@ class Trend(QtWidgets.QWidget):
                     continue
                 if stamp<start or stamp>now:
                     continue
-                x=r.left()+(stamp-start)/self.history*r.width()
+                x=r.left()+(stamp-start)/(now-start)*r.width()
                 y=r.bottom()-(v-low)/(high-low)*r.height()
                 if started:
                     path.lineTo(x,y)
@@ -138,6 +232,10 @@ class Trend(QtWidgets.QWidget):
             p.setPen(QtGui.QPen(QtGui.QColor(color),1.5))
             p.drawPath(path)
         p.restore()
+        if self._drag is not None and self._drag[0] == QtCore.Qt.LeftButton:
+            _,a,b,_,_ = self._drag
+            p.setPen(QtGui.QPen(QtGui.QColor('#287bc0'),1,QtCore.Qt.DashLine))
+            p.drawRect(QtCore.QRectF(a,b).normalized().intersected(r))
 
 
 class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
