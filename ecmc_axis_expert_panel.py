@@ -305,6 +305,13 @@ class AxisExpertPanel(QtWidgets.QWidget):
         action_row.setSpacing(4)
         tweak_row = QtWidgets.QHBoxLayout()
         tweak_row.setSpacing(4)
+        self.tweak_suffix = "-TwkDstCmd" if native else ".TWV"
+        self.tweak_value = QtWidgets.QLineEdit()
+        self.tweak_value.setMaximumWidth(90)
+        self.tweak_value.setPlaceholderText("Distance")
+        self.tweak_value.setToolTip(self.base+self.tweak_suffix+" — edit and press Enter to apply")
+        self.tweak_value.returnPressed.connect(self._apply_tweak_value)
+        self._motion_widgets.append(self.tweak_value)
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
         self.enable_button.setToolTip(self.base+("-EnaCmd-RB" if native else ".CNEN"))
@@ -346,6 +353,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 command_grid.setColumnStretch(7,1)
             elif caption.startswith("Tweak"):
                 tweak_row.addWidget(button)
+                if caption=="Tweak −":
+                    tweak_row.addWidget(self.tweak_value)
             else:
                 action_row.addWidget(button)
         tweak_row.addStretch()
@@ -581,6 +590,17 @@ class AxisExpertPanel(QtWidgets.QWidget):
         actions.addStretch()
         layout.addLayout(actions)
         return box
+
+    def _apply_tweak_value(self):
+        try:
+            value=float(self.tweak_value.text())
+            if not math.isfinite(value) or value<=0:
+                raise ValueError()
+        except ValueError:
+            self.tweak_value.setToolTip("Enter a finite positive tweak distance")
+            return
+        self._write(self.tweak_suffix,(value,))
+        self.tweak_value.clearFocus()
 
     def _update_controls(self,*_):
         armed = not self._write_protected and self.arm.isChecked() and self.isVisible() and not self._writes and self._enum_task is None and not self._closed and self._jog_native is None and not self._jog_stops
@@ -1034,13 +1054,14 @@ class AxisExpertPanel(QtWidgets.QWidget):
                   "-Enc01-HmeProc":11,"-Enc01-HmeVelToCam":1,"-Enc01-HmeVelFrmCam":0.2,"-Enc01-HmeAcc":2,"-Enc01-HmeDec":2,"-Enc01-Homed":1,"-movHomCmd":14,"-AtTarget":1,"-InRT":1,"-EncCnt":2,"-SetEncIdCmd-RB":1,
                   "-MsgTxt":"","-IlockTxt":"","-Ctrl-Kp":1,"-Ctrl-Ki":0,"-Ctrl-Kd":0,
                   ".RBV":actual+5,".VAL":15,".VELO":1,".EGU":"mm",".DMOV":1,
-                  ".CNEN":1,".MSTA":0x4102,".HLM":50,".LLM":-50,".TWV":0.1}
+                  ".CNEN":1,".MSTA":0x4102,".HLM":50,".LLM":-50,".TWV":0.1,"-TwkDstCmd":0.1}
         return values.get(suffix,0)
 
     def _monitor_scope(self):
         native=self.interface.currentData()=="native"
         core=("-PosAct","-PosSet","-TgtPosCmd","-TgtVelCmd","-VelAct","-PosErr","-TgtPosCmd.EGU","-EnaAct","-EnaCmd-RB","-Homed","-Moving","-AtTarget","-InRT","-ErrId","-WrnId","-MsgTxt","-IlockTxt","-Blocked","-SumIlockFwd","-SumIlockBwd","-LimFwd","-LimBwd","-SftLimFwdIlock","-SftLimBwdIlock","-SftLimFwdEna-RB","-SftLimBwdEna-RB","-CfgDLLM","-CfgDHLM","-HomeSwitch","-Busy") if native else (".RBV",".VAL",".VELO",".EGU",".CNEN",".DMOV",".MSTA",".LVIO",".HLS",".LLS",".LLM",".HLM")
         wanted={self.base+s for s in core}
+        wanted.add(self.base+self.tweak_suffix)
         wanted.update(pv for pv,w in self._labels.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._summary_values.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._controller_live.items() if w.isVisible())
@@ -1157,6 +1178,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     label.setStyleSheet(style)
                 if label.text() != text:
                     label.setText(text)
+        if not self.tweak_value.hasFocus() and not self._writes:
+            value=samples.get(self.tweak_suffix)
+            text=format_axis_value(value,self._precision) if value is not None else ""
+            if self.tweak_value.text()!=text:
+                self.tweak_value.setText(text)
         self.enable_button.set_value(samples.get("-EnaCmd-RB" if self.interface.currentData()=="native" else ".CNEN"))
         for button,suffix in self._shortcut_readbacks.items():
             value=None
