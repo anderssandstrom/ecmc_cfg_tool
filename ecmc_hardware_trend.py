@@ -443,6 +443,9 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._rate = {key: self._counts.get(key, 0) / elapsed for key in self._pvs}
             self._counts.clear()
             self._rate_at = now
+        # Keep the explicitly opened trend recording, but do not redraw hidden views.
+        if not self.isVisible():
+            return
         self._sync_plots()
         self.curves.blockSignals(True)
         for i, key in enumerate(self._pvs):
