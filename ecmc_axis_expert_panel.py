@@ -117,7 +117,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         header.addWidget(self.settings_button)
         layout.addLayout(header)
         self.status = QtWidgets.QLabel("Paused")
-        header.insertWidget(1,self.status)
+        self.status.hide()
+        self.settings_button.setToolTip("Axis settings and connection status")
         self.alarm_summary = AlarmSummary()
         layout.addWidget(self.alarm_summary)
         controls = QtWidgets.QHBoxLayout()
@@ -259,7 +260,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
             self._summary_values[suffix] = value
             self._summary_captions[suffix] = (label,caption)
-        overview_card=QtWidgets.QGroupBox("Motion overview")
+        overview_card=QtWidgets.QWidget()
         overview_layout=QtWidgets.QVBoxLayout(overview_card)
         overview_layout.setContentsMargins(3,1,3,1)
         overview_layout.setSpacing(2)
@@ -267,6 +268,13 @@ class AxisExpertPanel(QtWidgets.QWidget):
         overview_layout.addLayout(overview_row)
         self._overview.setToolTip('Travel range and limit status; click to stage a target when limits are available.')
         self._live_trend = LivePositionTrend(native)
+        trend_row=QtWidgets.QHBoxLayout()
+        trend_row.addStretch()
+        selector=QtWidgets.QComboBox()
+        selector.addItems(["Position","Following error","Velocity"] if native else ["Position"])
+        selector.currentTextChanged.connect(self._live_trend.set_mode)
+        if native: trend_row.addWidget(selector)
+        overview_layout.addLayout(trend_row)
         overview_layout.addWidget(self._live_trend)
         overview_layout.addWidget(self._overview)
         layout.addWidget(overview_card)
@@ -361,11 +369,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 if caption=="Tweak −":
                     tweak_row.addWidget(self.tweak_value)
             else:
-                action_row.addWidget(button)
+                tweak_row.addWidget(button)
         tweak_row.addStretch()
         overview_layout.addLayout(tweak_row)
-        action_row.addStretch()
-        advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
         self.jog_speed=QtWidgets.QLineEdit()
         self.jog_speed.setPlaceholderText("Jog speed")
@@ -388,7 +394,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         jog_row.addStretch()
         advanced_layout.addLayout(jog_row)
         more=QtWidgets.QToolButton()
-        more.setText("Jog / Home")
+        more.setText("Jog")
         more.setCheckable(True)
         more.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         more.setArrowType(QtCore.Qt.RightArrow)
@@ -407,7 +413,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.detail_tabs.setMinimumHeight(90)
         layout.addWidget(self.detail_tabs,1)
         pages={}
-        for title in (("Motion","Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Motion","Limits","Diagnostics")):
+        for title in (("Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Limits","Diagnostics")):
             page=QtWidgets.QWidget()
             page_layout=QtWidgets.QVBoxLayout(page)
             page_layout.setContentsMargins(2,2,2,2)
@@ -514,7 +520,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
             tab=("Motion" if group.startswith("Motion") else "Homing" if group=="Homing" else
                  "Limits" if group in ("Limits","ECMC soft limits","Interlocks") else
                  "Encoders" if group=="Encoder source" else group if group in ("Controller","Trajectory") else "Diagnostics")
-            pages[tab].addWidget(box)
+            if tab=="Motion":
+                # Retain readback widgets for subscriptions and PV context actions.
+                box.setParent(root)
+                box.hide()
+            else:
+                pages[tab].addWidget(box)
         if not native:
             toggle = QtWidgets.QToolButton()
             toggle.setText("Motor status bits (MSTA)")
@@ -1222,6 +1233,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             icon.set_values(samples)
         expected=len(wanted & set(self._labels))
         self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{expected} visible / essential signals")
+        self.settings_button.setToolTip(self.status.text())
         status_style = "color: #26804b;" if count == expected else "color: #b7791f;" if count else "color: #c43c3c;"
         if self.status.styleSheet() != status_style:
             self.status.setStyleSheet(status_style)

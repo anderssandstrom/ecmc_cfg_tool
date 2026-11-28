@@ -227,17 +227,33 @@ class CompactAxisPositionBar(AxisPositionBar):
         super().__init__(native,on_target,on_limit)
         self.setFixedHeight(30)
         self._dragging=False
+        self._drag_bounds=None
 
     def _range(self):
         keys=("-CfgDLLM","-CfgDHLM") if self.native else (".LLM",".HLM")
         low,high=(number(self.values.get(k)) for k in keys)
         return (low,high) if low is not None and high is not None and high>low else None
 
+    def _display_range(self):
+        if self._dragging and self._drag_bounds:
+            return self._drag_bounds
+        bounds=self._range()
+        if bounds:
+            return bounds
+        keys=("-PosAct","-PosSet","-TgtPosCmd") if self.native else (".RBV",".VAL")
+        values=[v for v in (number(self.values.get(k)) for k in keys) if v is not None]
+        if self.pending is not None: values.append(self.pending)
+        if not values: return None
+        lo,hi=min(values),max(values)
+        step=abs(number(self.values.get("-TwkDstCmd" if self.native else ".TWV")) or 0)
+        pad=max((hi-lo)*.2,step,abs(hi)*1e-6,1e-6)
+        return lo-pad,hi+pad
+
     def _track(self):
-        return 22.,max(23.,self.width()-22.)
+        return 26.,max(27.,self.width()-26.)
 
     def _stage_at(self,event):
-        bounds=self._range()
+        bounds=self._display_range()
         if not self.armed or not bounds or not self.on_target:
             return False
         left,right=self._track()
@@ -249,7 +265,9 @@ class CompactAxisPositionBar(AxisPositionBar):
     def mousePressEvent(self,event):
         left,right=self._track()
         if event.button()==QtCore.Qt.LeftButton and left<=event.pos().x()<=right:
-            self._dragging=self._stage_at(event)
+            self._drag_bounds=self._display_range()
+            self._dragging=bool(self.armed and self._drag_bounds and self.on_target)
+            if self._dragging: self._stage_at(event)
             if self._dragging: return
         super(AxisPositionBar,self).mousePressEvent(event)
 
@@ -260,13 +278,17 @@ class CompactAxisPositionBar(AxisPositionBar):
 
     def mouseReleaseEvent(self,event):
         if event.button()==QtCore.Qt.LeftButton and self._dragging:
+            staged=self._stage_at(event)
             self._dragging=False
-            if self._stage_at(event): return
+            self._drag_bounds=None
+            if staged: return
         super(AxisPositionBar,self).mouseReleaseEvent(event)
 
     def set_armed(self,armed):
-        super().set_armed(bool(armed and self._range()))
-        if not self.armed: self._dragging=False
+        super().set_armed(bool(armed and self._display_range()))
+        if not self.armed:
+            self._dragging=False
+            self._drag_bounds=None
 
     def set_values(self,values):
         super().set_values(values)
@@ -275,7 +297,7 @@ class CompactAxisPositionBar(AxisPositionBar):
         for side,(hard,ena,soft,ilk) in zip(("Reverse","Forward"),sides):
             details.append(f"{side}: HW={hard}, SW enabled={ena}, SW active={soft}, interlock={ilk}")
         bounds=self._range()
-        self.setToolTip("Blue actual · cyan setpoint · green target · purple draft. Red limit/fault; amber soft limit; grey unavailable/off.\\n"+message+"\\n"+"\\n".join(details)+"\\n"+(f"Range {bounds[0]:.6g} … {bounds[1]:.6g}. Drag to stage; Move executes." if bounds else "No valid travel range; target dragging unavailable."))
+        self.setToolTip("Blue actual · cyan setpoint · green target · purple draft. Red limit/fault; amber soft limit; grey unavailable/off.\\n"+message+"\\n"+"\\n".join(details)+"\\n"+(f"Range {bounds[0]:.6g} … {bounds[1]:.6g}. Drag to stage; Move executes." if bounds else "Auto display range (not soft limits). Drag to stage; Move executes."))
 
     def paintEvent(self,event):
         p=QtGui.QPainter(self)
@@ -295,13 +317,13 @@ class CompactAxisPositionBar(AxisPositionBar):
                              (0,red if ilk==1 else green if ilk==0 else gray)):
                 p.setBrush(QtGui.QColor(color))
                 p.drawRoundedRect(QtCore.QRectF(x+dx-2,y-8,4,16),1,1)
-        bounds=self._range()
-        p.setPen(QtGui.QPen(QtGui.QColor(gray),2,QtCore.Qt.SolidLine if bounds else QtCore.Qt.DashLine))
-        p.drawLine(QtCore.QPointF(left+4,y),QtCore.QPointF(right-4,y))
+        bounds=self._display_range()
+        p.setPen(QtGui.QPen(QtGui.QColor(gray),2,QtCore.Qt.SolidLine if self._range() else QtCore.Qt.DashLine))
+        p.drawLine(QtCore.QPointF(left,y),QtCore.QPointF(right,y))
         if bounds:
             low,high=bounds
             def x(value):
-                return left+4+(right-left-8)*max(0.,min(1.,(value-low)/(high-low)))
+                return left+(right-left)*max(0.,min(1.,(value-low)/(high-low)))
             actual=number(self.values.get("-PosAct" if self.native else ".RBV"))
             target=number(self.values.get("-TgtPosCmd" if self.native else ".VAL"))
             setpoint=number(self.values.get("-PosSet")) if self.native else None
@@ -353,10 +375,13 @@ class LivePositionTrend(QtWidgets.QWidget):
         super().__init__(parent)
         self.fields=(("-PosAct","Actual","#287bc0"),("-PosSet","Setpoint","#0891b2"),("-TgtPosCmd","Target","#26804b")) if native else ((".RBV","Actual","#287bc0"),(".VAL","Target","#26804b"))
         self.native=native
+        self.position_fields=self.fields
+        self.all_fields=self.fields+((("-PosErr","Following error","#b7791f"),("-VelAct","Velocity","#287bc0")) if native else ())
+        self.mode="Position"
         self.history=deque(maxlen=160)
         self.unit=""
         self.limit_text=""
-        self.setFixedHeight(140)
+        self.setFixedHeight(112)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
         self.setToolTip("Last 20 seconds of GUI position samples (5 Hz), not synchronous DAQ.")
 
@@ -365,17 +390,17 @@ class LivePositionTrend(QtWidgets.QWidget):
         self.limit_text=""
         self.update()
 
+    def set_mode(self,mode):
+        self.mode=mode
+        self.fields=self.position_fields if mode=="Position" else tuple(f for f in self.all_fields if f[1]==mode)
+        self.update()
+
     def append(self,samples):
         now=time.monotonic()
-        self.history.append((now,tuple(number(samples.get(k)) for k,_,_ in self.fields)))
+        self.history.append((now,tuple(number(samples.get(k)) for k,_,_ in self.all_fields)))
         while self.history and self.history[0][0]<now-20:
             self.history.popleft()
         self.unit=str(samples.get("-TgtPosCmd.EGU" if self.native else ".EGU") or "")
-        _,_,sides,*_=travel_status(samples,self.native)
-        def side_text(side):
-            hard,ena,soft,interlock=side
-            return "HW "+("?" if hard is None else "ON" if hard else "OK")+(" / SW "+("?" if ena is None else "ACTIVE" if soft else "ON" if ena else "OFF") if self.native else "")+(" / ILK" if interlock else "")
-        self.limit_text="− "+side_text(sides[0])+"    + "+side_text(sides[1])
         self.update()
 
     def paintEvent(self,event):
@@ -386,7 +411,7 @@ class LivePositionTrend(QtWidgets.QWidget):
         fm=p.fontMetrics()
         h=fm.height()+2
         p.setPen(fg)
-        p.drawText(5,h,"Position"+(" ["+self.unit+"]" if self.unit else "")+" · 20 s")
+        p.drawText(5,h,self.mode+(" ["+self.unit+("/s" if self.mode=="Velocity" else "")+"]" if self.unit else "")+" · 20 s")
         x=max(140,self.width()-sum(fm.horizontalAdvance(label)+22 for _,label,_ in self.fields)-6)
         for _,label,color in self.fields:
             p.setPen(QtGui.QPen(QtGui.QColor(color),2))
@@ -394,7 +419,8 @@ class LivePositionTrend(QtWidgets.QWidget):
             p.setPen(fg)
             p.drawText(x+15,h,label)
             x+=fm.horizontalAdvance(label)+22
-        values=[v for _,row in self.history for v in row if v is not None]
+        indices=[self.all_fields.index(f) for f in self.fields]
+        values=[row[j] for _,row in self.history for j in indices if row[j] is not None]
         if not values:
             p.drawText(self.rect(),QtCore.Qt.AlignCenter,"Waiting for position data")
         else:
@@ -403,7 +429,7 @@ class LivePositionTrend(QtWidgets.QWidget):
             lo,hi=lo-pad,hi+pad
             labels=[format(v,'.6g') for v in (hi,lo)]
             left=max(48,max(fm.horizontalAdvance(v) for v in labels)+8)
-            rect=QtCore.QRectF(left,h+4,max(1,self.width()-left-8),max(1,self.height()-3*h-9))
+            rect=QtCore.QRectF(left,h+4,max(1,self.width()-left-8),max(1,self.height()-2*h-9))
             grid=QtGui.QColor(fg)
             grid.setAlpha(40)
             p.setPen(grid)
@@ -427,7 +453,7 @@ class LivePositionTrend(QtWidgets.QWidget):
                 p.setPen(pen)
                 previous=None
                 for stamp,row in self.history:
-                    val=row[j]
+                    val=row[indices[j]]
                     if val is None:
                         previous=None
                         continue
@@ -436,6 +462,4 @@ class LivePositionTrend(QtWidgets.QWidget):
                     else: p.drawPoint(point)
                     previous=point
             p.restore()
-        p.setPen(fg)
-        p.drawText(QtCore.QRectF(4,self.height()-h,self.width()-8,h),QtCore.Qt.AlignCenter,fm.elidedText(self.limit_text,QtCore.Qt.ElideRight,self.width()-8))
         p.end()
