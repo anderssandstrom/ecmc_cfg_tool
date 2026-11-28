@@ -672,6 +672,7 @@ class SpectrumWindow(QtWidgets.QMainWindow):
 
 class PvMonitorSource(QtCore.QObject):
     sample_ready = Signal(str, float, float)
+    monitor_event = Signal(int, str, float, float)
     error_text = Signal(str)
     backend_text = Signal(str)
 
@@ -682,6 +683,8 @@ class PvMonitorSource(QtCore.QObject):
         self._poll_timer.timeout.connect(self._poll_once)
         self._poll_pvs = []
         self._monitor_pvs = []
+        self._generation=0
+        self.monitor_event.connect(self._deliver_monitor_event, QtCore.Qt.QueuedConnection)
         self._pyepics_module = self.client._epics if getattr(self.client, "backend", "") == "pyepics" else None
 
         self._fallback_poll_ms = 20
@@ -724,6 +727,7 @@ class PvMonitorSource(QtCore.QObject):
         self.backend_text.emit(self.backend_name())
 
     def stop(self):
+        self._generation+=1
         self._poll_timer.stop()
         self._poll_pvs = []
         for pv_obj in self._monitor_pvs:
@@ -741,20 +745,30 @@ class PvMonitorSource(QtCore.QObject):
                 pass
         self._monitor_pvs = []
 
+    def _deliver_monitor_event(self,generation,name,ts,value):
+        if generation==self._generation:
+            self.sample_ready.emit(name,ts,value)
+
     def _start_pyepics_monitors(self, pv_names):
         self._monitor_pvs = []
         for name in pv_names:
+            pv_obj=None
             try:
                 pv_obj = self._pyepics_module.PV(name, auto_monitor=True)
                 if hasattr(pv_obj, "wait_for_connection") and not pv_obj.wait_for_connection(timeout=float(self.client.timeout)):
                     self.error_text.emit(f"PV monitor failed to connect: {name}")
+                    pv_obj.disconnect()
                     continue
                 pv_obj.add_callback(callback=self._make_callback(name))
                 self._monitor_pvs.append(pv_obj)
             except Exception as ex:
+                if pv_obj is not None:
+                    try: pv_obj.disconnect()
+                    except Exception: pass
                 self.error_text.emit(f"PV monitor setup failed for {name}: {ex}")
 
     def _make_callback(self, pv_name):
+        generation=self._generation
         def _callback(pvname=None, value=None, timestamp=None, **_kwargs):
             num = _coerce_float(value)
             if num is None:
@@ -762,7 +776,8 @@ class PvMonitorSource(QtCore.QObject):
             ts = float(timestamp) if timestamp not in (None, "") else time.time()
             if not math.isfinite(ts):
                 ts = time.time()
-            self.sample_ready.emit(str(pv_name or pvname or ""), ts, num)
+            if generation==self._generation:
+                self.monitor_event.emit(generation,str(pv_name or pvname or ""),ts,num)
 
         return _callback
 
@@ -806,7 +821,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.source.error_text.connect(self._log)
         self.source.backend_text.connect(self._set_backend_text)
 
-        self.spectrum_window = SpectrumWindow()
+        self.spectrum_window = SpectrumWindow(self)
         self._build_ui()
 
         self._refresh_timer = QtCore.QTimer(self)
@@ -1232,7 +1247,9 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._refresh_views()
 
     def closeEvent(self, event):
-        self.stop_capture()
+        self._capture_active=False
+        self._refresh_timer.stop()
+        self.source.stop()
         self.spectrum_window.close()
         super().closeEvent(event)
 
@@ -1524,6 +1541,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.detrend_chk.blockSignals(False)
         self.use_delta_chk.blockSignals(False)
 
+        self.pv_list.blockSignals(True)
         self.pv_list.clear()
         self._samples_by_pv = {}
         self._derived_names=set(data.get("derived_names",[])) | {p for p in pvs if p.startswith("[derived] ")}
@@ -1537,11 +1555,13 @@ class DaqWindow(QtWidgets.QMainWindow):
                     rows.append((float(ts), float(val)))
                 except Exception:
                     continue
-            self._samples_by_pv[pv] = rows
+            self._samples_by_pv[pv] = _sanitize_samples(rows)
             self._analysis_by_pv[pv] = {}
 
         capture_start = data.get("capture_start_ts")
-        self._capture_start_ts = None if capture_start is None else float(capture_start)
+        self._capture_start_ts = finite_value(capture_start)
+        if self._capture_start_ts is None:
+            self._capture_start_ts=min((q[0][0] for q in self._samples_by_pv.values() if q),default=None)
         self._analysis_start_s = max(0.0, float(analysis.get("start_s", 0.0)))
         self._analysis_end_s = max(self._analysis_start_s, float(analysis.get("end_s", self._analysis_start_s)))
         self._analysis_range_auto = bool(analysis.get("range_auto", False))
@@ -1550,8 +1570,14 @@ class DaqWindow(QtWidgets.QMainWindow):
             item=self.pv_list.item(i)
             item.setCheckState(QtCore.Qt.Unchecked if item.text() in data.get("hidden_pvs",[]) else QtCore.Qt.Checked)
         self.pv_list.blockSignals(False)
-        self.display_mode.setCurrentText(data.get("display_mode","Overlay"))
+        self.display_mode.blockSignals(True)
+        mode=data.get("display_mode","Overlay")
+        self.display_mode.setCurrentText(mode if mode in ("Overlay","Separate","Normalized") else "Overlay")
+        self.display_mode.blockSignals(False)
+        self.time_plot.setVisible(self.display_mode.currentText()!="Separate")
+        self.separate_area.setVisible(self.display_mode.currentText()=="Separate")
         self.time_plot.set_view_state(plots.get("time_view"))
+        self._sync_time_zoom(self.time_plot.view_state()["x_range"])
         self.spectrum_window.plot_widget.set_view_state(plots.get("fft_view"))
         self._sync_analysis_range_controls(keep_manual=not self._analysis_range_auto)
         self._refresh_views()
@@ -1846,6 +1872,10 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._refresh_views()
 
     def clear_samples(self):
+        if self._capture_active:
+            return
+        self._trigger=None
+        self._trigger_deadline=None
         self._capture_start_ts = None
         for name in self._selected_pvs():
             self._samples_by_pv[name] = []
@@ -1855,6 +1885,8 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._refresh_views()
 
     def start_capture(self):
+        if self._capture_active:
+            return
         pvs = [p for p in self._selected_pvs() if p not in self._derived_names]
         if not pvs:
             self._log("No PVs selected")
@@ -1877,6 +1909,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._derived_names.clear()
         self._capture_start_ts = None
         self._capture_active = True
+        self._pending_refresh=True
         self._last_live_fft=0.0
         self.frf_panel.set_samples({})
         self._rolling_capture = self.continuous.isChecked() and self._trigger is None
@@ -1897,6 +1930,7 @@ class DaqWindow(QtWidgets.QMainWindow):
         if not self._capture_active and not self._refresh_timer.isActive():
             return
         self._capture_active = False
+        self._trigger_deadline=None
         self.source.stop()
         self._refresh_timer.stop()
         self._refresh_views()
@@ -1913,7 +1947,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             self._update_frf_samples()
 
     def _update_frf_samples(self):
-        if self._capture_active:
+        if self._capture_active or self._capture_start_ts is None:
             self.frf_panel.set_samples({})
             self.frf_panel.note.setText("Stop capture before frequency response analysis.")
             return
@@ -1936,7 +1970,7 @@ class DaqWindow(QtWidgets.QMainWindow):
                 self._trigger_deadline=time.monotonic()+self._trigger.post_s
                 self._log('Trigger fired; collecting post-trigger samples')
             if self._trigger.fired:
-                self._samples_by_pv={k:list(q) for k,q in self._trigger.buffers.items()}
+                self._samples_by_pv=dict(self._trigger.buffers)
                 self._capture_start_ts=self._trigger.timestamp-self._trigger.pre_s
                 self._pending_refresh=True
             return
@@ -2034,6 +2068,8 @@ class DaqWindow(QtWidgets.QMainWindow):
             self._reload_stats_table(selected)
         self._update_cursor_readout()
         self._update_capture_status()
+        if not self._capture_active and self.analysis_tabs.currentIndex()==2:
+            self._update_frf_samples()
 
     def _update_cursor_readout(self):
         if not hasattr(self,"cursor_readout") or not hasattr(self,"time_plot"):
