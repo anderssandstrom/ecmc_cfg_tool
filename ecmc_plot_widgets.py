@@ -18,6 +18,7 @@ PLOT_COLORS = [
 
 class SeriesPlotWidget(QtWidgets.QWidget):
     range_changed = Signal(float, float)
+    x_view_changed = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -93,12 +94,17 @@ class SeriesPlotWidget(QtWidgets.QWidget):
     def selection_range(self):
         return self._selection_range
 
+    def set_x_view(self, value):
+        self._view_x_range=None if value is None else tuple(value)
+        self.update()
+
     def reset_zoom(self):
         self._view_x_range = None
         self._view_y_range = None
         self._pan_active = False
         self._pan_last_pos = None
         self.unsetCursor()
+        self.x_view_changed.emit(None)
         self.update()
 
     def view_state(self):
@@ -179,6 +185,7 @@ class SeriesPlotWidget(QtWidgets.QWidget):
             new_range = self._normalize_view_range((start, end), full_min, full_max)
         if axis == "x":
             self._view_x_range = new_range
+            self.x_view_changed.emit(new_range)
         else:
             self._view_y_range = new_range
         self.update()
@@ -194,6 +201,7 @@ class SeriesPlotWidget(QtWidgets.QWidget):
                 self._full_x_min,
                 self._full_x_max,
             )
+            self.x_view_changed.emit(self._view_x_range)
         if self._view_y_range is not None:
             span = self._view_y_range[1] - self._view_y_range[0]
             shift = (float(delta_y) / self._plot_rect.height()) * span
