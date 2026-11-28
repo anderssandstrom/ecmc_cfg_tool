@@ -68,7 +68,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         header.addWidget(self.settings_button)
         layout.addLayout(header)
         self.status = QtWidgets.QLabel("Paused")
-        layout.addWidget(self.status)
+        header.insertWidget(1,self.status)
         self.alarm_summary = AlarmSummary()
         layout.addWidget(self.alarm_summary)
         controls = QtWidgets.QHBoxLayout()
@@ -171,18 +171,17 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._status_icons.append(icon)
             overview_row.addWidget(icon)
         overview_row.addStretch()
-        layout.addLayout(overview_row)
         self.position_summary = QtWidgets.QWidget()
         summary_grid = QtWidgets.QGridLayout(self.position_summary)
         summary_grid.setContentsMargins(2,0,2,0)
         summary_grid.setSpacing(3)
         self._summary_values = {}
-        summary_fields = (('Actual position','-PosAct'),('Target position','-TgtPosCmd'),('Actual velocity','-VelAct'),('Following error','-PosErr')) if native else (('Actual position','.RBV'),('Requested position','.VAL'),('Velocity setting','.VELO'))
+        summary_fields = (('Actual','-PosAct'),('Target','-TgtPosCmd'),('Velocity','-VelAct'),('Following error','-PosErr')) if native else (('Actual','.RBV'),('Target','.VAL'),('Velocity setting','.VELO'))
         for i,(caption,suffix) in enumerate(summary_fields):
             label = QtWidgets.QLabel(caption)
             value = QtWidgets.QLabel('—')
             font = value.font()
-            font.setPointSize(max(15,font.pointSize()+4) if i<2 else max(11,font.pointSize()))
+            font.setPointSize(max(13,font.pointSize()+2) if i<2 else max(10,font.pointSize()))
             font.setBold(True)
             value.setFont(font)
             if i<2:
@@ -193,8 +192,14 @@ class AxisExpertPanel(QtWidgets.QWidget):
             value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
             value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
             self._summary_values[suffix] = value
-        layout.addWidget(self.position_summary)
-        layout.addWidget(self._overview)
+        overview_card=QtWidgets.QGroupBox("Motion overview")
+        overview_layout=QtWidgets.QVBoxLayout(overview_card)
+        overview_layout.setContentsMargins(5,3,5,3)
+        overview_layout.setSpacing(2)
+        overview_layout.addWidget(self.position_summary)
+        overview_layout.addLayout(overview_row)
+        overview_layout.addWidget(self._overview)
+        layout.addWidget(overview_card)
         command = QtWidgets.QWidget()
         command_grid = QtWidgets.QGridLayout(command)
         command_grid.setContentsMargins(0,0,0,0)
@@ -206,7 +211,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._draft_dirty = set()
         self.move_target = QtWidgets.QLineEdit()
         self.move_target.setPlaceholderText("Position / distance")
-        self.move_target.setMaximumWidth(160)
+        self.move_target.setMaximumWidth(140)
         self.move_target.textChanged.connect(self._refresh_draft)
         self.move_target.textEdited.connect(self._target_edited)
         self.move_mode.currentIndexChanged.connect(self._refresh_draft)
@@ -214,7 +219,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_velocity = QtWidgets.QLineEdit()
         self.move_velocity.setPlaceholderText("Velocity")
         self.move_velocity.textEdited.connect(lambda *_:self._draft_dirty.add("velocity"))
-        self.move_velocity.setMaximumWidth(100)
+        self.move_velocity.setMaximumWidth(90)
         self.move_button = QtWidgets.QPushButton("▶ Move")
         self.move_button.setStyleSheet("font-weight: bold; color: #26804b;")
         self.move_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Fixed)
@@ -225,7 +230,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_button,0,3)
         command_grid.setColumnStretch(4,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
-        layout.addWidget(command)
+        overview_layout.addWidget(command)
         action_row = QtWidgets.QHBoxLayout()
         action_row.setSpacing(4)
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
@@ -263,7 +268,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 button.setToolTip(caption+" unavailable in this interface")
             action_row.addWidget(button)
         action_row.addStretch()
-        layout.addLayout(action_row)
+        overview_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
         self.jog_speed=QtWidgets.QLineEdit()
         self.jog_speed.setPlaceholderText("Jog speed")
@@ -283,7 +288,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._jog_buttons.append(button)
             jog_row.addWidget(button)
         jog_row.addStretch()
-        layout.addLayout(jog_row)
+        overview_layout.addLayout(jog_row)
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
         layout.addWidget(self.detail_tabs,1)
@@ -304,8 +309,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             box = QtWidgets.QGroupBox(group)
             grid = QtWidgets.QGridLayout(box)
             grid.setContentsMargins(4,2,4,2)
-            grid.setHorizontalSpacing(6)
-            grid.setVerticalSpacing(2)
+            grid.setHorizontalSpacing(4)
+            grid.setVerticalSpacing(1)
             compact = True
             soft = group == "ECMC soft limits"
             if soft:
@@ -326,16 +331,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 elif suffix in BOOL_STATUS:
                     alarm = suffix in ("-Blocked","-SumIlockFwd","-SumIlockBwd",".LVIO","-SftLimFwdIlock","-SftLimBwdIlock")
                     limit = suffix in ("-LimFwd","-LimBwd",".HLS",".LLS")
-                    value = BooleanStatus("#c43c3c" if alarm else "#b7791f" if limit else "#26804b", "Active" if alarm or limit else "On", "OK" if alarm or limit else "Off")
+                    value = BooleanStatus("#c43c3c" if limit or (alarm and suffix not in ("-SftLimFwdIlock","-SftLimBwdIlock",".LVIO")) else "#b7791f" if alarm else "#26804b", "Active" if alarm or limit else "On", "OK" if alarm or limit else "Off")
                 else:
                     value = SignalValue("—",lambda pv=pv: self._edit(pv))
                 value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
                 value.setToolTip(pv)
-                if suffix in ("-PosAct",".RBV","-TgtPosCmd",".VAL"):
-                    font = value.font()
-                    font.setPointSize(max(14,font.pointSize()+4))
-                    font.setBold(True)
-                    value.setFont(font)
                 if suffix in editable or suffix in BOOL_COMMANDS or suffix in MOTION_ENUMS:
                     self._edit_widgets[pv] = value
                 if suffix in self._summary_values and suffix not in editable and group.startswith("Motion"):
@@ -347,7 +347,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     row,col = locations[suffix]
                     grid.addWidget(value,row,col)
                     name.deleteLater()
-                elif compact and suffix not in BOOL_COMMANDS and suffix not in ("-MsgTxt","-IlockTxt"):
+                elif compact and suffix not in ("-MsgTxt","-IlockTxt"):
                     row, col = position//2, (position%2)*2
                     grid.addWidget(name,row,col)
                     grid.addWidget(value,row,col+1)
