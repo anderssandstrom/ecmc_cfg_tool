@@ -1,18 +1,6 @@
-# Native hardware diagnostics (prototype)
+# Native hardware diagnostics
 
-The IOC Navigator opens native read-only slave, hardware overview and axis hardware tabs.
-No caQtDM is required for these three actions. Select a device, refresh its PV snapshot,
-or send selected successfully read PVs to DAQ. Demo mode never reads the network.
-
-The initial catalog was extracted from channel properties of selected ecmccfg
-v11.2.1_RC1 Qt panels. CH and DRV templates were expanded conservatively to
-channels 1 and 2; not all candidate PVs exist on every variant. Missing PVs
-are displayed as unavailable. This is not a PDO or SDO enumeration, does not
-decode status bits, and does not perform writes. Other navigator actions still
-may require caQtDM. Polling and a general recursive catalog builder are future work.
-
-Run catalog tests with python -m unittest test_ecmc_hardware_catalog.
-
+The IOC Navigator provides native Qt hardware, axis and diagnostic panels without requiring caQtDM. Hardware views use the bundled database/panel-derived catalogue; unavailable records remain unavailable. Supported writes and commands depend on the actual device mapping and write protection. Demo mode does not read the network.
 
 ## Native commissioning and validation
 
@@ -76,10 +64,11 @@ Physical port map example (replace with verified site wiring):
 {"version":1,"nodes":[{"id":"master","label":"Master 0"},{"id":"s0","label":"Coupler"}],"links":[{"from":"master","from_port":0,"to":"s0","to_port":0}]}
 ```
 
-Dashboard and hardware-trend windows share one reference-counted, read-only CA
-monitor per full PV name. A lease exposes snapshots and release only, no put.
-Closing one trend cannot disconnect another consumer; disconnect clears stale
-values. Existing legacy panels retain their previous subscription implementation.
+The shared subscription pool provides reference-counted, read-only CA monitors
+per full PV name. Hardware, axis diagnostics, encoder overview, Navigator health,
+controller diagnostics, dashboard and trends use shared leases where implemented.
+Closing one consumer does not disconnect another; disconnect clears stale values.
+Some acquisition tools and legacy clients still use their own monitors.
 Trend history retains its existing bounded queues and CSV export. New dashboard
 reports export the displayed latest values and do not represent a history capture.
 
@@ -116,3 +105,58 @@ export ECMC_HARDWARE_CATALOG=/tmp/ecmc-hardware.json
 ```
 
 The generator merges explicit database substitution rows and resolvable record names with Qt panels. Database-only signals are read-only and missing PVs remain unavailable. Unresolved macros and missing/ambiguous templates are not guessed; inspect database_warnings in the generated JSON. This does not enumerate raw PDOs or guarantee coverage of dynamically loaded databases. The bundled legacy catalogue remains the default until regenerated. Restart the application after changing the catalogue.
+
+
+## Live monitoring and write protection
+
+Visible diagnostic views retain live readbacks; inactive views release their
+passive subscriptions where supported. Reopening a view restores monitoring.
+Disconnected or invalid values must not be treated as valid measurements.
+An unchanged connected PV may legitimately produce no new CA events.
+Hardware identification (HWType and PnlTyp) is a snapshot, invalidated by
+Refresh. Writable configuration, limits, encoder selection and operational
+readbacks remain live.
+
+Navigator health in Live mode follows visible tree rows; Problems mode
+intentionally observes a wider scope. Engineering tools > Subscriptions shows
+the shared pool's unique PVs, consumer counts and event rate. It does not count
+all direct CA clients or measure IOC realtime load.
+
+Explicit DAQ and trend recording continues while hidden, but hidden plot
+refreshes are skipped. Active tuning scans retain their supervision.
+The RT Logger offers Record while hidden for intentional background recording.
+
+Axis Expert retains its local Enable writes state when switching tabs or
+interfaces. STOP and KILL disarm it; rearm deliberately using the checkbox.
+Navigator global write protection overrides the local control. STOP and KILL
+are supervisory commands, not safety-rated emergency stops.
+
+## Axis hardware navigation
+
+Open an axis's hardware view to inspect its linked slaves. Multiple functions
+on one slave are grouped, with the exact configured EtherCAT paths shown when
+available. The Open axis menu supports drive/encoder links. From a Navigator
+hardware panel, Find axes using limit/home inputs searches the discovered
+IOC axes' existing CfgLnkMonLimFwd, CfgLnkMonLimBwd and CfgLnkMonHme records
+on demand. Refresh invalidates the result. No new ECMCCFG records are required.
+The search does not infer physical channel numbers or enumerate unknown axes.
+
+## Release validation checklist
+
+Run from the repository root:
+
+```sh
+python -m compileall -q .
+QT_QPA_PLATFORM=offscreen python -m unittest discover -v
+```
+
+CI covers Python 3.10–3.12 with PyQt5 and PySide6. Check the result for the
+actual release commit rather than relying on a previous successful run.
+
+On a safe test IOC, verify live values against independent CA reads while
+switching tabs, collapsing tree groups, reconnecting and changing configuration.
+Verify monitor counts fall when passive views close, while intentional
+recordings continue. Check STOP/KILL, explicit rearming, write protection,
+hardware links, and acquisition results. Measure client CPU, memory, CA traffic
+and IOC thread timing against the prior release under equivalent conditions.
+Offline tests do not establish real hardware correctness or realtime latency.
