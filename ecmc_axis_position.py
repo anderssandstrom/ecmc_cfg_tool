@@ -50,6 +50,9 @@ class PositionTask(QtCore.QRunnable, NativeMotionMixin):
             if not math.isfinite(self.target) or not math.isfinite(self.velocity) or self.velocity <= 0:
                 raise ValueError("Finite target and positive velocity required")
             if self.native:
+                # Manual position requests follow the IOC enable/auto-enable policy.
+                # Never issue an enable command implicitly. Other tasks retain their checks.
+                self.ioc_handles_enable = True
                 for key in ("Stat","Auto","ErrId","Enabled","EnableCmd","PosAct","Command","CmdData","Target","Execute","VELO"):
                     self._connect(key,"-"+NATIVE_PV_SUFFIXES[key])
                 self._ready()

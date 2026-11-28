@@ -164,6 +164,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.kill_button.clicked.connect(self._kill_motion)
         controls.addWidget(self.kill_button)
         layout.addLayout(controls)
+        self.motion_feedback = QtWidgets.QLabel()
+        self.motion_feedback.setWordWrap(True)
+        self.motion_feedback.setStyleSheet('color: #b7791f;')
+        self.motion_feedback.hide()
+        layout.addWidget(self.motion_feedback)
         self.body=QtWidgets.QWidget()
         self.body_layout=QtWidgets.QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0,0,0,0)
@@ -918,6 +923,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         if not self._closed: self._update_controls()
 
     def _launch_position_task(self,task):
+        self.motion_feedback.clear()
+        self.motion_feedback.hide()
         self._position_task = task
         self._writes.add(task)
         def done(error):
@@ -926,7 +933,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if not self._closed:
                 self._update_controls()
                 if error:
-                    QtWidgets.QMessageBox.warning(self,"Move not confirmed",error)
+                    self.motion_feedback.setText(error)
+                    self.motion_feedback.show()
                 elif isinstance(task,PositionTask):
                     self._draft_dirty.clear()
                     self._refresh_draft()
