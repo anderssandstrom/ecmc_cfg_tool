@@ -396,6 +396,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         if widget in self._embedded_tools:
             self._embedded_tools.remove(widget)
         widget.close()
+        if isinstance(widget,DaqWindow):
+            widget.deleteLater()
         if self.tabs.count() == 0:
             self._add_workspace_placeholder()
 
