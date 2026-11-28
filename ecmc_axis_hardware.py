@@ -18,36 +18,44 @@ AXIS_LINKS = (
 EC_PATH = re.compile(r"^ec([0-9]+)\.s([0-9]+)\.")
 
 
+def resolve_link(value, description, master):
+    """Resolve an explicit EC path; reject non-EC descriptions and stale IDs."""
+    for raw in (description,value):
+        path=EC_PATH.match(str(raw or "").strip())
+        if path:
+            return tuple(map(int,path.groups()))
+    if str(description or "").strip():
+        return None
+    slave=object_id(value)
+    if slave and int(slave)>=0:
+        return int(master),int(slave)
+    return None
+
+
 def axis_hardware(client, prefix, motor, master):
     count = object_id(text_value(client, f"{motor}-EncCnt"))
-    # Older IOCs may expose the primary encoder link without an encoder count.
-    encoders = range(1, 1 + (int(count) if count else 1))
-    links = [(f"Encoder {i}", f"Enc{i:02d}-CfgLnkPosAct") for i in encoders]
+    n=max(0,min(8,int(count))) if count else 1
+    links = [(f"Encoder {i}", f"Enc{i:02d}-CfgLnkPosAct") for i in range(1,n+1)]
     slaves = {}
-    for role, suffix in [*links, *AXIS_LINKS]:
-        pv = f"{motor}-{suffix}"
-        value = text_value(client, pv)
-        # ecmcAxisLinks.db stores the slave position in VAL and the EC path in DESC.
-        path = EC_PATH.match(value) or EC_PATH.match(text_value(client, pv + ".DESC"))
-        if path:
-            address = tuple(map(int, path.groups()))
-        else:
-            slave = object_id(value)
-            if not slave or int(slave) < 0:
-                continue
-            address = int(master), int(slave)
-        slaves.setdefault(address, []).append(role)
+    for role, suffix in [*AXIS_LINKS,*links]:
+        pv=f"{motor}-{suffix}"
+        value=text_value(client,pv)
+        description=text_value(client,pv+".DESC")
+        address=resolve_link(value,description,master)
+        if address is None:
+            continue
+        entry=slaves.setdefault(address,{"roles":[],"links":[]})
+        if role not in entry["roles"]: entry["roles"].append(role)
+        entry["links"].append({"role":role,"pv":pv,"path":description or value})
 
-    hardware = []
-    for (master_id, slave_id), roles in slaves.items():
-        base = join_pv(prefix, f"m{master_id}s{slave_id:03d}")
-        panel = text_value(client, base + "-PnlTyp")
-        hw_desc = text_value(client, base + "-HwDesc") if not panel or panel == "GenericSlave" else ""
-        hw_type = text_value(client, base + "-HWType")
-        hardware.append({
-            "master": master_id, "id": slave_id, "roles": roles,
-            "name": hw_desc or hw_type, "panels": [panel, hw_desc, hw_type],
-        })
+    hardware=[]
+    for (master_id,slave_id),entry in slaves.items():
+        base=join_pv(prefix,f"m{master_id}s{slave_id:03d}")
+        panel=text_value(client,base+"-PnlTyp")
+        hw_desc=text_value(client,base+"-HwDesc") if not panel or panel=="GenericSlave" else ""
+        hw_type=text_value(client,base+"-HWType")
+        hardware.append(dict(master=master_id,id=slave_id,name=hw_desc or hw_type or panel,
+                             panels=[p for p in (panel,hw_desc,hw_type) if p],**entry))
     return hardware
 
 
