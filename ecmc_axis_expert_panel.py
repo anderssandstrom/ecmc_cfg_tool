@@ -218,7 +218,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_mode.addItem("Velocity","vel")
         self._draft_dirty = set()
         self.move_target = QtWidgets.QLineEdit()
-        self.move_target.setPlaceholderText("Position / distance")
+        self.move_target.setPlaceholderText("Position")
+        self.move_target.setToolTip("Absolute position or relative distance; edit or click the travel graphic to stage a target.")
         self.move_target.setMaximumWidth(140)
         self.move_target.textChanged.connect(self._refresh_draft)
         self.move_target.textEdited.connect(self._target_edited)
@@ -251,7 +252,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                      (NATIVE_ACTIONS if native else MOTOR_ACTIONS)}
         for caption,short in (("Tweak −","◀ Tweak"),("Tweak +","Tweak ▶"),
                               ("Home reverse","Home −"),("Home forward","Home +"),
-                              ("Reset error","↻ Reset error")):
+                              ("Reset error","↻ Reset")):
             if caption not in available and not (native and caption=="Home reverse"):
                 continue
             button = QtWidgets.QPushButton(short)
@@ -298,6 +299,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             jog_row.addWidget(button)
         jog_row.addStretch()
         overview_layout.addLayout(jog_row)
+        self.jog_speed.setToolTip("Independent jog speed; initially follows the IOC velocity setting until edited.")
+        self.jog_speed.textEdited.connect(lambda *_:self._draft_dirty.add("jog_speed"))
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
         layout.addWidget(self.detail_tabs,1)
@@ -325,12 +328,14 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if soft:
                 grid.addWidget(QtWidgets.QLabel("Backward"),0,1)
                 grid.addWidget(QtWidgets.QLabel("Forward"),0,2)
-                for j,caption in enumerate(("Position (dial)","Enabled RB","Interlock","Enable command"),1):
+                for j,caption in enumerate(("Position (dial)","Enabled","Interlock","Enable cmd"),1):
                     grid.addWidget(QtWidgets.QLabel(caption),j,0)
             position = 0
             for i,(label,pv) in enumerate(rows):
                 suffix = pv[len(self.base):]
-                name = QtWidgets.QLabel(label)
+                short_labels={"Actual setpoint":"Setpoint","Acceleration command":"Acceleration","Deceleration command":"Deceleration","Enable command RB":"Enable RB","Enable command":"Enable cmd","Safety velocity maximum":"Safety max. velocity","Safety velocity restriction":"Safety velocity limit","Selected encoder RB":"Encoder selected","Encoder selection mode":"Selection mode","Motion command":"Command","Sequence state":"Sequence","Interlock text":"Interlock"}
+                name = QtWidgets.QLabel(short_labels.get(label,label))
+                name.setToolTip(label+" · "+pv)
                 name.setWordWrap(True)
                 if suffix in SOURCE_COMMANDS:
                     value = SignalValue('—',lambda suffix=suffix:self._select_source(suffix))
@@ -347,7 +352,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 value.setToolTip(pv)
                 if suffix in editable or suffix in BOOL_COMMANDS or suffix in MOTION_ENUMS:
                     self._edit_widgets[pv] = value
-                if suffix in self._summary_values and suffix not in editable and group.startswith("Motion"):
+                if (suffix in self._summary_values and suffix not in editable and group.startswith("Motion")) or (group.startswith("Motion") and suffix in ("-TgtPosCmd.EGU",".EGU")):
                     name.deleteLater()
                     value.setParent(box)
                     value.hide()
@@ -372,6 +377,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 value.customContextMenuRequested.connect(lambda pos,v=value,pv=pv: self._menu(v,pos,pv))
                 self._labels[pv] = value
             grid.setColumnStretch(1,1)
+            grid.setAlignment(QtCore.Qt.AlignTop)
             if soft:
                 grid.setColumnStretch(2,1)
             elif compact:
@@ -588,7 +594,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
     def _prefill_move(self,samples):
         native=self.interface.currentData()=="native"
         mode=self.move_mode.currentData()
-        fields=[("velocity",self.move_velocity,"-TgtVelCmd" if native else ".VELO")]
+        fields=[("velocity",self.move_velocity,"-TgtVelCmd" if native else ".VELO"),
+                ("jog_speed",self.jog_speed,"-TgtVelCmd" if native else ".VELO")]
         if mode=="abs":
             fields.append(("target",self.move_target,"-TgtPosCmd" if native else ".VAL"))
         for key,field,suffix in fields:
@@ -608,6 +615,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_target.clear()
         velocity_mode = self.move_mode.currentData()=="vel"
         self.move_target.setVisible(not velocity_mode)
+        self.move_target.setPlaceholderText("Distance" if self.move_mode.currentData()=="rel" else "Position")
         self.move_velocity.setPlaceholderText("Signed velocity" if velocity_mode else "Velocity")
         self.move_button.setText("▶ Start" if velocity_mode else "▶ Move")
 
