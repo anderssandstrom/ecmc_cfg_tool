@@ -22,6 +22,7 @@ class SeriesPlotWidget(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._series = {}
+        self._markers = {}
         self._title = ""
         self._x_label = ""
         self._y_label = ""
@@ -63,6 +64,10 @@ class SeriesPlotWidget(QtWidgets.QWidget):
 
     def set_series(self, series):
         self._series = dict(series or {})
+        self.update()
+
+    def set_markers(self, markers):
+        self._markers=dict(markers or {})
         self.update()
 
     def set_selection_enabled(self, enabled):
@@ -331,6 +336,16 @@ class SeriesPlotWidget(QtWidgets.QWidget):
             last_x, last_y = points[-1]
             painter.setBrush(color)
             painter.drawEllipse(QtCore.QPointF(map_x(last_x), map_y(last_y)), 3.0, 3.0)
+
+        for idx,(name,_points) in enumerate(visible):
+            color=QtGui.QColor(PLOT_COLORS[idx % len(PLOT_COLORS)])
+            painter.setPen(QtGui.QPen(color,1))
+            painter.setBrush(color)
+            for x,y in self._markers.get(name,()):
+                if x_min<=x<=x_max and y_min<=y<=y_max:
+                    px,py=map_x(x),map_y(y)
+                    painter.drawEllipse(QtCore.QPointF(px,py),4.0,4.0)
+                    painter.drawText(int(px+5),int(max(plot.top()+12,py-7)),f"{x:.4g} Hz")
 
         if self._selection_enabled and self._selection_range is not None:
             start_sel, end_sel = self._selection_range
