@@ -49,6 +49,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         controls.addWidget(history)
         freeze = QtWidgets.QCheckBox("Freeze")
         controls.addWidget(freeze)
+        reset_zoom = QtWidgets.QPushButton("Reset zoom")
+        reset_zoom.setToolTip("Restore history window and configured Y-axis scaling for all plots")
+        reset_zoom.clicked.connect(self._reset_zoom)
+        controls.addWidget(reset_zoom)
         clear = QtWidgets.QPushButton("Clear")
         controls.addWidget(clear)
         export = QtWidgets.QPushButton("Export CSV")
@@ -267,6 +271,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._rebuild_plots()
 
     def _right_scale(self, index):
+        self.trend.reset_zoom()
         manual = index == 2
         for widget in (self.right_min, self.right_max, self.right_apply):
             widget.setEnabled(manual)
@@ -295,6 +300,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         except ValueError:
             QtWidgets.QMessageBox.warning(self, "Invalid right Y-axis range", "Enter finite values with Min < Max.")
             return
+        self.trend.reset_zoom()
         self.trend.right_fixed_range = (lo, hi)
         self.trend.update()
 
@@ -341,8 +347,15 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 self.trend.frozen[0], {name: self.trend.frozen[1].get(name, [])})
             plot.update()
 
+    def _reset_zoom(self):
+        self.trend.reset_zoom()
+        for plot in self._independent.values():
+            plot.reset_zoom()
+
     def _freeze(self, checked):
         self.trend.freeze(checked)
+        if not checked:
+            self._reset_zoom()
         self._sync_plots()
 
     def _analyze_daq(self):
@@ -375,6 +388,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 QtWidgets.QMessageBox.warning(self, "Export failed", str(ex))
 
     def _scale_changed(self, index):
+        self.trend.reset_zoom()
         manual = index == 2
         self.y_min.setEnabled(manual)
         self.y_max.setEnabled(manual)
@@ -403,10 +417,12 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         except ValueError:
             QtWidgets.QMessageBox.warning(self, "Invalid Y-axis range", "Enter finite values with Min < Max.")
             return
+        self.trend.reset_zoom()
         self.trend.fixed_range = (lo, hi)
         self.trend.update()
 
     def _history(self, value):
+        self._reset_zoom()
         self.trend.history = value
         self._sync_plots()
 
@@ -423,6 +439,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._pending.clear()
             self._dropped = 0
         self.trend.clear()
+        self._reset_zoom()
         self._sync_plots()
 
     def _tick(self):
