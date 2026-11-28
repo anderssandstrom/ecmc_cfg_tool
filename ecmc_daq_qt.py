@@ -223,24 +223,33 @@ def _resample_uniform(samples):
             "span_s": max(0.0, clean[-1][0] - clean[0][0]),
         }
 
-    start = clean[0][0]
-    stop = clean[-1][0]
-    span = max(0.0, stop - start)
-    count = max(2, int(math.floor(span / median_dt)) + 1)
-    uniform_times = [start + (idx * median_dt) for idx in range(count)]
-    if uniform_times[-1] < stop:
-        uniform_times.append(stop)
+    span = clean[-1][0]-clean[0][0]
+    # Select the longest contiguous run; prefer the latest on equal length.
+    runs=[]
+    first=0
+    for i in range(1,len(clean)):
+        if clean[i][0]-clean[i-1][0]>4*median_dt:
+            runs.append((first,i))
+            first=i
+    runs.append((first,len(clean)))
+    lo,hi=max(runs,key=lambda pair:(pair[1]-pair[0],pair[0]))
+    source=clean[lo:hi]
+    start,stop=source[0][0],source[-1][0]
+    count=min(131072,int(math.floor((stop-start)/median_dt+1e-9))+1)
+    # Do not append a nonuniform final sample or exceed the bounded grid.
+    start=max(start,stop-(count-1)*median_dt)
+    uniform_times=[start+i*median_dt for i in range(count)]
 
     uniform_values = []
     src_index = 0
     for target_ts in uniform_times:
-        while src_index + 1 < len(clean) and clean[src_index + 1][0] < target_ts:
+        while src_index + 1 < len(source) and source[src_index + 1][0] < target_ts:
             src_index += 1
-        if src_index + 1 >= len(clean):
-            uniform_values.append(clean[-1][1])
+        if src_index + 1 >= len(source):
+            uniform_values.append(source[-1][1])
             continue
-        left_ts, left_val = clean[src_index]
-        right_ts, right_val = clean[src_index + 1]
+        left_ts, left_val = source[src_index]
+        right_ts, right_val = source[src_index + 1]
         if target_ts <= left_ts or abs(right_ts - left_ts) < 1e-12:
             uniform_values.append(left_val)
             continue
@@ -517,12 +526,13 @@ def estimate_frf(input_samples, output_samples, segment=256, overlap=0.5):
         raise ValueError("Not enough continuous overlapping segments")
     result = {key:[] for key in ("input PSD","output PSD","Magnitude","Phase","Coherence")}
     scale = dt/(used*sum(w*w for w in win))
+    x_threshold,y_threshold=max(xx)*1e-12,max(yy)*1e-12
     for k in range(1,bins):
         f = k/(segment*dt)
         factor = scale*(1 if k==bins-1 else 2)
         result["input PSD"].append((f,xx[k]*factor))
         result["output PSD"].append((f,yy[k]*factor))
-        if xx[k]>max(xx)*1e-12 and yy[k]>max(yy)*1e-12:
+        if xx[k]>x_threshold and yy[k]>y_threshold:
             h=xy[k]/xx[k]
             if abs(h)>0:
                 result["Magnitude"].append((f,20*math.log10(abs(h))))
@@ -2050,7 +2060,7 @@ class DaqWindow(QtWidgets.QMainWindow):
             f"Bin spacing {fs/n:.4g} Hz · Nyquist {fs/2:.4g} Hz\n"
             + ("Peaks: "+"  |  ".join(f"{f:.4g} Hz ({v:.4g})" for f,v in peaks)
                if peaks else "No prominent interior peaks"))
-        self.peak_summary.setToolTip("Candidate spectral peaks of selected signal, not confirmed mechanical resonances. DC, first nonzero bin and Nyquist endpoint excluded. Threshold: max(2% of maximum, four times median amplitude).")
+        self.peak_summary.setToolTip("FFT uses the latest power-of-two portion of the longest contiguous sample run. Candidate spectral peaks of selected signal, not confirmed mechanical resonances. DC, first nonzero bin and Nyquist endpoint excluded. Threshold: max(2% of maximum, four times median amplitude).")
         self.spectrum_window.plot_widget.set_markers({name:peaks} if name in self._visible_pvs() else {})
 
     def _update_motion_metrics(self,name,origin,a,b):
