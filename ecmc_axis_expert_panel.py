@@ -124,7 +124,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.arm = QtWidgets.QCheckBox("Enable writes")
         self._write_protected = False
         self.arm.setChecked(True)
-        self.arm.setToolTip("Controlled by navigator write protection when embedded.")
+        self.arm.setToolTip("Enable writes explicitly after STOP or KILL. Navigator write protection overrides this control.")
         self.arm.toggled.connect(self._update_controls)
         self.arm.toggled.connect(lambda on: None if on else self._release_jog())
         controls.addWidget(self.arm)
@@ -191,6 +191,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._release_jog()
             if self._position_task is not None:
                 self._position_task.cancelled.set()
+        self.arm.setEnabled(not protected)
         self.arm.setChecked(not protected)
         self._update_controls()
 
@@ -198,7 +199,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._release_jog()
         self._generation += 1
         self._stop()
-        self.arm.setChecked(not self._write_protected)
         self._labels = {}
         self._encoder_homing = None
         self._encoder_overview = None
@@ -577,7 +577,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         return box
 
     def _update_controls(self,*_):
-        armed = self.arm.isChecked() and self.isVisible() and not self._writes and self._enum_task is None and not self._closed and self._jog_native is None and not self._jog_stops
+        armed = not self._write_protected and self.arm.isChecked() and self.isVisible() and not self._writes and self._enum_task is None and not self._closed and self._jog_native is None and not self._jog_stops
         if hasattr(self,"enable_button"):
             self.enable_button.set_editable(armed and self.enable_button.value is not None)
         for b in self._action_buttons + self._motion_widgets:
@@ -1213,7 +1213,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def showEvent(self,event):
         super().showEvent(event)
-        self.arm.setChecked(not self._write_protected)
         QtCore.QTimer.singleShot(0,self._start)
 
     def hideEvent(self,event):
