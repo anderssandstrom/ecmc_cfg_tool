@@ -41,7 +41,7 @@ class AxisPositionBar(QtWidgets.QWidget):
         self.pending = None
         self.values = {}
         self._line_height=max(18,self.fontMetrics().height()+6)
-        self.setFixedHeight(4*self._line_height+42)
+        self.setFixedHeight(2*self._line_height+34)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
         self.setToolTip("Blue: actual · cyan diamond: trajectory setpoint · green: target · purple: staged target. Red HW: active hard switch; yellow SW: soft-limit state. End indicators are status, not measured switch positions. Click track to stage; Move executes.")
 
@@ -71,7 +71,7 @@ class AxisPositionBar(QtWidgets.QWidget):
         px,py = event.pos().x(),event.pos().y()
         keys = ("-CfgDLLM","-CfgDHLM") if self.native else (".LLM",".HLM")
         low,high = (number(self.values.get(k)) for k in keys)
-        limit_y=2*self._line_height+36
+        limit_y=self._line_height+32
         if limit_y <= py <= limit_y+self._line_height and self.on_limit:
             text=f"{low:.6g}" if low is not None else ""
             high_text=f"{high:.6g}" if high is not None else ""
@@ -81,7 +81,7 @@ class AxisPositionBar(QtWidgets.QWidget):
                 self.on_limit(keys[1])
             else:
                 return super().mouseReleaseEvent(event)
-        elif 2*self._line_height <= py < limit_y and self.on_target and low is not None and high is not None and high > low:
+        elif self._line_height <= py < limit_y and self.on_target and low is not None and high is not None and high > low:
             fraction = max(0.0,min(1.0,(px-left)/(right-left)))
             self.on_target(low+fraction*(high-low))
         else:
@@ -111,7 +111,7 @@ class AxisPositionBar(QtWidgets.QWidget):
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1,1,-1,-1),5,5)
         left,right=12.0,max(13.0,self.width()-12.0)
         h=self._line_height
-        y=2*h+16.0
+        y=h+15.0
         def side_caption(side):
             hard,ena,soft,interlock=side
             return ("HW "+("?" if hard is None else "ON" if hard else "OK")
@@ -144,7 +144,7 @@ class AxisPositionBar(QtWidgets.QWidget):
                 p.drawLine(QtCore.QPointF(x1,y-8),QtCore.QPointF(x1,y+8))
         if low is None or high is None or high<=low:
             p.setPen(fg)
-            p.drawText(QtCore.QRectF(left+10,2*h,max(1,right-left-20),36),QtCore.Qt.AlignCenter,"Position range unavailable")
+            p.drawText(QtCore.QRectF(left+10,h,max(1,right-left-20),30),QtCore.Qt.AlignCenter,"Position range unavailable")
             return
         def x(value):
             return left+(right-left)*max(0.0,min(1.0,(value-low)/(high-low)))
@@ -185,14 +185,14 @@ class AxisPositionBar(QtWidgets.QWidget):
             pos=x(target)
             p.setPen(QtCore.Qt.NoPen)
             p.setBrush(green)
-            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(pos,y+5),QtCore.QPointF(pos-5,y+14),QtCore.QPointF(pos+5,y+14)]))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(pos,y+6),QtCore.QPointF(pos-6,y+15),QtCore.QPointF(pos+6,y+15)]))
         if self.pending is not None and (target is None or not math.isclose(self.pending,target,rel_tol=1e-10,abs_tol=1e-12)):
             pos=x(self.pending)
             p.setPen(QtGui.QPen(QtGui.QColor("#8661c5"),2,QtCore.Qt.DashLine))
             p.drawLine(QtCore.QPointF(pos,y-12),QtCore.QPointF(pos,y+12))
         p.setPen(fg)
-        p.drawText(QtCore.QRectF(left,2*h+36,(right-left)/2,h),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,f"{low:.6g}")
-        p.drawText(QtCore.QRectF((left+right)/2,2*h+36,(right-left)/2,h),QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter,f"{high:.6g}")
+        p.drawText(QtCore.QRectF(left,h+32,(right-left)/3,h),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,f"{low:.6g}")
+        p.drawText(QtCore.QRectF(right-(right-left)/3,h+32,(right-left)/3,h),QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter,f"{high:.6g}")
         center=("Moving "+("→" if velocity is not None and velocity>0 else "←" if velocity is not None and velocity<0 else "↔")
                 if moving==1 else "Disabled" if enabled==0 else "Idle" if moving==0 else "State ?")
         if native:
@@ -203,20 +203,13 @@ class AxisPositionBar(QtWidgets.QWidget):
             if bits.get("Home switch")==1: center+=" · HOME SW"
         distinct_draft=self.pending is not None and (target is None or not math.isclose(self.pending,target,rel_tol=1e-10,abs_tol=1e-12))
         if distinct_draft: center+=" · Draft"
-        center_rect=QtCore.QRectF(left+10,h,max(1,right-left-20),h)
-        p.drawText(center_rect,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(center,QtCore.Qt.ElideRight,int(center_rect.width())))
         if actual is not None and target is not None:
             unit=v.get("-TgtPosCmd.EGU" if native else ".EGU")
             unit=" "+str(unit).strip() if unit else ""
-            distance=target-actual
-            text=f"Target Δ {distance:+.6g}{unit}"
-            if distinct_draft:
-                text+=f"  ·  Draft Δ {self.pending-actual:+.6g}{unit}"
-            p.setPen(fg)
-            # Dedicated distance row below both limit labels, with bottom padding.
-            bounds=QtCore.QRectF(left,3*h+36,right-left,h)
-            if bounds.width()>20:
-                p.drawText(bounds,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(text,QtCore.Qt.ElideRight,int(bounds.width())))
+            center+=f" · Δ {target-actual:+.6g}{unit}"
+        center_rect=QtCore.QRectF(left+(right-left)/3,h+32,(right-left)/3,h)
+        p.drawText(center_rect,QtCore.Qt.AlignCenter|QtCore.Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(center,QtCore.Qt.ElideRight,int(center_rect.width())))
         p.end()
 
 class AxisStatusIcon(QtWidgets.QLabel):
