@@ -40,8 +40,8 @@ class AxisPositionBar(QtWidgets.QWidget):
         self.armed = False
         self.pending = None
         self.values = {}
-        self._line_height=max(16,self.fontMetrics().height()+2)
-        self.setFixedHeight(3*self._line_height+36)
+        self._line_height=max(18,self.fontMetrics().height()+6)
+        self.setFixedHeight(4*self._line_height+42)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
         self.setToolTip("Blue: actual · cyan diamond: trajectory setpoint · green: target · purple: staged target. Red HW: active hard switch; yellow SW: soft-limit state. End indicators are status, not measured switch positions. Click track to stage; Move executes.")
 
@@ -91,6 +91,7 @@ class AxisPositionBar(QtWidgets.QWidget):
     def paintEvent(self,event):
         p=QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setClipRect(self.rect())
         v=self.values
         native=self.native
         keys=("-PosAct","-TgtPosCmd","-CfgDLLM","-CfgDHLM") if native else (".RBV",".VAL",".LLM",".HLM")
@@ -190,8 +191,8 @@ class AxisPositionBar(QtWidgets.QWidget):
             p.setPen(QtGui.QPen(QtGui.QColor("#8661c5"),2,QtCore.Qt.DashLine))
             p.drawLine(QtCore.QPointF(pos,y-12),QtCore.QPointF(pos,y+12))
         p.setPen(fg)
-        p.drawText(QtCore.QRectF(left,2*h+36,(right-left)/2,h),QtCore.Qt.AlignLeft,f"{low:.6g}")
-        p.drawText(QtCore.QRectF((left+right)/2,2*h+36,(right-left)/2,h),QtCore.Qt.AlignRight,f"{high:.6g}")
+        p.drawText(QtCore.QRectF(left,2*h+36,(right-left)/2,h),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,f"{low:.6g}")
+        p.drawText(QtCore.QRectF((left+right)/2,2*h+36,(right-left)/2,h),QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter,f"{high:.6g}")
         center=("Moving "+("→" if velocity is not None and velocity>0 else "←" if velocity is not None and velocity<0 else "↔")
                 if moving==1 else "Disabled" if enabled==0 else "Idle" if moving==0 else "State ?")
         if native:
@@ -212,9 +213,8 @@ class AxisPositionBar(QtWidgets.QWidget):
             if distinct_draft:
                 text+=f"  ·  Draft Δ {self.pending-actual:+.6g}{unit}"
             p.setPen(fg)
-            bounds=QtCore.QRectF(left,2*h+36,right-left,h)
-            # Keep distance in the middle, clear of the numeric end labels.
-            bounds.adjust(p.fontMetrics().horizontalAdvance(f"{low:.6g}")+8,0,-p.fontMetrics().horizontalAdvance(f"{high:.6g}")-8,0)
+            # Dedicated distance row below both limit labels, with bottom padding.
+            bounds=QtCore.QRectF(left,3*h+36,right-left,h)
             if bounds.width()>20:
                 p.drawText(bounds,QtCore.Qt.AlignCenter,p.fontMetrics().elidedText(text,QtCore.Qt.ElideRight,int(bounds.width())))
         p.end()
