@@ -1063,10 +1063,14 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.derive_btn.setMenu(derive_menu)
         signal_actions.addWidget(self.derive_btn)
         left_layout.addLayout(signal_actions)
-        self.normalize_plot=QtWidgets.QCheckBox("Normalize each signal")
-        self.normalize_plot.setToolTip("Scale each visible time-domain signal independently to 0–1. Raw samples and FFT are unchanged.")
-        self.normalize_plot.toggled.connect(lambda *_: self._visibility_changed())
-        left_layout.addWidget(self.normalize_plot)
+        self.display_mode=QtWidgets.QComboBox()
+        self.display_mode.addItems(["Overlay","Separate","Normalized"])
+        self.display_mode.setToolTip("Time plots: shared scale, separate engineering-unit plots, or normalized overlay.")
+        self.display_mode.currentIndexChanged.connect(self._display_mode_changed)
+        display_row=QtWidgets.QHBoxLayout()
+        display_row.addWidget(QtWidgets.QLabel("View"))
+        display_row.addWidget(self.display_mode,1)
+        left_layout.addLayout(display_row)
         self.cursor_readout=QtWidgets.QLabel("Drag time markers to measure")
         self.cursor_readout.setWordWrap(True)
         self.cursor_readout.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
@@ -1101,7 +1105,22 @@ class DaqWindow(QtWidgets.QMainWindow):
         self.time_plot.set_x_floor(0.0)
         self.time_plot.set_selection_enabled(True)
         self.analysis_tabs = QtWidgets.QTabWidget()
-        self.analysis_tabs.addTab(self.time_plot, "Time domain")
+        time_page=QtWidgets.QWidget()
+        time_layout=QtWidgets.QVBoxLayout(time_page)
+        time_layout.setContentsMargins(0,0,0,0)
+        time_layout.setSpacing(2)
+        time_layout.addWidget(self.time_plot,1)
+        self.separate_area=QtWidgets.QScrollArea()
+        self.separate_area.setWidgetResizable(True)
+        self.separate_root=QtWidgets.QWidget()
+        self.separate_layout=QtWidgets.QVBoxLayout(self.separate_root)
+        self.separate_layout.setContentsMargins(0,0,0,0)
+        self.separate_layout.setSpacing(3)
+        self.separate_area.setWidget(self.separate_root)
+        self.separate_area.hide()
+        time_layout.addWidget(self.separate_area,1)
+        self._separate_plots={}
+        self.analysis_tabs.addTab(time_page, "Time domain")
         fft_page=QtWidgets.QWidget()
         fft_layout=QtWidgets.QVBoxLayout(fft_page)
         fft_layout.setContentsMargins(0,0,0,0)
@@ -1352,6 +1371,38 @@ class DaqWindow(QtWidgets.QMainWindow):
             return _join_prefix_pv(prefix, raw)
         return raw
 
+    def _display_mode_changed(self,*_):
+        if not hasattr(self,"separate_area"):
+            return
+        separate=self.display_mode.currentText()=="Separate"
+        self.time_plot.setVisible(not separate)
+        self.separate_area.setVisible(separate)
+        self.time_plot.reset_zoom()
+        self._visibility_changed()
+
+    def _update_separate_plots(self,series):
+        names=list(series)
+        for name in list(self._separate_plots):
+            if name not in names:
+                plot=self._separate_plots.pop(name)
+                self.separate_layout.removeWidget(plot)
+                plot.deleteLater()
+        xmax=max((t for points in series.values() for t,_ in points),default=1.0)
+        for name,points in series.items():
+            if name not in self._separate_plots:
+                plot=SeriesPlotWidget()
+                plot.setMinimumSize(280,180)
+                plot.set_axes(title=name,x_label="Time [s]",y_label="Value")
+                plot.set_x_floor(0.0)
+                plot.set_selection_enabled(True)
+                plot.range_changed.connect(self._on_plot_range_changed)
+                self._separate_plots[name]=plot
+                self.separate_layout.addWidget(plot,1)
+            plot=self._separate_plots[name]
+            plot.set_x_extent(0.0,xmax)
+            plot.set_selection_range(self._analysis_start_s,self._analysis_end_s)
+            plot.set_series({name:points})
+
     def _visibility_changed(self):
         self._pending_refresh = True
         if not self._capture_active:
@@ -1380,6 +1431,8 @@ class DaqWindow(QtWidgets.QMainWindow):
             "sample_goal": int(self.sample_count_spin.value()),
             "pvs": self._selected_pvs(),
             "derived_names": sorted(self._derived_names),
+            "display_mode": self.display_mode.currentText(),
+            "hidden_pvs": sorted(set(self._selected_pvs())-self._visible_pvs()),
             "capture_start_ts": None if self._capture_start_ts is None else float(self._capture_start_ts),
             "samples_by_pv": {
                 str(name): [[float(ts), float(val)] for ts, val in (self._samples_by_pv.get(name) or [])]
@@ -1451,6 +1504,12 @@ class DaqWindow(QtWidgets.QMainWindow):
         self._analysis_start_s = max(0.0, float(analysis.get("start_s", 0.0)))
         self._analysis_end_s = max(self._analysis_start_s, float(analysis.get("end_s", self._analysis_start_s)))
         self._analysis_range_auto = bool(analysis.get("range_auto", False))
+        self.pv_list.blockSignals(True)
+        for i in range(self.pv_list.count()):
+            item=self.pv_list.item(i)
+            item.setCheckState(QtCore.Qt.Unchecked if item.text() in data.get("hidden_pvs",[]) else QtCore.Qt.Checked)
+        self.pv_list.blockSignals(False)
+        self.display_mode.setCurrentText(data.get("display_mode","Overlay"))
         self.time_plot.set_view_state(plots.get("time_view"))
         self.spectrum_window.plot_widget.set_view_state(plots.get("fft_view"))
         self._sync_analysis_range_controls(keep_manual=not self._analysis_range_auto)
@@ -1906,7 +1965,7 @@ class DaqWindow(QtWidgets.QMainWindow):
 
         visible = self._visible_pvs()
         shown={k:v for k,v in time_series.items() if k in visible}
-        normalized=self.normalize_plot.isChecked()
+        normalized=self.display_mode.currentText()=="Normalized"
         if normalized:
             for key,points in shown.items():
                 if not points: continue
@@ -1915,6 +1974,8 @@ class DaqWindow(QtWidgets.QMainWindow):
                 shown[key]=[(t,(v-lo)/(hi-lo) if hi>lo else 0.5) for t,v in points]
         self.time_plot.set_axes(title="Time Domain",x_label="Time [s]",y_label="Normalized [0–1]" if normalized else "Value",empty_text="Add signals and start a capture.")
         self.time_plot.set_series(shown)
+        if self.display_mode.currentText()=="Separate":
+            self._update_separate_plots(shown)
         if compute_fft:
             self.spectrum_window.set_plots({}, {k:v for k,v in freq_series.items() if k in visible}, " | ".join(summary_parts))
         else:
