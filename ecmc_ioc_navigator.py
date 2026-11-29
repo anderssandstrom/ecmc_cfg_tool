@@ -1240,7 +1240,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                     error_db_path=str(self.app_dir / "ecmc_error_codes.json"),
                     axis_id_was_provided=True,
                     demo=self._demo,
-                    auto_read_on_startup=False,
+                    auto_read_on_startup=not self._demo,
                 )
             except Exception as ex:
                 self._add_error_tab(
