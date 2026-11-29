@@ -914,6 +914,15 @@ class CntrlWindow(QtWidgets.QMainWindow):
             self._log(f"Failed to start DAQ window: {ex}")
 
     def _open_rtlog_window(self):
+        embedded = getattr(self, "_embedded_rtlog_launcher", None)
+        if embedded is not None:
+            prefix = self.cmd_pv.text().strip().removesuffix(":MCU-Cmd.AOUT")
+            if (self.cmd_pv.text().strip() != _join_prefix_pv(prefix, "MCU-Cmd.AOUT")
+                    or self.qry_pv.text().strip() != _join_prefix_pv(prefix, "MCU-Cmd.AINP")):
+                self._log("Select matching IOC command and query PVs before opening RT Logger")
+                return
+            if embedded(prefix, self.axis_all_edit.text().strip() or self.default_axis_id):
+                return
         script = Path(__file__).with_name('start_rtlog.sh')
         if not script.exists():
             self._log(f'Launcher not found: {script.name}')
