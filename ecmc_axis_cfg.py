@@ -548,6 +548,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._bulk_task = None
         self._bulk_rows = []
         self._bulk_failed = False
+        self._bulk_copy = False
         self._read_all_cancel_requested = False
         self._poll_interval_ms = 500
         self._poll_timer = QtCore.QTimer(self)
@@ -1032,7 +1033,10 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             self.read_backend_label.setVisible(False)
             self.cancel_read_all_btn.setVisible(False)
             self.cancel_read_all_btn.setEnabled(False)
+            self._update_open_selected_button_state()
             self._update_poll_timer_state()
+        if self._bulk_task is not None:
+            return
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 5)
 
     def _update_read_all_progress(self, done):
@@ -2334,14 +2338,18 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
     def _start_manual_bulk_read(self, checked=False):
         if self._closed or self._read_all_in_progress:
             return
+        if not self._start_bulk_read():
+            self._read_all_matched()
+
+    def _start_bulk_read(self, copy_after=False):
+        if self._closed or self._read_all_in_progress:
+            return False
         # Alternate unit conversion currently needs additional IOC queries;
         # retain the existing synchronous path until these are moved as well.
         if self.demo or self.pid_units.isChecked() or self.time_units.isChecked():
-            self._read_all_matched()
-            return
+            return False
         if not self.cmd_pv.text().strip() or not self.qry_pv.text().strip():
-            self._read_all_matched()
-            return
+            return False
         rows = []
         commands = []
         for row in self._leaf_rows:
@@ -2354,11 +2362,12 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             rows.append(row)
             commands.append(normalize_float_literals(fill_axis_command(row["pair"]["get"], self._axis_id(), "")))
         if not rows:
-            return
+            return False
         task = BulkReadTask(commands, self.cmd_pv.text().strip(),
                             self.qry_pv.text().strip(), self.timeout_edit.value())
         self._bulk_rows = rows
         self._bulk_failed = False
+        self._bulk_copy = bool(copy_after)
         self._bulk_task = task
         task.signals.result.connect(self._bulk_read_result)
         task.signals.finished.connect(self._bulk_read_finished)
@@ -2366,6 +2375,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if self._closed:
             task.cancelled.set()
         QtCore.QThreadPool.globalInstance().start(task)
+        return True
 
     def _bulk_read_result(self, index, ok, message):
         if self._closed or self._read_all_cancel_requested or self._bulk_task is None:
@@ -2377,11 +2387,15 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
     def _bulk_read_finished(self, cancelled, error):
         self._bulk_task = None
         self._bulk_rows = []
+        copy_after = self._bulk_copy
+        self._bulk_copy = False
         if self._closed:
             return
         self._log("Read All cancelled" if cancelled or self._read_all_cancel_requested else
                   "Read All failed: "+error if error else
                   "Read All finished (with errors)" if self._bulk_failed else "Read All finished")
+        if copy_after and not cancelled and not self._read_all_cancel_requested and not error:
+            self._copy_read_to_set()
         self._set_read_all_busy(False)
         self.cancel_read_all_btn.setText("Cancel Read All")
 
@@ -2443,7 +2457,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         return True
 
     def _read_and_copy_current_axis(self, reason="", allow_partial_copy=False):
+        if self._closed or self._read_all_in_progress:
+            return False
         self._startup_axis_probe_ok = True
+        if allow_partial_copy and self._start_bulk_read(copy_after=True):
+            return True  # Accepted; acquisition and copy complete asynchronously.
         ok = self._read_all_matched(abort_on_error=not bool(allow_partial_copy))
         if ok or allow_partial_copy:
             self._copy_read_to_set()
