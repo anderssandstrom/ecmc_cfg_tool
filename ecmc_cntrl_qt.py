@@ -846,6 +846,15 @@ class CntrlWindow(QtWidgets.QMainWindow):
     def _on_open_app_selected(self, index):
         action = str(self.open_app_combo.itemData(index) or '')
         try:
+            launcher = getattr(self, "_embedded_axis_launcher", None)
+            if launcher is not None and action in {"axis", "motion", "controller", "iso230"} and action != "controller":
+                prefix = self.cmd_pv.text().strip().removesuffix(':MCU-Cmd.AOUT')
+                if (self.cmd_pv.text().strip() != _join_prefix_pv(prefix, "MCU-Cmd.AOUT")
+                        or self.qry_pv.text().strip() != _join_prefix_pv(prefix, "MCU-Cmd.AINP")):
+                    self._log("Select matching IOC command and query PVs before opening another tool")
+                    return
+                if launcher(action, prefix, self.axis_all_edit.text().strip()):
+                    return
             if action == 'controller':
                 self._open_new_controller_window()
             elif action == 'axis':
