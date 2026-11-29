@@ -105,6 +105,19 @@ class NavigatorLifecycleTest(unittest.TestCase):
         finally:
             nav._demo = True
 
+    def test_axis_expert_config_action_uses_normal_launcher(self):
+        nav = self.nav
+        axis = nav._snapshot["axes"][0]
+        nav._demo = False
+        try:
+            with patch("ecmc_ioc_navigator.AxisExpertPanel", return_value=QtWidgets.QWidget()) as factory, patch.object(nav, "_open_axis_config") as open_config:
+                nav._open_native_axis_expert(axis)
+                actions = dict(factory.call_args.kwargs["actions"])
+                actions["Axis config"]()
+                open_config.assert_called_once_with(axis, prefix=nav._snapshot["prefix"])
+        finally:
+            nav._demo = True
+
     def test_axis_config_reuse_tracks_current_axis_and_command_pvs(self):
         nav = self.nav
         nav._open_axis_config({"id": "1"})
