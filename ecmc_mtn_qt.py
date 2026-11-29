@@ -662,6 +662,9 @@ class MotionWindow(_MotionPvMixin, QtWidgets.QMainWindow):
             extra = (base + "-VelAct", base + "-Busy") if triggered else ()
             pvs = axis_diagnostic_pvs(base, profile="position", extra=extra)
             args = ["--motion-trigger", base + "-Busy"] if triggered else []
+            embedded = getattr(self, "_embedded_daq_launcher", None)
+            if embedded is not None and embedded(prefix, pvs, base + "-Busy" if triggered else ""):
+                return
             launch_tool("daq", prefix, *pvs, *args)
             self._log(f"Started DAQ window (prefix {prefix}, {len(pvs)} preset PVs)")
         except Exception as ex:
