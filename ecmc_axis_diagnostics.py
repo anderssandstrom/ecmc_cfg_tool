@@ -29,8 +29,8 @@ def axis_signals(base, interface):
 NATIVE_EDIT = {"-CfgDLLM","-CfgDHLM","-TgtPosCmd","-TgtVelCmd","-AccCmd","-DecCmd","-TwkDstCmd","-Ctrl-Kp","-Ctrl-Ki","-Ctrl-Kd"}
 MOTOR_EDIT = {".VAL",".VELO",".ACCL",".TWV",".HLM",".LLM"}
 NATIVE_ACTIONS = (("Enable","-EnaCmd",(1,)),("Disable","-EnaCmd",(0,)),
-                  ("Execute","-ExeCmd",(0,1)),("Tweak −","-TwkBwdCmd",(1,)),
-                  ("Tweak +","-TwkFwdCmd",(1,)),("Reset error","-ErrRst",(1,0)))
+                  ("Execute","-ExeCmd",(0,1)),("Tweak −","-TwkBwdCmd",(0,1)),
+                  ("Tweak +","-TwkFwdCmd",(0,1)),("Reset error","-ErrRst",(1,0)))
 MOTOR_ACTIONS = (("Enable",".CNEN",(1,)),("Disable",".CNEN",(0,)),
                  ("Home forward",".HOMF",(1,)),("Home reverse",".HOMR",(1,)),
                  ("Tweak −",".TWR",(1,)),("Tweak +",".TWF",(1,)))

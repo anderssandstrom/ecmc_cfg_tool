@@ -104,6 +104,7 @@ class TweakTask(PositionTask):
         try:
             if self.direction not in (-1,1) or not math.isfinite(self.target) or self.target<=0:
                 raise ValueError("Positive tweak distance required")
+            self.ioc_handles_enable = True
             for key in ("Stat","Auto","ErrId","Enabled","EnableCmd","PosAct"):
                 self._connect(key,"-"+NATIVE_PV_SUFFIXES[key])
             for key,suffix in (("Low","-CfgDLLM"),("High","-CfgDHLM"),
@@ -121,6 +122,13 @@ class TweakTask(PositionTask):
             self._ready()
             if self._bit(3)!=0 or self._bit(5)!=0:
                 raise RuntimeError("Axis busy")
+            self._motor_put("Trigger",0)
+            self._ready()
+            if self._bit(3)!=0 or self._bit(5)!=0:
+                raise RuntimeError("Axis busy before tweak edge")
+            actual=self._value("PosAct")
+            if actual is None or not bounds[0]<=actual+self.direction*self.target<=bounds[1]:
+                raise RuntimeError("Tweak outside enabled ECMC soft limits")
             self._motor_put("Trigger",1)
         except Exception as ex:
             error=str(ex)
