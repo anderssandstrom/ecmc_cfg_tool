@@ -18,9 +18,10 @@ def object_id(value) -> str:
     return ""
 
 
-def text_value(client, pv: str) -> str:
+def text_value(client, pv: str, optional=False) -> str:
     try:
-        value = client.get(pv, as_string=True)
+        reader = getattr(client, "get_optional", client.get) if optional else client.get
+        value = reader(pv, as_string=True)
         return str(value if value is not None else "").strip().strip('"')
     except Exception:
         return ""
@@ -219,17 +220,17 @@ def discover_ioc(client, prefix: str, ssh_host_pv: str = "") -> dict:
     # CppLogic instances are allocated sequentially by loadCppLogic.cmd. There is
     # currently no configuration linked list, so stop at the first absent core PV.
     for item_id in range(32):
-        rate = text_value(client, join_pv(prefix, f"CPP{item_id:02d}-RateMsAct"))
+        rate = text_value(client, join_pv(prefix, f"CPP{item_id:02d}-RateMsAct"), optional=True)
         if not rate:
             # Direct ECMC installs use CppLogicN; ECMCCFG uses CPPnn.
-            rate = text_value(client, join_pv(prefix, f"CppLogic{item_id}-RateMsAct"))
+            rate = text_value(client, join_pv(prefix, f"CppLogic{item_id}-RateMsAct"), optional=True)
         if not rate:
             break
         snapshot["cpp_logic"].append({"id": str(item_id), "name": f"CppLogic {item_id}", "rate_ms": rate})
 
-    safety_loaded = text_value(client, join_pv(prefix, "SS1-Loaded"))
-    if safety_loaded:
-        group_count = text_value(client, join_pv(prefix, "SS1-GrpCnt"))
+    safety_loaded = text_value(client, join_pv(prefix, "SS1-Loaded"), optional=True)
+    if safety_loaded.casefold() in {"1", "1.0", "true", "yes", "loaded", "on"}:
+        group_count = text_value(client, join_pv(prefix, "SS1-GrpCnt"), optional=True)
         snapshot["safety_plugins"].append(
             {"id": "0", "name": "SafetyPlugin", "loaded": safety_loaded, "group_count": group_count}
         )

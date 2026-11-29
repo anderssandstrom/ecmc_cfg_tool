@@ -141,9 +141,10 @@ class IocNavigator(QtWidgets.QMainWindow):
     DATA_ROLE = int(QtCore.Qt.UserRole)
 
     def __init__(
-        self, prefix="IOC:ECMC", ssh_host="", ssh_host_pv="MCU-Cfg-Hostname", timeout=1.0, caqtdm_dir="", demo=False
+        self, prefix="IOC:ECMC", ssh_host="", ssh_host_pv="MCU-Cfg-Hostname", timeout=1.0, caqtdm_dir="", demo=False,
+        parent=None, live_health=True
     ):
-        super().__init__()
+        super().__init__(parent, QtCore.Qt.Widget if parent is not None else QtCore.Qt.Window)
         self._session_mode = ("DEMO" if demo else "SIMULATION" if os.environ.get("ECMC_ONLINE_SESSION") == "simulation" else "EPICS")
         self.setWindowTitle("ecmc IOC Navigator [" + self._session_mode + "]")
         self.resize(980, 700)
@@ -178,7 +179,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self.widget_protection.setToolTip("Disable writes in native axis and hardware widgets. STOP and KILL remain available.")
         protection_bar.addWidget(self.widget_protection)
         self.widget_protection.toggled.connect(self._apply_widget_protection)
-        self._ui_settings = None if demo else UiSettings('navigator')
+        self._ui_settings = None if demo or parent is not None else UiSettings('navigator')
         if self._ui_settings is not None:
             self._ui_settings.restore_geometry(self)
             self._ui_settings.restore_layout('workspace', self.workspace)
@@ -188,6 +189,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._health_timer.setInterval(500)
         self._health_timer.timeout.connect(self._update_health)
         self._health_timer.start()
+        self.health_check.setChecked(live_health)
         if demo:
             self._snapshot = demo_ioc(prefix)
             self._ssh_host = ssh_host or self._snapshot["ssh_host"]
@@ -438,7 +440,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self._close_tool_tab(index)
 
     def refresh(self):
-        if self._closing:
+        if self._closing or not self.refresh_btn.isEnabled():
             return
         prefix = self.prefix_edit.text().strip().rstrip(":")
         if not prefix:
@@ -1380,7 +1382,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         actions = [("Hardware",lambda: self._open_axis_hardware(data,prefix=prefix,master=master))]
         if not self._demo:
             actions.extend([("Controller",lambda: self._open_controller(data,prefix=prefix)),
-                            ("Axis config",lambda: self._open_axis_config(data,prefix=prefix))])
+                            ("Axis config",lambda: self._open_axis_config(data,separate=True,prefix=prefix))])
         panel = AxisExpertPanel(base,data["id"],demo=self._demo,on_plot=self._open_hardware_trend,
                                 actions=actions,interface=interface)
         panel._axis_expert_key = key

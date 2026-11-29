@@ -68,10 +68,11 @@ class AxisLinksTask(QtCore.QRunnable):
             client=EpicsClient(timeout=self.timeout)
             for pv in self.pvs:
                 try:
-                    value=client.get(pv,as_string=True)
+                    value=client.get_optional(pv,as_string=True)
                     if value is not None and str(value).strip():
-                        prefix=client.get(pv+".DESC",as_string=True)
-                        result.append((pv,str(value).strip(),str(prefix or "").strip()))
+                        prefix=client.get_optional(pv+".DESC",as_string=True)
+                        if prefix is not None and str(prefix).strip():
+                            result.append((pv,str(value).strip(),str(prefix).strip()))
                 except Exception:
                     continue
         except Exception:
@@ -791,11 +792,6 @@ class HardwarePanel(QtWidgets.QWidget):
         row=self.rows.get(status)
         if row is None or self.table.item(row,2).text() not in ('Read OK','Simulated'):
             return
-        if not self.demo and QtWidgets.QMessageBox.question(
-                self,'Confirm drive state',f'Request {target}? This may enable motion or remove torque.',
-                QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,
-                QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
-            return
         if not self._can_write(trigger or control):
             return
         if self.demo:
@@ -1464,12 +1460,6 @@ class HardwarePanel(QtWidgets.QWidget):
             if self._can_write(pv):
                 self._demo_model.write(pv, value, ds402=bool(re.search(r'-Drv\d+-', pv)) and self._is_ds402(re.search(r'-(Drv\d+)-', pv)[1]))
                 self._demo_tick()
-            return
-        if not direct and QtWidgets.QMessageBox.question(
-                self, "Confirm hardware write",
-                f"Write {value} to {pv}?\nThis may directly affect connected hardware.",
-                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
             return
         if not self._can_write(pv):
             return

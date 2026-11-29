@@ -4,7 +4,7 @@ from ecmc_compact_layout import column_count, visible_width
 import time
 from ecmc_demo_model import DemoMotion
 from ecmc_pv_menu import bind_pv_menu
-from ecmc_axis_position import PositionTask, HomeTask, KillTask
+from ecmc_axis_position import PositionTask, HomeTask, KillTask, TweakTask
 from ecmc_axis_write import AxisWriteTask
 from qt_compat import QtCore, QtWidgets
 from ecmc_axis_diagnostics import axis_alarm_summary, axis_status_value, format_axis_value
@@ -21,7 +21,7 @@ FIELDS = (
     ('Blocked','-Blocked'),('Error','-ErrId'),('Warning','-WrnId'),
 )
 EXTRA = ('-MsgTxt','-IlockTxt','-SftLimFwdIlock','-SftLimBwdIlock',
-         '-CfgDLLM','-CfgDHLM','-SftLimFwdEna-RB','-SftLimBwdEna-RB','-TgtVelCmd','-PosSet','-HomeSwitch')
+         '-CfgDLLM','-CfgDHLM','-SftLimFwdEna-RB','-SftLimBwdEna-RB','-TgtVelCmd','-PosSet','-HomeSwitch','-TwkDstCmd','-EnaCmd-RB')
 SUFFIXES = tuple(s for _,s in FIELDS)+EXTRA
 FLAGS = {s for _,s in FIELDS[5:16]}
 BAD_FLAGS = {'-LimFwd','-LimBwd','-SumIlockFwd','-SumIlockBwd','-Blocked'}
@@ -67,6 +67,8 @@ class AxisTroubleshooting(QtWidgets.QWidget):
         self.pending={}
         self.controls={}
         self.drafts={}
+        self.tweak_fields={}
+        self.feedback={}
         self.icons={}
         self.models={}
         self.demo_enabled={}
@@ -139,6 +141,8 @@ class AxisTroubleshooting(QtWidgets.QWidget):
         self.cards=[]
         self.controls={}
         self.drafts={}
+        self.tweak_fields={}
+        self.feedback={}
         self.icons={}
         root=QtWidgets.QWidget()
         row=QtWidgets.QGridLayout(root)
@@ -234,8 +238,23 @@ class AxisTroubleshooting(QtWidgets.QWidget):
                     button.setStyleSheet('color: #c43c3c; font-weight: bold')
                 else:
                     buttons.append(button)
-            self.controls[base]=(target,speed,buttons)
+            tweak=QtWidgets.QLineEdit()
+            tweak.setPlaceholderText('Tweak distance')
+            tweak.setToolTip('Positive increment in native engineering units')
+            tweak.textEdited.connect(lambda *_,b=base:self.drafts[b].add('tweak'))
+            control.addWidget(tweak,5,0,1,2)
+            for column,direction in enumerate((-1,1)):
+                button=QtWidgets.QPushButton('◀ Tweak' if direction<0 else 'Tweak ▶')
+                button.clicked.connect(lambda checked=False,b=base,d=direction,t=tweak:self._tweak(b,d,t.text()))
+                control.addWidget(button,6,column)
+                buttons.append(button)
+            self.tweak_fields[base]=tweak
+            feedback=QtWidgets.QLabel()
+            feedback.setWordWrap(True)
             col.addLayout(control)
+            col.addWidget(feedback)
+            self.feedback[base]=feedback
+            self.controls[base]=(target,speed,buttons)
             actions=QtWidgets.QHBoxLayout()
             if self.on_axis:
                 button=QtWidgets.QPushButton('Expert')
@@ -301,12 +320,14 @@ class AxisTroubleshooting(QtWidgets.QWidget):
         self.status.setText(f"{len(self.cards)} axes · "+('Protected' if self.protected else 'Control'))
         for base,(target,speed,buttons) in self.controls.items():
             enabled=not self.protected and not self.pending.get(base)
-            for widget in [target,speed]+buttons:
+            for widget in [target,speed,self.tweak_fields[base]]+buttons:
                 widget.setEnabled(enabled)
 
     def _launch(self,base,task,stop=False):
         if not stop and (self.protected or self.pending.get(base) or not self.isVisible()):
             return
+        if base in self.feedback:
+            self.feedback[base].clear()
         task.stop_command=stop
         self.pending.setdefault(base,set()).add(task)
         def done(error):
@@ -314,7 +335,8 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             if not self.closed:
                 self._update_controls()
                 if error:
-                    QtWidgets.QMessageBox.warning(self,'Command not confirmed',base+': '+error)
+                    if base in self.feedback:
+                        self.feedback[base].setText(error)
                 elif type(task) is PositionTask:
                     self.drafts.get(base,set()).clear()
         task.signals.finished.connect(done)
@@ -329,7 +351,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             if not math.isfinite(target) or not math.isfinite(speed) or speed<=0:
                 raise ValueError()
         except ValueError:
-            QtWidgets.QMessageBox.warning(self,'Invalid move','Enter finite position and positive velocity.')
+            self.feedback[base].setText('Enter finite position and positive velocity.')
             return
         if self.demo:
             if self.demo_enabled[base] and -50<=target<=50 and not self.models[base].active:
@@ -338,6 +360,25 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             self._tick()
             return
         self._launch(base,PositionTask(base,True,False,target,speed))
+
+    def _tweak(self,base,direction,text):
+        if self.protected or self.pending.get(base) or not self.isVisible():
+            return
+        try:
+            distance=float(text)
+            if not math.isfinite(distance) or distance<=0:
+                raise ValueError()
+        except ValueError:
+            self.feedback[base].setText('Enter a positive tweak distance.')
+            return
+        if self.demo:
+            model=self.models[base]
+            target=model.position+direction*distance
+            if self.demo_enabled[base] and not model.active and -50<=target<=50:
+                model.start(target,abs(model.speed) or 1)
+            self._tick()
+            return
+        self._launch(base,TweakTask(base,direction,distance))
 
     def _command(self,base,action):
         stop=action in ('stop','kill')
@@ -355,9 +396,6 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             elif action=='home' and self.demo_enabled[base]: self.demo_homed[base]=1
             self._tick()
             return
-        if not stop:
-            if QtWidgets.QMessageBox.question(self,'Confirm axis command',f'{action.capitalize()} {base}?',QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
-                return
         if action=='home':
             task=HomeTask(base)
         elif action=='kill':
@@ -379,7 +417,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
                 model=self.models[base]
                 pos=model.position
                 values={'-PosAct':pos,'-PosSet':pos,'-HomeSwitch':0,'-TgtPosCmd':model.target,'-TgtVelCmd':abs(model.speed) or 1,'-PosErr':0,'-VelAct':model.velocity,
-                        '-TgtPosCmd.EGU':'mm','-EnaAct':self.demo_enabled[base],'-Homed':self.demo_homed[base],'-AtTarget':int(not model.active),'-Busy':int(model.active),'-Moving':int(model.active),'-InRT':1,
+                        '-TgtPosCmd.EGU':'mm','-TwkDstCmd':0.1,'-EnaCmd-RB':self.demo_enabled[base],'-EnaAct':self.demo_enabled[base],'-Homed':self.demo_homed[base],'-AtTarget':int(not model.active),'-Busy':int(model.active),'-Moving':int(model.active),'-InRT':1,
                         '-LimFwd':1,'-LimBwd':1,'-CfgDLLM':-50,'-CfgDHLM':50,
                         '-SftLimFwdEna-RB':1,'-SftLimBwdEna-RB':1,'-MsgTxt':'','-IlockTxt':''}
                 return values.get(suffix,0)
@@ -435,7 +473,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
 
     def _prefill(self,base,samples,track):
         target,speed,_=self.controls[base]
-        for key,field,suffix in (('target',target,'-TgtPosCmd'),('speed',speed,'-TgtVelCmd')):
+        for key,field,suffix in (('target',target,'-TgtPosCmd'),('speed',speed,'-TgtVelCmd'),('tweak',self.tweak_fields[base],'-TwkDstCmd')):
             if key in self.drafts[base] or field.hasFocus():
                 continue
             value=samples.get(suffix)

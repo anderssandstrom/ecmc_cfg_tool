@@ -50,6 +50,9 @@ class PositionTask(QtCore.QRunnable, NativeMotionMixin):
             if not math.isfinite(self.target) or not math.isfinite(self.velocity) or self.velocity <= 0:
                 raise ValueError("Finite target and positive velocity required")
             if self.native:
+                # Manual position requests follow the IOC enable/auto-enable policy.
+                # Never issue an enable command implicitly. Other tasks retain their checks.
+                self.ioc_handles_enable = True
                 for key in ("Stat","Auto","ErrId","Enabled","EnableCmd","PosAct","Command","CmdData","Target","Execute","VELO"):
                     self._connect(key,"-"+NATIVE_PV_SUFFIXES[key])
                 self._ready()
@@ -89,6 +92,44 @@ class PositionTask(QtCore.QRunnable, NativeMotionMixin):
                 except Exception:
                     pass
             self.signals.finished.emit(error)
+
+class TweakTask(PositionTask):
+    """Use native tweak commands, preserving the normal readiness and limit checks."""
+    def __init__(self,base,direction,distance):
+        super().__init__(base,True,True,distance,1)
+        self.direction=direction
+
+    def run(self):
+        error=""
+        try:
+            if self.direction not in (-1,1) or not math.isfinite(self.target) or self.target<=0:
+                raise ValueError("Positive tweak distance required")
+            for key in ("Stat","Auto","ErrId","Enabled","EnableCmd","PosAct"):
+                self._connect(key,"-"+NATIVE_PV_SUFFIXES[key])
+            for key,suffix in (("Low","-CfgDLLM"),("High","-CfgDHLM"),
+                               ("LowEna","-SftLimBwdEna-RB"),("HighEna","-SftLimFwdEna-RB"),
+                               ("Distance","-TwkDstCmd"),("Trigger","-TwkFwdCmd" if self.direction>0 else "-TwkBwdCmd")):
+                self._connect(key,suffix)
+            self._ready()
+            if self._bit(3)!=0 or self._bit(5)!=0:
+                raise RuntimeError("Axis busy")
+            bounds=native_soft_bounds(*(self._value(k) for k in ("Low","High","LowEna","HighEna")))
+            target=self._value("PosAct")+self.direction*self.target
+            if not bounds[0]<=target<=bounds[1]:
+                raise RuntimeError("Tweak outside enabled ECMC soft limits")
+            self._motor_put("Distance",self.target)
+            self._ready()
+            if self._bit(3)!=0 or self._bit(5)!=0:
+                raise RuntimeError("Axis busy")
+            self._motor_put("Trigger",1)
+        except Exception as ex:
+            error=str(ex)
+        finally:
+            for pv in self.pvs.values():
+                try: pv.disconnect()
+                except Exception: pass
+            self.signals.finished.emit(error)
+
 
 class HomeTask(PositionTask):
     """Use configured homing procedure, never substitute a position move."""

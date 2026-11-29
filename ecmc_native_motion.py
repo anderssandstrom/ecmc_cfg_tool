@@ -54,7 +54,7 @@ class NativeMotionMixin:
             raise RuntimeError(f'Axis status unavailable: ErrId={err}, EnaAct={enabled}, EnaCmd-RB={requested}')
         if err != 0:
             raise RuntimeError(f'Axis error 0x{int(err):x}')
-        if (enabled != 1 or requested != 1) and not getattr(self, 'auto_enable_timeout', 0) > 0:
+        if (enabled != 1 or requested != 1) and not getattr(self, 'auto_enable_timeout', 0) > 0 and not getattr(self, 'ioc_handles_enable', False):
             raise RuntimeError(f'Axis disabled (EnaAct={enabled:g}, EnaCmd-RB={requested:g}); auto-enable not confirmed')
         if self._bit(10)!=1 or self._bit(11)!=0 or self._bit(23)!=0:
             raise RuntimeError('Axis not in RT, external trajectory, or blocked')

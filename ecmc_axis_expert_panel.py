@@ -6,7 +6,7 @@ from ecmc_axis_diagnostics import position_trend_pvs, axis_signals, NATIVE_EDIT,
 from ecmc_hardware_widgets import SignalValue, BooleanValue, BooleanStatus, AlarmSummary
 from ecmc_axis_write import AxisWriteTask
 from ecmc_axis_position import PositionTask, HomeTask, VelocityTask, MotorStopTask, KillTask, EncoderModeTask, SourceModeTask
-from ecmc_axis_overview import AxisPositionBar, AxisStatusIcon
+from ecmc_axis_overview import CompactAxisPositionBar, AxisStatusIcon, LivePositionTrend
 from ecmc_compact_layout import BoundedTabWidget
 from ecmc_encoder_homing_panel import EncoderHomingPanel
 from ecmc_encoder_overview import EncoderOverview
@@ -99,7 +99,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._stop_pool.setMaxThreadCount(1)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(4,4,4,4)
-        layout.setSpacing(3)
+        layout.setSpacing(2)
         title = QtWidgets.QLabel(f"Axis {axis_id} — {base}")
         title.setWordWrap(True)
         header=QtWidgets.QHBoxLayout()
@@ -117,7 +117,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         header.addWidget(self.settings_button)
         layout.addLayout(header)
         self.status = QtWidgets.QLabel("Paused")
-        header.insertWidget(1,self.status)
+        self.status.hide()
+        self.settings_button.setToolTip("Axis settings and connection status")
         self.alarm_summary = AlarmSummary()
         layout.addWidget(self.alarm_summary)
         controls = QtWidgets.QHBoxLayout()
@@ -164,6 +165,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.kill_button.clicked.connect(self._kill_motion)
         controls.addWidget(self.kill_button)
         layout.addLayout(controls)
+        self.motion_feedback = QtWidgets.QLabel()
+        self.motion_feedback.setWordWrap(True)
+        self.motion_feedback.setStyleSheet('color: #b7791f;')
+        self.motion_feedback.hide()
+        layout.addWidget(self.motion_feedback)
         self.body=QtWidgets.QWidget()
         self.body_layout=QtWidgets.QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0,0,0,0)
@@ -215,11 +221,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.setSpacing(2)
         native = self.interface.currentData() == "native"
         editable = NATIVE_EDIT if native else MOTOR_EDIT
-        self._overview = AxisPositionBar(native,self._stage_target,self._edit_graph_limit)
+        self._overview = CompactAxisPositionBar(native,self._stage_target,self._edit_graph_limit)
         self._status_icons = []
         self._msta_icons = []
         overview_row = QtWidgets.QHBoxLayout()
-        overview_row.setSpacing(8)
+        overview_row.setSpacing(4)
         states = (("Enabled","⏻","-EnaAct",False),("Homed","⌂","-Homed",False),
                   ("Moving","↔","-Moving",False),("At target","◎","-AtTarget",False),
                   ("RT","◷","-InRT",False),("Error","!","-ErrId",True)) if native else (
@@ -254,19 +260,29 @@ class AxisExpertPanel(QtWidgets.QWidget):
             value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+suffix:self._menu(w,pos,pv))
             self._summary_values[suffix] = value
             self._summary_captions[suffix] = (label,caption)
-        overview_card=QtWidgets.QGroupBox("Motion overview")
+        overview_card=QtWidgets.QWidget()
         overview_layout=QtWidgets.QVBoxLayout(overview_card)
-        overview_layout.setContentsMargins(4,2,4,2)
-        overview_layout.setSpacing(1)
+        overview_layout.setContentsMargins(3,1,3,1)
+        overview_layout.setSpacing(2)
         overview_layout.addWidget(self.position_summary)
         overview_layout.addLayout(overview_row)
+        self._overview.setToolTip('Travel range and limit status; click to stage a target when limits are available.')
+        self._live_trend = LivePositionTrend(native)
+        trend_row=QtWidgets.QHBoxLayout()
+        trend_row.addStretch()
+        selector=QtWidgets.QComboBox()
+        selector.addItems(["Position","Following error","Velocity"] if native else ["Position"])
+        selector.currentTextChanged.connect(self._live_trend.set_mode)
+        if native: trend_row.addWidget(selector)
+        overview_layout.addLayout(trend_row)
+        overview_layout.addWidget(self._live_trend)
         overview_layout.addWidget(self._overview)
         overview_card.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         layout.addWidget(overview_card,0)
         command = QtWidgets.QWidget()
         command_grid = QtWidgets.QGridLayout(command)
         command_grid.setContentsMargins(0,0,0,0)
-        command_grid.setSpacing(3)
+        command_grid.setSpacing(2)
         self.move_mode = QtWidgets.QComboBox()
         self.move_mode.addItem("Absolute","abs")
         self.move_mode.setToolTip("Absolute position, relative distance or continuous velocity")
@@ -293,7 +309,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_target,0,1)
         command_grid.addWidget(self.move_velocity,0,2)
         command_grid.addWidget(self.move_button,0,3)
-        command_grid.setColumnStretch(7,1)
+        command_grid.setColumnStretch(4,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
         self.move_velocity.setToolTip("Target velocity")
         self.move_target.setAccessibleName("Target position or distance")
@@ -308,19 +324,20 @@ class AxisExpertPanel(QtWidgets.QWidget):
         tweak_row = QtWidgets.QHBoxLayout()
         tweak_row.setSpacing(2)
         tweak_row.addWidget(QtWidgets.QLabel("Tweak"))
-        tweak_pv = self.base+("-TwkDstCmd" if native else ".TWV")
-        self.tweak_distance = SignalValue("—",lambda pv=tweak_pv: self._edit(pv))
-        self.tweak_distance.setMinimumWidth(55)
-        self.tweak_distance.setAlignment(QtCore.Qt.AlignCenter)
-        self.tweak_distance.setToolTip(tweak_pv+" · click to edit tweak distance")
+        self.tweak_suffix = "-TwkDstCmd" if native else ".TWV"
+        self.tweak_value = QtWidgets.QLineEdit()
+        self.tweak_value.setMaximumWidth(90)
+        self.tweak_value.setPlaceholderText("Distance")
+        self.tweak_value.setToolTip(self.base+self.tweak_suffix+" — edit and press Enter to apply")
+        self.tweak_value.returnPressed.connect(self._apply_tweak_value)
+        self._motion_widgets.append(self.tweak_value)
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
         self.enable_button.setToolTip(self.base+("-EnaCmd-RB" if native else ".CNEN"))
         command_grid.addWidget(QtWidgets.QLabel("Drive"),0,4)
         command_grid.addWidget(self.enable_button,0,5)
         command_grid.setColumnStretch(4,0)
-        command_grid.setColumnStretch(7,1)
-        self._shortcut_readbacks={}
+        command_grid.setColumnStretch(6,1)
         available = {caption:(suffix,values) for caption,suffix,values in
                      (NATIVE_ACTIONS if native else MOTOR_ACTIONS)}
         for caption,short in (("Tweak −","◀ Tweak"),("Tweak +","Tweak ▶"),
@@ -343,23 +360,21 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 suffix,values = available[caption]
                 button.clicked.connect(lambda checked=False,suffix=suffix,values=values: self._write(suffix,values))
                 self._action_buttons.append(button)
-                if suffix in ("-TwkBwdCmd","-TwkFwdCmd"):
-                    self._shortcut_readbacks[button]=suffix
             else:
                 button.setEnabled(False)
                 button.setToolTip(caption+" unavailable in this interface")
-            if caption.startswith("Tweak"):
-                button.setText("◀" if caption == "Tweak −" else "▶")
-                tweak_row.addWidget(button)
-                if caption == "Tweak −":
-                    tweak_row.addWidget(self.tweak_distance)
-            elif caption=="Reset error":
+            if caption=="Reset error":
                 command_grid.addWidget(button,0,6)
                 command_grid.setColumnStretch(6,0)
                 command_grid.setColumnStretch(7,1)
+            elif caption.startswith("Tweak"):
+                button.setText("◀" if caption == "Tweak −" else "▶")
+                tweak_row.addWidget(button)
+                if caption=="Tweak −":
+                    tweak_row.addWidget(self.tweak_value)
             else:
                 action_row.addWidget(button)
-        tweak_row.addStretch(1)
+        tweak_row.addStretch()
         command_grid.addLayout(tweak_row,0,7)
         action_row.addStretch()
         advanced_layout.addLayout(action_row)
@@ -405,7 +420,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.detail_tabs.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         layout.addWidget(self.detail_tabs,1)
         pages={}
-        for title in (("Motion","Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Motion","Limits","Diagnostics")):
+        for title in (("Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Limits","Diagnostics")):
             page=QtWidgets.QWidget()
             page_layout=QtWidgets.QVBoxLayout(page)
             page_layout.setContentsMargins(2,2,2,2)
@@ -445,9 +460,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 name = QtWidgets.QLabel(short_labels.get(label,label))
                 name.setToolTip(label+" · "+pv)
                 name.setWordWrap(True)
-                if pv == tweak_pv:
-                    value = self.tweak_distance
-                elif suffix in SOURCE_COMMANDS:
+                if suffix in SOURCE_COMMANDS:
                     value = SignalValue('—',lambda suffix=suffix:self._select_source(suffix))
                     self._source_widgets[suffix]=value
                 elif suffix in BOOL_COMMANDS:
@@ -459,12 +472,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 else:
                     value = SignalValue("—",lambda pv=pv: self._edit(pv))
                 value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                value.setToolTip(pv+" · click to edit tweak distance" if pv == tweak_pv else pv)
+                value.setToolTip(pv)
                 if suffix in editable or suffix in BOOL_COMMANDS or suffix in MOTION_ENUMS:
                     self._edit_widgets[pv] = value
-                if pv == tweak_pv:
-                    name.deleteLater()
-                elif (suffix in self._summary_values and suffix not in editable and group.startswith("Motion")) or (group.startswith("Motion") and suffix in ("-TgtPosCmd.EGU",".EGU")):
+                if (suffix in self._summary_values and suffix not in editable and group.startswith("Motion")) or (group.startswith("Motion") and suffix in ("-TgtPosCmd.EGU",".EGU")):
                     name.deleteLater()
                     value.setParent(box)
                     value.hide()
@@ -516,7 +527,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
             tab=("Motion" if group.startswith("Motion") else "Homing" if group=="Homing" else
                  "Limits" if group in ("Limits","ECMC soft limits","Interlocks") else
                  "Encoders" if group=="Encoder source" else group if group in ("Controller","Trajectory") else "Diagnostics")
-            pages[tab].addWidget(box)
+            if tab=="Motion":
+                # Retain readback widgets for subscriptions and PV context actions.
+                box.setParent(root)
+                box.hide()
+            else:
+                pages[tab].addWidget(box)
         if not native:
             toggle = QtWidgets.QToolButton()
             toggle.setText("Motor status bits (MSTA)")
@@ -597,6 +613,17 @@ class AxisExpertPanel(QtWidgets.QWidget):
         actions.addStretch()
         layout.addLayout(actions)
         return box
+
+    def _apply_tweak_value(self):
+        try:
+            value=float(self.tweak_value.text())
+            if not math.isfinite(value) or value<=0:
+                raise ValueError()
+        except ValueError:
+            self.tweak_value.setToolTip("Enter a finite positive tweak distance")
+            return
+        self._write(self.tweak_suffix,(value,))
+        self.tweak_value.clearFocus()
 
     def _update_controls(self,*_):
         armed = not self._write_protected and self.arm.isChecked() and self.isVisible() and not self._writes and self._enum_task is None and not self._closed and self._jog_native is None and not self._jog_stops
@@ -748,11 +775,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if procedure is not None: self._overrides["-movHomCmd"]=procedure
             self._overrides["-Homed"]=1
             self._tick()
-            return
-        if QtWidgets.QMessageBox.question(self,"Home axis",
-                ("Execute current IOC homing procedure?" if procedure is None else f"Select and execute procedure {procedure}: {home_procedure_label(procedure)}?"),
-                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
             return
         if not self.arm.isChecked() or self._writes or not self.isVisible() or self.interface.currentData()!="native":
             return
@@ -915,6 +937,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         if not self._closed: self._update_controls()
 
     def _launch_position_task(self,task):
+        self.motion_feedback.clear()
+        self.motion_feedback.hide()
         self._position_task = task
         self._writes.add(task)
         def done(error):
@@ -923,7 +947,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if not self._closed:
                 self._update_controls()
                 if error:
-                    QtWidgets.QMessageBox.warning(self,"Move not confirmed",error)
+                    self.motion_feedback.setText(error)
+                    self.motion_feedback.show()
                 elif isinstance(task,PositionTask):
                     self._draft_dirty.clear()
                     self._refresh_draft()
@@ -977,11 +1002,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
             allowed = NATIVE_EDIT if native else MOTOR_EDIT
             actions = NATIVE_ACTIONS if native else MOTOR_ACTIONS
             if suffix not in allowed and not (suffix in BOOL_COMMANDS and suffix in ("-SftLimFwdEna","-SftLimBwdEna") and native and values in ((0,),(1,))) and not (enum and native and suffix in MOTION_ENUMS) and not any(suffix==s and tuple(values)==v for _,s,v in actions):
-                return
-            if not self.demo and QtWidgets.QMessageBox.question(self,"Confirm axis write",
-                    f"Write {values} to {pv}? This may start motion.",
-                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-                    QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
                 return
             if not self.arm.isChecked() or not self.isVisible() or self._writes or native != (self.interface.currentData()=="native"):
                 return
@@ -1055,29 +1075,29 @@ class AxisExpertPanel(QtWidgets.QWidget):
         actual = 10+0.01*math.sin(t)
         values = {"-PosAct":actual,"-PosSet":10,"-TgtPosCmd":10,"-PosErr":10-actual,
                   "-VelAct":0,"-TgtVelCmd":1,"-AccCmd":2,"-DecCmd":2,
-                  "-TgtPosCmd.EGU":"mm","-TwkDstCmd":0.1,"-EnaCmd":1,"-EnaCmd-RB":1,"-EnaAct":1,"-Homed":1,
+                  "-TgtPosCmd.EGU":"mm","-EnaCmd":1,"-EnaCmd-RB":1,"-EnaAct":1,"-Homed":1,
                   "-CfgDLLM":-50,"-CfgDHLM":50,"-LimFwd":1,"-LimBwd":1,"-SftLimFwdEna":1,"-SftLimBwdEna":1,"-SftLimFwdEna-RB":1,"-SftLimBwdEna-RB":1,
                   "-Enc01-HmeProc":11,"-Enc01-HmeVelToCam":1,"-Enc01-HmeVelFrmCam":0.2,"-Enc01-HmeAcc":2,"-Enc01-HmeDec":2,"-Enc01-Homed":1,"-movHomCmd":14,"-AtTarget":1,"-InRT":1,"-EncCnt":2,"-SetEncIdCmd-RB":1,
                   "-MsgTxt":"","-IlockTxt":"","-Ctrl-Kp":1,"-Ctrl-Ki":0,"-Ctrl-Kd":0,
                   ".RBV":actual+5,".VAL":15,".VELO":1,".EGU":"mm",".DMOV":1,
-                  ".CNEN":1,".MSTA":0x4102,".HLM":50,".LLM":-50,".TWV":0.1}
+                  ".CNEN":1,".MSTA":0x4102,".HLM":50,".LLM":-50,".TWV":0.1,"-TwkDstCmd":0.1}
         return values.get(suffix,0)
 
     def _monitor_scope(self):
         native=self.interface.currentData()=="native"
         core=("-PosAct","-PosSet","-TgtPosCmd","-TgtVelCmd","-VelAct","-PosErr","-TgtPosCmd.EGU","-EnaAct","-EnaCmd-RB","-Homed","-Moving","-AtTarget","-InRT","-ErrId","-WrnId","-MsgTxt","-IlockTxt","-Blocked","-SumIlockFwd","-SumIlockBwd","-LimFwd","-LimBwd","-SftLimFwdIlock","-SftLimBwdIlock","-SftLimFwdEna-RB","-SftLimBwdEna-RB","-CfgDLLM","-CfgDHLM","-HomeSwitch","-Busy") if native else (".RBV",".VAL",".VELO",".EGU",".CNEN",".DMOV",".MSTA",".LVIO",".HLS",".LLS",".LLM",".HLM")
         wanted={self.base+s for s in core}
+        wanted.add(self.base+self.tweak_suffix)
         wanted.update(pv for pv,w in self._labels.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._summary_values.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._controller_live.items() if w.isVisible())
-        wanted.update(self.base+s for b,s in self._shortcut_readbacks.items() if b.isVisible())
         tab=self.detail_tabs.tabText(self.detail_tabs.currentIndex())
         if tab in ("Encoders","Homing"):
             wanted.update(self.base+s for s in ("-EncCnt","-SetEncIdCmd-RB","-EncMode-RB","-movHomCmd","-SeqState"))
         if tab=="Readiness":
             from ecmc_axis_readiness import diagnose
             wanted.update(self.base+k for row in diagnose({},native) for k in row[3])
-        return wanted & (set(self._labels)|{self.base+s for s in self._shortcut_readbacks.values()})
+        return wanted & set(self._labels)
 
     def _sync_monitor_scope(self):
         wanted=self._monitor_scope()
@@ -1098,6 +1118,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def _stop(self):
         self.timer.stop()
+        if hasattr(self,'_live_trend'):
+            self._live_trend.clear()
         for pv in self._pvs.values():
             try:
                 pv.disconnect()
@@ -1120,8 +1142,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for icon in self._status_icons + self._msta_icons:
             icon.set_values({})
         if hasattr(self,"enable_button"): self.enable_button.set_value(None)
-        for button in getattr(self,"_shortcut_readbacks",{}):
-            button.setStyleSheet("QPushButton:pressed { background-color: #26804b; color: white; }")
         if getattr(self,"home_indicators",None) is not None: self.home_indicators.update_samples({})
         if hasattr(self,'_readiness'): self._readiness.update_samples({})
         self.status.setText("Paused")
@@ -1183,25 +1203,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     label.setStyleSheet(style)
                 if label.text() != text:
                     label.setText(text)
+        if not self.tweak_value.hasFocus() and not self._writes:
+            value=samples.get(self.tweak_suffix)
+            text=format_axis_value(value,self._precision) if value is not None else ""
+            if self.tweak_value.text()!=text:
+                self.tweak_value.setText(text)
         self.enable_button.set_value(samples.get("-EnaCmd-RB" if self.interface.currentData()=="native" else ".CNEN"))
-        for button,suffix in self._shortcut_readbacks.items():
-            value=None
-            if not self.demo:
-                try:
-                    pv=self._pvs.get(self.base+suffix)
-                    if pv is not None:
-                        snap=pv.snapshot()
-                        if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
-                            value=snap.get("value")
-                except Exception: pass
-            style="QPushButton:pressed { background-color: #26804b; color: white; }"
-            # A latched command PV is not evidence of ongoing motion.
-            # Show only the transient press; motion status comes from feedback.
-            caption = button.accessibleName()
-            tooltip = caption + (" · command unavailable" if value is None and not self.demo else
-                                 " · command readback: "+str(value) if value is not None else "")
-            if button.toolTip()!=tooltip: button.setToolTip(tooltip)
-            if button.styleSheet()!=style: button.setStyleSheet(style)
         if self.home_indicators is not None: self.home_indicators.update_samples(samples)
         if self.home_status is not None:
             proc=samples.get("-movHomCmd")
@@ -1215,6 +1222,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
         self._overview.set_values(samples)
+        self._live_trend.append(samples)
         for suffix,label in self._controller_live.items():
             text=format_axis_value(samples.get(suffix),self._precision)
             if label.text()!=text: label.setText(text)
@@ -1232,6 +1240,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             icon.set_values(samples)
         expected=len(wanted & set(self._labels))
         self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{expected} visible / essential signals")
+        self.settings_button.setToolTip(self.status.text())
         status_style = "color: #26804b;" if count == expected else "color: #b7791f;" if count else "color: #c43c3c;"
         if self.status.styleSheet() != status_style:
             self.status.setStyleSheet(status_style)

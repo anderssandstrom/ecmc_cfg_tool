@@ -42,20 +42,21 @@ class AxisTrendInteractionTests(unittest.TestCase):
                     panel.show()
                     self.app.processEvents()
                     panel._tick()
-                    self.assertIs(panel._labels["DEMO:X"+suffix], panel.tweak_distance)
-                    self.assertTrue(panel.tweak_distance.isVisible())
-                    self.assertEqual(float(panel.tweak_distance.text()), 0.1)
+                    self.assertEqual(panel.tweak_suffix, suffix)
+                    self.assertIn("DEMO:X"+suffix, panel._labels)
+                    self.assertTrue(panel.tweak_value.isVisible())
+                    self.assertEqual(float(panel.tweak_value.text()), 0.1)
                     def rect(w):
                         return QtCore.QRect(w.mapTo(panel, QtCore.QPoint()), w.size())
                     self.assertLess(abs(rect(panel.move_button).center().y() -
-                                        rect(panel.tweak_distance).center().y()), 12)
+                                        rect(panel.tweak_value).center().y()), 12)
                     before = panel.detail_tabs.height()
                     height = panel._overview.height()
                     panel.resize(panel.width(), panel.height()+220)
                     self.app.processEvents()
                     self.assertEqual(panel._overview.height(), height)
                     self.assertGreater(panel.detail_tabs.height(), before)
-                    widgets = [panel._overview, panel.move_button, panel.tweak_distance,
+                    widgets = [panel._overview, panel.move_button, panel.tweak_value,
                                panel.detail_tabs]
                     for i, first in enumerate(widgets):
                         for second in widgets[i+1:]:

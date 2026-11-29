@@ -228,6 +228,27 @@ class EpicsClient:
         output = bytes(int(value) & 255 for value in values).split(b'\0', 1)[0].decode('utf-8', errors='replace')
         return (output, timestamp) if with_timestamp else output
 
+    def get_optional(self, pv, as_string=True):
+        """Bounded, quiet discovery probe; absence is expected."""
+        pv = self._validate_pv(pv)
+        timeout = min(self.timeout, 0.25)
+        if self._epics is not None:
+            try:
+                channel = self._epics.get_pv(pv, connect=False, timeout=timeout)
+                if not channel.wait_for_connection(timeout=timeout):
+                    return None
+                return channel.get(as_string=as_string, timeout=timeout, use_monitor=False)
+            except Exception:
+                return None
+        if self._caget_bin:
+            try:
+                proc = subprocess.run([self._caget_bin, '-t', '-w', str(timeout), pv],
+                                      capture_output=True, text=True, timeout=timeout + 1)
+                return self._parse_cli_caget_value(pv, proc.stdout) if proc.returncode == 0 else None
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+        return None
+
     def get(self, pv, as_string=True):
         pv = self._validate_pv(pv)
         if self.backend == 'epicsPV':

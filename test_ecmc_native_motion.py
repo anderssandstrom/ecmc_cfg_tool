@@ -38,6 +38,19 @@ class NativeMotionTests(unittest.TestCase):
             self.assertNotIn(('EnaCmd',1),axis.writes)
             self.assertIn(('TgtPosCmd',2),axis.writes)
 
+    def test_manual_request_leaves_enable_policy_to_ioc(self):
+        axis=Fake(0)
+        axis.ioc_handles_enable=True
+        axis.overrides.update(Enabled=0, EnableCmd=0)
+        axis.native_move_absolute(2,0,(-3,3))
+        self.assertIn(('ExeCmd',1),axis.writes)
+        self.assertNotIn(('EnaCmd',1),axis.writes)
+        axis.writes.clear()
+        axis.overrides['ErrId']=1
+        with self.assertRaises(RuntimeError):
+            axis.native_move_absolute(2,0,(-3,3))
+        self.assertEqual(axis.writes,[])
+
     def test_limits(self):
         axis=Fake(1)
         with self.assertRaises(RuntimeError):
