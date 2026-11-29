@@ -545,9 +545,9 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         if self.read_config is None:
             raise RuntimeError('Native axis limit configuration unavailable')
         c=self.read_config()
-        lo,hi=c.get('lo'),c.get('hi')
-        if c.get('lo_enabled')!=1 or c.get('hi_enabled')!=1 or lo is None or hi is None or not lo<hi:
-            raise RuntimeError('Both native soft limits must be enabled and valid for tuning scans')
+        from ecmc_axis_diagnostics import native_soft_bounds
+        lo,hi=native_soft_bounds(c.get('lo'),c.get('hi'),
+                                 c.get('lo_enabled'),c.get('hi_enabled'))
         vmax=c.get('vmax') if c.get('vmax_enabled')==1 else None
         return lo,hi,vmax
 
