@@ -905,6 +905,9 @@ class CntrlWindow(QtWidgets.QMainWindow):
         try:
             base = self._resolve_motor_record_name(self.axis_all_edit.text().strip() or self.default_axis_id)
             pvs = axis_diagnostic_pvs(base, profile="controller", extra=())
+            embedded = getattr(self, "_embedded_daq_launcher", None)
+            if embedded is not None and embedded(prefix, pvs, ""):
+                return
             launch_tool("daq", prefix, *pvs)
             self._log(f"Started DAQ window (prefix {prefix}, {len(pvs)} preset PVs)")
         except Exception as ex:
