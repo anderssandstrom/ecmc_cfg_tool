@@ -1216,6 +1216,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             window._axis_tool_kind = "motion"
             window._embedded_axis_launcher = self._navigate_axis_tool
             window._embedded_daq_launcher = self._navigate_daq
+            window._embedded_rtlog_launcher = self._navigate_rtlog
             self._add_tool_tab(window, f"Motion {axis_id}")
             return
         self._open_script("start_mtn.sh", data["id"], prefix=prefix)
@@ -1250,6 +1251,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             window._axis_tool_kind = "axis"
             window._embedded_axis_launcher = self._navigate_axis_tool
             window._embedded_daq_launcher = self._navigate_daq
+            window._embedded_rtlog_launcher = self._navigate_rtlog
             window._axis_config_key = (prefix, axis_id, self._demo)
             self._add_tool_tab(window, f"Axis {axis_id} Config")
             return
@@ -1281,6 +1283,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             window._axis_tool_kind = "controller"
             window._embedded_axis_launcher = self._navigate_axis_tool
             window._embedded_daq_launcher = self._navigate_daq
+            window._embedded_rtlog_launcher = self._navigate_rtlog
             self._add_tool_tab(window, f"Controller {axis_id}")
             return
         self._open_script("start_cntrl.sh", data["id"], prefix=prefix)
@@ -1299,6 +1302,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             window._axis_tool_kind = "iso230"
             window._embedded_axis_launcher = self._navigate_axis_tool
             window._embedded_daq_launcher = self._navigate_daq
+            window._embedded_rtlog_launcher = self._navigate_rtlog
             self._add_tool_tab(window, f"ISO230 {axis_id}")
             return
         self._open_script("start_iso230.sh", data["id"], prefix=prefix)
@@ -1409,22 +1413,39 @@ class IocNavigator(QtWidgets.QMainWindow):
         args = ["--motion-trigger", motion_trigger] if motion_trigger else []
         self._spawn(script_command("start_daq.sh", prefix, *initial_pvs, *args, app_dir=self.app_dir), self.app_dir)
 
-    def _open_rtlog(self, data=None, separate=False):
+    def _navigate_rtlog(self, prefix, axis_id):
+        if self._closing:
+            return True
+        if self._demo:
+            self.statusBar().showMessage("RT Logger requires an online IOC", 5000)
+            return True
+        prefix = str(prefix or "").strip().rstrip(":")
+        axis_id = str(axis_id or "").strip()
+        if not prefix or not axis_id.isdecimal():
+            self.statusBar().showMessage("Select a valid IOC and numeric axis ID first", 5000)
+            return True
+        if not self.embed_tools_check.isChecked():
+            return False
+        self._open_rtlog({"id": axis_id}, prefix=prefix)
+        return True
+
+    def _open_rtlog(self, data=None, separate=False, prefix=None):
+        prefix = prefix or self._prefix()
         axis_id = str((data or {}).get("id", "1"))
         if self.embed_tools_check.isChecked() and not separate:
             window = RtLogWindow(
-                prefix=self._prefix(),
+                prefix=prefix,
                 timeout=max(self.timeout, 2.0),
                 poll_ms=250,
                 history_limit=200,
                 launch_axis_id=axis_id,
             )
-            self._add_tool_tab(window, "RT Log")
+            self._add_tool_tab(window, f"RT Log {axis_id}")
             return
         if data is None:
             self._open_script_no_object("start_rtlog.sh")
         else:
-            self._open_script("start_rtlog.sh", axis_id)
+            self._open_script("start_rtlog.sh", axis_id, prefix=prefix)
 
     def _open_axis_troubleshooting(self, selected=None):
         from ecmc_axis_troubleshooting import AxisTroubleshooting, MAX_AXES
