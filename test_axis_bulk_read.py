@@ -147,3 +147,66 @@ class AxisBulkReadTest(unittest.TestCase):
                                  metadata.get(path.rsplit(".", 1)[0]))
             self.assertAlmostEqual(float(value), expected[index])
         self.assertEqual(task.results.get_nowait(), ("finished", False, ""))
+
+
+    def test_discovery_inventory_and_cached_types(self):
+        w = self.window
+        values = {
+            "DEMO:MCU-Cfg-AX-FrstObjId": "1",
+            "DEMO:MCU-Cfg-AX1-Pfx": "DEV:",
+            "DEMO:MCU-Cfg-AX1-Nam": "X",
+            "DEV:X-Type": "REAL",
+            "DEMO:MCU-Cfg-AX1-NxtObjId": "3",
+            "DEMO:MCU-Cfg-AX3-Pfx": "DEV",
+            "DEMO:MCU-Cfg-AX3-Nam": "Gap",
+            "DEV:Gap-Type": "VIRTUAL",
+            "DEMO:MCU-Cfg-AX3-NxtObjId": "1",
+        }
+        calls = []
+        class InventoryClient:
+            def __init__(self, timeout):
+                pass
+            def get(self, pv, **kwargs):
+                calls.append((pv, threading.get_ident()))
+                return values[pv]
+        with patch("ecmc_axis_cfg.EpicsClient", InventoryClient):
+            w._start_axis_discovery("DEMO")
+            self.wait_until(lambda: w._startup_discovery is None)
+        self.assertEqual([a["axis_id"] for a in w._discovered_axes], ["1", "3"])
+        self.assertEqual(w._resolve_motor_record_name("3"), "DEV:Gap")
+        self.assertTrue(w._axis_is_real("1"))
+        self.assertFalse(w._axis_is_real("3"))
+        self.assertTrue(all(t != threading.get_ident() for _, t in calls))
+        with patch.object(w.client, "get", side_effect=AssertionError("Unexpected synchronous read")) as get:
+            w._set_axis_id("3")
+            self.assertFalse(w._axis_is_real())
+            get.assert_not_called()
+        self.assertTrue(w.read_all_btn.isEnabled())
+
+    def test_discovery_cancellation_discards_partial_inventory(self):
+        w = self.window
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        class BlockedClient:
+            def __init__(self, timeout):
+                pass
+            def get(self, pv, **kwargs):
+                calls.append(pv)
+                entered.set()
+                if not release.wait(5):
+                    raise RuntimeError("test release timed out")
+                return "1"
+        with patch("ecmc_axis_cfg.EpicsClient", BlockedClient):
+            try:
+                w._start_axis_discovery("DEMO")
+                self.wait_until(entered.is_set)
+                self.assertFalse(w.axis_pick_combo.isEnabled())
+                self.assertTrue(w.cancel_read_all_btn.isEnabled())
+                w._request_read_all_cancel()
+            finally:
+                release.set()
+            self.wait_until(lambda: w._startup_discovery is None)
+        self.assertIsNone(w._discovered_axes)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(w.axis_pick_combo.isEnabled())
+        self.assertTrue(w.read_all_btn.isEnabled())
