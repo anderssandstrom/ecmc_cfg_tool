@@ -1528,6 +1528,9 @@ class Iso230Window(_MotionPvMixin, QtWidgets.QMainWindow):
         try:
             base = self._committed_motor_record_text()
             pvs = axis_diagnostic_pvs(base, profile="position", extra=self._configured_reference_pvs())
+            embedded = getattr(self, "_embedded_daq_launcher", None)
+            if embedded is not None and embedded(prefix, pvs, ""):
+                return
             launch_tool("daq", prefix, *pvs)
             self._log(f"Started DAQ window (prefix {prefix}, {len(pvs)} preset PVs)")
         except Exception as ex:
