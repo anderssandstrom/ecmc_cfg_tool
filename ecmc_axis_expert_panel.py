@@ -718,7 +718,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             return
         self.move_mode.setCurrentIndex(0)
         self._draft_dirty.add('target')
-        self.move_target.setText(str(value))
+        self.move_target.setText(self._format_display("-TgtPosCmd" if self.interface.currentData()=="native" else ".VAL", value))
+        self.move_target.setCursorPosition(0)
         if not self.move_velocity.text():
             suffix = "-TgtVelCmd" if self.interface.currentData()=="native" else ".VELO"
             label = self._labels.get(self.base+suffix)
@@ -862,9 +863,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 valid=value is not None and math.isfinite(float(value))
             except (ValueError,TypeError,OverflowError):
                 valid=False
-            text=str(value) if valid else ""
+            text=self._format_display(suffix,value) if valid else ""
             if field.text()!=text:
                 field.setText(text)
+                field.setCursorPosition(0)
 
     def _mode_changed(self,*_):
         self._draft_dirty.discard("target")
@@ -1287,9 +1289,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     label.setText(text)
         if not self.tweak_value.hasFocus() and not self._writes and not self._tweak_dirty:
             value=samples.get(self.tweak_suffix)
-            text=str(value) if value is not None else ""
+            text=self._format_display(self.tweak_suffix,value) if value is not None else ""
             if self.tweak_value.text()!=text:
                 self.tweak_value.setText(text)
+                self.tweak_value.setCursorPosition(0)
         self.enable_button.set_value(samples.get("-EnaCmd-RB" if self.interface.currentData()=="native" else ".CNEN"))
         if self.home_indicators is not None: self.home_indicators.update_samples(samples)
         if self.home_status is not None:
