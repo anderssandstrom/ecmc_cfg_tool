@@ -6,9 +6,11 @@ from ecmc_epics import EpicsClient
 from ecmc_tuning_qt import Trend
 from ecmc_acquisition import export_event_csv
 
+Signal = getattr(QtCore, 'Signal', None) or QtCore.pyqtSignal
+
 class CaptureThread(QtCore.QThread):
-    result=QtCore.Signal(object)
-    failure=QtCore.Signal(str)
+    result=Signal(object)
+    failure=Signal(str)
     def __init__(self,prefix,sources,samples,divisor,parent):
         super().__init__(parent)
         self.args=prefix,sources,samples,divisor
