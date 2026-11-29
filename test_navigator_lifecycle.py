@@ -207,6 +207,59 @@ class NavigatorLifecycleTest(unittest.TestCase):
                 nav._demo = True
                 nav.embed_tools_check.setChecked(True)
 
+    def test_embedded_daq_preserves_presets_and_unarmed_trigger(self):
+        nav = self.nav
+        pvs = ["OTHER:M1-PosAct", "OTHER:M1-Busy"]
+        with patch.object(nav, "_open_daq") as open_daq:
+            self.assertTrue(nav._navigate_daq("OTHER", pvs, pvs[1]))
+            open_daq.assert_not_called()
+            nav._demo = False
+            try:
+                self.assertTrue(nav._navigate_daq("OTHER", pvs, pvs[1]))
+                open_daq.assert_called_once_with(pvs, prefix="OTHER",
+                    motion_trigger=pvs[1], title="Triggered DAQ")
+                nav.embed_tools_check.setChecked(False)
+                self.assertFalse(nav._navigate_daq("OTHER", pvs))
+            finally:
+                nav._demo = True
+                nav.embed_tools_check.setChecked(True)
+        class FakeDaq(QtWidgets.QWidget):
+            def __init__(self, **kwargs):
+                super().__init__()
+                self.trigger_pv = QtWidgets.QLineEdit(self)
+                self.trigger_edge = QtWidgets.QComboBox(self)
+                self.trigger_edge.addItems(["Rising", "Falling"])
+                self.trigger_edge.setCurrentIndex(1)
+                self.trigger_threshold = QtWidgets.QDoubleSpinBox(self)
+                self.trigger_enabled = QtWidgets.QCheckBox(self)
+                self.start_capture = Mock()
+        with patch("ecmc_ioc_navigator.DaqWindow", side_effect=FakeDaq) as create:
+            nav._open_daq(pvs, prefix="OTHER", motion_trigger=pvs[1])
+            create.assert_called_once_with(default_prefix="OTHER", initial_pvs=pvs,
+                                           timeout=max(nav.timeout, 2.0))
+            pane = nav.tabs.currentWidget()
+            self.assertEqual(pane.trigger_pv.text(), pvs[1])
+            self.assertEqual(pane.trigger_edge.currentIndex(), 0)
+            self.assertEqual(pane.trigger_threshold.value(), 0.5)
+            self.assertTrue(pane.trigger_enabled.isChecked())
+            pane.start_capture.assert_not_called()
+
+    def test_motion_daq_menu_preserves_trigger_and_standalone_fallback(self):
+        source = SimpleNamespace(prefix_edit=QtWidgets.QLineEdit("OTHER"),
+            default_prefix="DEFAULT", motor_record_edit=QtWidgets.QLineEdit("OTHER:M1"),
+            _embedded_daq_launcher=Mock(return_value=True), _log=Mock())
+        with patch("ecmc_mtn_qt.launch_tool") as legacy:
+            MotionWindow._open_daq_window(source, triggered=True)
+            prefix, pvs, trigger = source._embedded_daq_launcher.call_args.args
+            self.assertEqual(prefix, "OTHER")
+            self.assertIn("OTHER:M1-VelAct", pvs)
+            self.assertIn("OTHER:M1-Busy", pvs)
+            self.assertEqual(trigger, "OTHER:M1-Busy")
+            legacy.assert_not_called()
+            source._embedded_daq_launcher.return_value = False
+            MotionWindow._open_daq_window(source, triggered=True)
+            legacy.assert_called_once_with("daq", prefix, *pvs, "--motion-trigger", trigger)
+
     def test_refused_close_keeps_tool(self):
         tool = RefusingTool()
         self.nav._add_tool_tab(tool, "Refuses close")
