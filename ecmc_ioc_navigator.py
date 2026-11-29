@@ -1157,6 +1157,27 @@ class IocNavigator(QtWidgets.QMainWindow):
             return
         self._open_script_no_object("start.sh")
 
+    def _navigate_axis_tool(self, kind, prefix, axis_id):
+        """Handle an embedded application's Open App menu in this workspace."""
+        if self._closing:
+            return True
+        prefix = str(prefix or "").strip().rstrip(":")
+        axis_id = str(axis_id or "").strip()
+        if not prefix or not axis_id.isdecimal():
+            self.statusBar().showMessage("Select a valid IOC and numeric axis ID first", 5000)
+            return True
+        if self._demo and kind != "axis":
+            self.statusBar().showMessage("This tool has no offline demo backend", 5000)
+            return True
+        if not self.embed_tools_check.isChecked():
+            return False
+        actions = {"axis": self._open_axis_config, "controller": self._open_controller,
+                   "motion": self._open_motion, "iso230": self._open_iso230}
+        if kind not in actions:
+            return False
+        actions[kind]({"id": axis_id}, prefix=prefix)
+        return True
+
     def _reuse_axis_tool(self, kind, prefix, axis_id):
         # Use the current editable target, not the original launch identity.
         for index in range(self.tabs.count()):
@@ -1181,10 +1202,10 @@ class IocNavigator(QtWidgets.QMainWindow):
                 continue
         return False
 
-    def _open_motion(self, data, separate=False):
+    def _open_motion(self, data, separate=False, prefix=None):
+        prefix = prefix or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
-            prefix = self._prefix()
             if self._reuse_axis_tool("motion", prefix, axis_id):
                 return
             try:
@@ -1193,9 +1214,10 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self._add_error_tab(f"Motion {axis_id}", f"Could not open Motion App inside the navigator.\n\n{ex}")
                 return
             window._axis_tool_kind = "motion"
+            window._embedded_axis_launcher = self._navigate_axis_tool
             self._add_tool_tab(window, f"Motion {axis_id}")
             return
-        self._open_script("start_mtn.sh", data["id"])
+        self._open_script("start_mtn.sh", data["id"], prefix=prefix)
 
     def _open_axis_config(self, data, separate=False, prefix=None):
         prefix = prefix or self._snapshot.get("prefix") or self._prefix()
@@ -1225,6 +1247,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 )
                 return
             window._axis_tool_kind = "axis"
+            window._embedded_axis_launcher = self._navigate_axis_tool
             window._axis_config_key = (prefix, axis_id, self._demo)
             self._add_tool_tab(window, f"Axis {axis_id} Config")
             return
@@ -1254,14 +1277,15 @@ class IocNavigator(QtWidgets.QMainWindow):
                 )
                 return
             window._axis_tool_kind = "controller"
+            window._embedded_axis_launcher = self._navigate_axis_tool
             self._add_tool_tab(window, f"Controller {axis_id}")
             return
         self._open_script("start_cntrl.sh", data["id"], prefix=prefix)
 
-    def _open_iso230(self, data, separate=False):
+    def _open_iso230(self, data, separate=False, prefix=None):
+        prefix = prefix or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
-            prefix = self._prefix()
             if self._reuse_axis_tool("iso230", prefix, axis_id):
                 return
             try:
@@ -1270,9 +1294,10 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self._add_error_tab(f"ISO230 {axis_id}", f"Could not open ISO230 App inside the navigator.\n\n{ex}")
                 return
             window._axis_tool_kind = "iso230"
+            window._embedded_axis_launcher = self._navigate_axis_tool
             self._add_tool_tab(window, f"ISO230 {axis_id}")
             return
-        self._open_script("start_iso230.sh", data["id"])
+        self._open_script("start_iso230.sh", data["id"], prefix=prefix)
 
     THREAD_TIMING_GROUPS = {
         "Period": ("MCU-ThdPrdMin", "MCU-ThdPrdMax"),
