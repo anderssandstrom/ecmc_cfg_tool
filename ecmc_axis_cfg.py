@@ -9,6 +9,7 @@ from ecmc_app_launcher import launch_tool
 import subprocess
 import sys
 import time
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +27,44 @@ from ecmc_stream_qt import (
     normalize_float_literals,
     query_value_indicates_error,
 )
+
+
+_Signal = getattr(QtCore, "pyqtSignal", None) or QtCore.Signal
+
+
+class BulkReadSignals(QtCore.QObject):
+    result = _Signal(int, bool, str)
+    finished = _Signal(bool, str)
+
+
+class BulkReadTask(QtCore.QRunnable):
+    """Host-side sequential command reads; never accesses Qt widgets."""
+    def __init__(self, commands, command_pv, query_pv, timeout):
+        super().__init__()
+        self.commands = tuple(commands)
+        self.command_pv, self.query_pv = command_pv, query_pv
+        self.timeout = timeout
+        self.cancelled = threading.Event()
+        self.signals = BulkReadSignals()
+
+    def run(self):
+        error = ""
+        try:
+            client = CommandClient(EpicsClient(timeout=self.timeout), self.command_pv, self.query_pv)
+            for index, command in enumerate(self.commands):
+                if self.cancelled.is_set():
+                    break
+                try:
+                    value = client.query(command)
+                    ok = not query_value_indicates_error(value)
+                    message = ("QRY <- " if ok else "QRY ERROR <- ") + self.query_pv + ": " + value
+                except Exception as ex:
+                    ok, message = False, "ERROR query read: " + str(ex)
+                self.signals.result.emit(index, ok, message)
+        except Exception as ex:
+            error = str(ex)
+        finally:
+            self.signals.finished.emit(self.cancelled.is_set(), error)
 
 
 PLACEHOLDER_RE = re.compile(r"<([^>]+)>")
@@ -506,6 +545,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._axis_combo_updating = False
         self._axis_combo_open_new_instance = False
         self._read_all_in_progress = False
+        self._bulk_task = None
+        self._bulk_rows = []
+        self._bulk_failed = False
         self._read_all_cancel_requested = False
         self._poll_interval_ms = 500
         self._poll_timer = QtCore.QTimer(self)
@@ -705,7 +747,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self.read_all_btn = QtWidgets.QPushButton("Read All")
         self.read_all_btn.setAutoDefault(False)
         self.read_all_btn.setDefault(False)
-        self.read_all_btn.clicked.connect(self._read_all_matched)
+        self.read_all_btn.clicked.connect(self._start_manual_bulk_read)
         self.write_all_btn = QtWidgets.QPushButton("Write Filled")
         self.write_all_btn.setAutoDefault(False)
         self.write_all_btn.setDefault(False)
@@ -967,6 +1009,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self.cmd_pv.setEnabled(not busy)
         self.qry_pv.setEnabled(not busy)
         self.tree.setEnabled(not busy)
+        self.cfg_group.setEnabled(not busy)
+        self.pid_units.setEnabled(not busy)
+        self.time_units.setEnabled(not busy)
+        if busy:
+            self.open_selected_btn.setEnabled(False)
         if hasattr(self, "copy_btn"):
             self.copy_btn.setEnabled(not busy)
         if busy:
@@ -998,6 +1045,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not self._read_all_in_progress:
             return
         self._read_all_cancel_requested = True
+        if self._bulk_task is not None:
+            self._bulk_task.cancelled.set()
         self.cancel_read_all_btn.setEnabled(False)
         self.cancel_read_all_btn.setText("Cancelling...")
 
@@ -2262,6 +2311,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             return None
         cmd = fill_axis_command(pair["get"], self._axis_id(), "")
         ok, msg = self.read_raw_command(cmd, quiet=quiet)
+        return self._apply_read_result(row, ok, msg)
+
+    def _apply_read_result(self, row, ok, msg):
         self._set_row_phase_status(row, "read", ok, msg=msg)
         if ok and ": " in msg:
             val = msg.split(": ", 1)[1].strip()
@@ -2278,6 +2330,60 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         else:
             row["read_edit"].setText(msg)
         return bool(ok)
+
+    def _start_manual_bulk_read(self, checked=False):
+        if self._closed or self._read_all_in_progress:
+            return
+        # Alternate unit conversion currently needs additional IOC queries;
+        # retain the existing synchronous path until these are moved as well.
+        if self.demo or self.pid_units.isChecked() or self.time_units.isChecked():
+            self._read_all_matched()
+            return
+        if not self.cmd_pv.text().strip() or not self.qry_pv.text().strip():
+            self._read_all_matched()
+            return
+        rows = []
+        commands = []
+        for row in self._leaf_rows:
+            if row.get("blocked") or not (row.get("pair") or {}).get("get"):
+                continue
+            if self._row_blocked_for_virtual_axis(row):
+                row["status"].setText("virtual axis")
+                row["read_edit"].setText("Blocked for virtual axis")
+                continue
+            rows.append(row)
+            commands.append(normalize_float_literals(fill_axis_command(row["pair"]["get"], self._axis_id(), "")))
+        if not rows:
+            return
+        task = BulkReadTask(commands, self.cmd_pv.text().strip(),
+                            self.qry_pv.text().strip(), self.timeout_edit.value())
+        self._bulk_rows = rows
+        self._bulk_failed = False
+        self._bulk_task = task
+        task.signals.result.connect(self._bulk_read_result)
+        task.signals.finished.connect(self._bulk_read_finished)
+        self._set_read_all_busy(True, len(rows))
+        if self._closed:
+            task.cancelled.set()
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    def _bulk_read_result(self, index, ok, message):
+        if self._closed or self._read_all_cancel_requested or self._bulk_task is None:
+            return
+        if not self._apply_read_result(self._bulk_rows[index], ok, message):
+            self._bulk_failed = True
+        self.read_progress.setValue(index+1)
+
+    def _bulk_read_finished(self, cancelled, error):
+        self._bulk_task = None
+        self._bulk_rows = []
+        if self._closed:
+            return
+        self._log("Read All cancelled" if cancelled or self._read_all_cancel_requested else
+                  "Read All failed: "+error if error else
+                  "Read All finished (with errors)" if self._bulk_failed else "Read All finished")
+        self._set_read_all_busy(False)
+        self.cancel_read_all_btn.setText("Cancel Read All")
 
     def _read_all_matched(self, abort_on_error=False):
         if self._read_all_in_progress:
