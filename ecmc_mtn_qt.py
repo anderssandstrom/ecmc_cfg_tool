@@ -671,6 +671,11 @@ class MotionWindow(_MotionPvMixin, QtWidgets.QMainWindow):
             self._log(f"Failed to start DAQ window: {ex}")
 
     def _open_rtlog_window(self):
+        embedded = getattr(self, "_embedded_rtlog_launcher", None)
+        if embedded is not None:
+            prefix = self.prefix_edit.text().strip() or self.default_prefix
+            if embedded(prefix, self._axis_id_text()):
+                return
         script = QtCore.QFileInfo(__file__).dir().filePath("start_rtlog.sh")
         if not QtCore.QFileInfo(script).exists():
             self._log("Launcher not found: start_rtlog.sh")
