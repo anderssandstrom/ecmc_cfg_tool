@@ -959,7 +959,14 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
 
     def _set_read_all_busy(self, busy, total=0):
         self._read_all_in_progress = bool(busy)
+        if busy:
+            self._poll_timer.stop()
         self.read_all_btn.setEnabled(not busy)
+        self.write_all_btn.setEnabled(not busy)
+        self.axis_pick_combo.setEnabled(not busy)
+        self.cmd_pv.setEnabled(not busy)
+        self.qry_pv.setEnabled(not busy)
+        self.tree.setEnabled(not busy)
         if hasattr(self, "copy_btn"):
             self.copy_btn.setEnabled(not busy)
         if busy:
@@ -978,6 +985,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             self.read_backend_label.setVisible(False)
             self.cancel_read_all_btn.setVisible(False)
             self.cancel_read_all_btn.setEnabled(False)
+            self._update_poll_timer_state()
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 5)
 
     def _update_read_all_progress(self, done):
@@ -2769,6 +2777,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._update_poll_timer_state()
 
     def _poll_checked_rows_once(self):
+        if self._closed or self._read_all_in_progress or not self.isVisible():
+            self._poll_timer.stop()
+            return
         rows = self._visible_poll_rows()
         if not rows:
             self._poll_timer.stop()
@@ -2791,7 +2802,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._update_poll_timer_state()
 
     def _update_poll_timer_state(self):
-        if not self._closed and self.isVisible() and self._visible_poll_rows():
+        if not self._closed and not self._read_all_in_progress and self.isVisible() and self._visible_poll_rows():
             if not self._poll_timer.isActive():
                 self._poll_timer.start(self._poll_interval_ms)
         else:
