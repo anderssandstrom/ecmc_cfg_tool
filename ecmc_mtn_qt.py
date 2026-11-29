@@ -607,6 +607,11 @@ class MotionWindow(_MotionPvMixin, QtWidgets.QMainWindow):
     def _on_open_app_selected(self, index):
         action = str(self.open_app_combo.itemData(index) or "")
         try:
+            launcher = getattr(self, "_embedded_axis_launcher", None)
+            if launcher is not None and action in {"axis", "motion", "controller", "iso230"} and action != "motion":
+                prefix = self.prefix_edit.text().strip()
+                if launcher(action, prefix, self._axis_id_text()):
+                    return
             if action == "motion":
                 self._open_new_motion_window()
             elif action == "axis":
