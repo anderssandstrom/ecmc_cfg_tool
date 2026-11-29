@@ -18,7 +18,7 @@ class UnifiedTrendTests(unittest.TestCase):
             window.attach_tuning(factory,True)
             window.attach_tuning(factory,True)
             self.assertEqual(factory.call_count,1)
-            self.assertEqual(window._pages.count(),2)
+            self.assertEqual(window._pages.count(),3)
             self.assertIs(window._pages.currentWidget(),window._tuning)
             self.assertFalse(window._tuning.active)
         finally:

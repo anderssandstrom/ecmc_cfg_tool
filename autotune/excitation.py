@@ -34,3 +34,40 @@ def stepped_sine(fs, frequencies, amplitude, settle_cycles=5, measure_cycles=10,
         segments.append((cursor+settle,cursor+settle+measure,float(hz)))
         cursor+=n+gap
     return np.arange(total)/fs,u,segments
+
+def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., seed=1):
+    """Offline preview, relative engineering units. No hardware side effects."""
+    fs, amplitude, duration, frequency, end_frequency = map(float,
+        (fs,amplitude,duration,frequency,end_frequency))
+    if not all(np.isfinite(v) for v in (fs,amplitude,duration,frequency,end_frequency)) or fs<=0 or amplitude<=0 or duration<=0:
+        raise ValueError("Invalid waveform parameters")
+    count=fs*duration
+    if not np.isfinite(count) or not 4<=count<=MAX_SAMPLES:
+        raise ValueError("Waveform length outside supported range")
+    t=np.arange(round(count))/fs
+    if kind=="step":
+        u=np.where((t>=duration*.25)&(t<duration*.75),amplitude,0.)
+    else:
+        if not 0<frequency<=fs/10:
+            raise ValueError("Require at least ten samples per cycle or bit")
+        if kind=="sine":
+            u=amplitude*np.sin(2*np.pi*frequency*t)
+        elif kind=="chirp":
+            if not frequency<=end_frequency<=fs/10:
+                raise ValueError("Invalid chirp end frequency")
+            u=amplitude*np.sin(2*np.pi*(frequency*t+
+                (end_frequency-frequency)*t*t/(2*duration)))
+        elif kind=="prbs":
+            # Reproducible maximal-length 16-bit LFSR, period 65535 bits.
+            state=int(seed)
+            if not 1<=state<=65535:
+                raise ValueError("PRBS seed must be 1..65535")
+            indices=np.floor(t*frequency).astype(int)
+            bits=np.empty(int(indices[-1])+1)
+            for i in range(len(bits)):
+                bits[i]=amplitude if state&1 else -amplitude
+                state=(state>>1)^(0xB400 if state&1 else 0)
+            u=bits[indices]
+        else:
+            raise ValueError("Unknown waveform")
+    return t,u

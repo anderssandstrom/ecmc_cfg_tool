@@ -27,3 +27,14 @@ class AutotuneOfflineTests(unittest.TestCase):
         for freqs in ([0],[101],[1e-12]):
             with self.assertRaises(ValueError): stepped_sine(1000,freqs,1)
         with self.assertRaises(ValueError): velocity_pi_from_JB(-1,0)
+
+    def test_waveforms(self):
+        from autotune.excitation import waveform
+        for mode in ("step","sine","chirp","prbs"):
+            t,u=waveform(mode,1000,.2,2,5,40)
+            self.assertEqual(len(t),2000)
+            self.assertLessEqual(np.max(np.abs(u)),.200000001)
+        _,u=waveform("step",1000,.2,2)
+        self.assertEqual(u[0],0.)
+        self.assertEqual(u[1000],.2)
+        with self.assertRaises(ValueError): waveform("chirp",1000,.2,2,5,200)

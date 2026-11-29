@@ -181,10 +181,14 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._tuning = factory(self)
             self._tuning.setWindowFlags(QtCore.Qt.Widget)
             self._pages.addTab(self._tuning, "Tuning")
+            from ecmc_excitation_preview import ExcitationPreview
+            self._excitation = ExcitationPreview(self)
+            self._pages.addTab(self._excitation, "Excitation")
+            self.resize(max(self.width(),1100),max(self.height(),760))
             self._pages.tabBar().show()
         if expanded:
             self._pages.setCurrentWidget(self._tuning)
-        self.setWindowTitle("Trend & Tuning — " + self._tuning.base)
+        self.setWindowTitle("Motion Analysis & Tuning — " + self._tuning.base)
 
     def add_pv(self, name, demo_value=None):
         name = str(name).strip()
