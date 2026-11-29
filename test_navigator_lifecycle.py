@@ -2,9 +2,14 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
 from qt_compat import QtCore, QtWidgets
 from ecmc_ioc_navigator import IocNavigator
+from ecmc_mtn_qt import MotionWindow
+from ecmc_cntrl_qt import CntrlWindow
+from ecmc_axis_cfg import AxisYamlConfigWindow
+from ecmc_iso230_qt import Iso230Window
 
 
 class RefusingTool(QtWidgets.QWidget):
@@ -144,6 +149,63 @@ class NavigatorLifecycleTest(unittest.TestCase):
             nav._open_controller({"id": "2"})
             self.assertIsNot(nav.tabs.currentWidget(), first)
             self.assertEqual(create.call_count, 2)
+
+    def test_cross_tool_menu_forwarding_and_standalone_fallback(self):
+        for cls, action, fallback in (
+                (MotionWindow, "axis", "_open_axis_window"),
+                (CntrlWindow, "motion", "_open_motion_window"),
+                (AxisYamlConfigWindow, "controller", "_open_controller_window"),
+                (Iso230Window, "motion", "_open_motion_window")):
+            with self.subTest(tool=cls.__name__):
+                source = SimpleNamespace(
+                    open_app_combo=Mock(), _reset_open_app_combo=Mock(),
+                    prefix_edit=QtWidgets.QLineEdit("OTHER:IOC"),
+                    cmd_pv=QtWidgets.QLineEdit("OTHER:IOC:MCU-Cmd.AOUT"),
+                    qry_pv=QtWidgets.QLineEdit("OTHER:IOC:MCU-Cmd.AINP"),
+                    axis_all_edit=QtWidgets.QLineEdit("7"),
+                    _axis_id_text=lambda: "7", _axis_id=lambda: "7",
+                    _embedded_axis_launcher=Mock(return_value=True), _log=Mock())
+                source.open_app_combo.itemData.return_value = action
+                legacy = Mock()
+                setattr(source, fallback, legacy)
+                cls._on_open_app_selected(source, 1)
+                source._embedded_axis_launcher.assert_called_once_with(action, "OTHER:IOC", "7")
+                legacy.assert_not_called()
+                source._reset_open_app_combo.assert_called_once()
+                if cls in (CntrlWindow, AxisYamlConfigWindow):
+                    source.qry_pv.setText("WRONG:IOC:MCU-Cmd.AINP")
+                    source._embedded_axis_launcher.reset_mock()
+                    cls._on_open_app_selected(source, 1)
+                    source._embedded_axis_launcher.assert_not_called()
+                    legacy.assert_not_called()
+                    source.qry_pv.setText("OTHER:IOC:MCU-Cmd.AINP")
+                source._embedded_axis_launcher.return_value = False
+                cls._on_open_app_selected(source, 1)
+                legacy.assert_called_once_with()
+                del source._embedded_axis_launcher
+                cls._on_open_app_selected(source, 1)
+                self.assertEqual(legacy.call_count, 2)
+
+    def test_navigation_routes_explicit_prefix_and_blocks_demo_live_launch(self):
+        nav = self.nav
+        with patch.object(nav, "_open_motion") as motion, patch.object(nav, "_open_axis_config") as config:
+            self.assertTrue(nav._navigate_axis_tool("motion", "OTHER:IOC", "7"))
+            motion.assert_not_called()
+            self.assertTrue(nav._navigate_axis_tool("axis", "OTHER:IOC:", "7"))
+            config.assert_called_once_with({"id": "7"}, prefix="OTHER:IOC")
+            nav._demo = False
+            try:
+                self.assertTrue(nav._navigate_axis_tool("motion", "OTHER:IOC", "7"))
+                motion.assert_called_once_with({"id": "7"}, prefix="OTHER:IOC")
+                motion.reset_mock()
+                self.assertTrue(nav._navigate_axis_tool("motion", "OTHER:IOC", "invalid"))
+                motion.assert_not_called()
+                nav.embed_tools_check.setChecked(False)
+                self.assertFalse(nav._navigate_axis_tool("motion", "OTHER:IOC", "7"))
+                motion.assert_not_called()
+            finally:
+                nav._demo = True
+                nav.embed_tools_check.setChecked(True)
 
     def test_refused_close_keeps_tool(self):
         tool = RefusingTool()
