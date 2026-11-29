@@ -746,7 +746,10 @@ class IocNavigator(QtWidgets.QMainWindow):
             event.ignore()
             return
         for window in list(getattr(self,"_hardware_trends",[])):
-            window.close()
+            if not window.close():
+                self._closing = False
+                event.ignore()
+                return
         if self._ui_settings is not None:
             self._ui_settings.save_geometry(self)
             self._ui_settings.save_layout('workspace', self.workspace)
@@ -855,6 +858,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._menu_action(menu,"Motion App",lambda:self._open_motion(data))
             self._menu_action(menu,"Axis Configuration",lambda:self._open_axis_config(data))
             self._menu_action(menu,"Controller",lambda:self._open_controller(data))
+            self._menu_action(menu,"Tuning",lambda:self._open_axis_trend(data,expanded=True))
             self._menu_action(menu,"ISO230",lambda:self._open_iso230(data))
             self._menu_action(menu,"DAQ / FFT",lambda:self._open_daq(axis_diagnostic_pvs(data.get("motor"),"controller"),title=f"DAQ Axis {data.get('id','')}"))
             self._menu_action(menu,"Axis Hardware Overview",lambda:self._open_axis_hardware(data))
@@ -1478,7 +1482,9 @@ class IocNavigator(QtWidgets.QMainWindow):
                 panel.interface.setCurrentIndex(1 if interface == "motor" else 0)
                 self.tabs.setCurrentIndex(index)
                 return
-        actions = [("Hardware",lambda: self._open_axis_hardware(data,prefix=prefix,master=master))]
+        actions = [("Hardware",lambda: self._open_axis_hardware(data,prefix=prefix,master=master)),
+                   ("Trend & Tuning",lambda: self._open_axis_trend(data,prefix=prefix)),
+                   ("Tuning",lambda: self._open_axis_trend(data,prefix=prefix,expanded=True))]
         if not self._demo:
             actions.extend([("Controller",lambda: self._open_controller(data,prefix=prefix)),
                             ("Axis config",lambda: self._open_axis_config(data,prefix=prefix))])
@@ -1625,6 +1631,43 @@ class IocNavigator(QtWidgets.QMainWindow):
             return
         self._open_daq(pvs,title="DAQ / FFT — "+(pvs[0] if len(pvs)==1 else "Signals"))
 
+    def _open_axis_trend(self, data, prefix=None, expanded=False):
+        from ecmc_tuning_qt import TuningWindow
+        from ecmc_axis_tuning_context import AxisTuningContext
+        base = data.get("motor", "")
+        prefix = prefix or self._snapshot.get("prefix") or self._prefix()
+        axis_id = str(data.get("id", ""))
+        if not base or not axis_id.isdecimal():
+            self.statusBar().showMessage("Axis identity unavailable", 5000)
+            return
+        key = (prefix, base, axis_id, self._demo)
+        for window in getattr(self, "_hardware_trends", []):
+            if not window._closed and window._axis_key == key:
+                if expanded and window._tuning is not None:
+                    window._pages.setCurrentWidget(window._tuning)
+                window.show()
+                window.raise_()
+                window.activateWindow()
+                return
+        pvs = [base+s for s in ("-PosAct","-PosSet","-TgtPosCmd","-PosErr")]
+        demo_value = (lambda name: 0.) if self._demo else None
+        window = self._open_hardware_trend(pvs, demo_value=demo_value)
+        if window is None:
+            return
+        window._axis_key = key
+        if str(data.get("axis_type", "")).upper() != "REAL" and not self._demo:
+            self.statusBar().showMessage("Tuning requires a real axis", 5000)
+            return
+        try:
+            client = None if self._demo else EpicsClient(timeout=max(self.timeout, 2.0))
+            allowed = lambda: not self.widget_protection.isChecked()
+            options = (dict(writes_allowed=allowed) if self._demo else
+                       AxisTuningContext(client,prefix,axis_id,base,allowed).kwargs())
+            window.attach_tuning(lambda parent:TuningWindow(parent,client,base,
+                                 demo=self._demo,**options), expanded)
+        except Exception as ex:
+            self.statusBar().showMessage("Tuning unavailable: "+str(ex), 10000)
+
     def _open_hardware_trend(self, pvs, add=False, demo_value=None):
         if not pvs or (self._demo and demo_value is None):
             return
@@ -1649,6 +1692,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         window.destroyed.connect(lambda *_: self._hardware_trends.remove(window)
                                  if window in self._hardware_trends else None)
         window.show()
+        return window
 
     def _open_snapshot_compare(self):
         from ecmc_snapshot_compare_panel import SnapshotCompare

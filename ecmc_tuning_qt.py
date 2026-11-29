@@ -241,7 +241,7 @@ class Trend(QtWidgets.QWidget):
 class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
     sample = QtCore.Signal(str,float,object,int) if hasattr(QtCore,'Signal') else QtCore.pyqtSignal(str,float,object,int)
 
-    def __init__(self,parent,client,base,demo=False,read_config=None,read_lag=None,read_jerk=None,write_jerk=None,read_auto_enable=None):
+    def __init__(self,parent,client,base,demo=False,read_config=None,read_lag=None,read_jerk=None,write_jerk=None,read_auto_enable=None,writes_allowed=None):
         super().__init__(parent)
         self.setWindowTitle('Controller tuning — '+base+(' [DEMO]' if demo else ''))
         self.setModal(False)
@@ -252,6 +252,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.read_jerk=read_jerk
         self.write_jerk=write_jerk
         self.read_auto_enable=read_auto_enable
+        self.writes_allowed=writes_allowed or (lambda: True)
         self.auto_enable_timeout=0.0
         self.scan_failure=''
         self.traj_type=None
@@ -552,6 +553,9 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         return lo,hi,vmax
 
     def start_scan(self):
+        if not self.writes_allowed():
+            self.status.setText("Write protection enabled")
+            return
         if self.active or self.stop_pending:
             return
         self.scan_failure=''
@@ -669,6 +673,8 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             print(f'Tuning: {self.scan_failure}; Stat={self._value("Stat")}, Auto={self._value("Auto")}, EnaAct={self._value("Enabled")}, EnaCmd-RB={self._value("EnableCmd")}, auto-enable timeout={self.auto_enable_timeout:g}', flush=True)
 
     def _move(self):
+        if not self.writes_allowed():
+            raise RuntimeError("Write protection enabled")
         self._ready()
         if self._mode()!=self.scan_mode or self._bit(3)!=0 or self._bit(5)!=0:
             raise RuntimeError('Axis busy or execute mode changed')
@@ -773,6 +779,9 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 all(self._bit(bit) == 0 for bit in (3, 5, 11, 16, 23)))
 
     def enable_drive(self):
+        if not self.writes_allowed():
+            self.status.setText("Write protection enabled")
+            return
         if self.active or self.stop_pending:
             return
         if not self._can_enable():
@@ -819,7 +828,11 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         lag=self.read_lag() if self.read_lag is not None else (0.01 if self.demo else None)
         self.error.limit=lag
         self.lag_label.setText('Lag: '+(f'±{lag:g}' if lag is not None else 'off / unknown'))
-        self.enable_btn.setEnabled(not self.active and not self.stop_pending and self._needs_enable())
+        if self.active and not self.writes_allowed():
+            self.stop_scan()
+        self.enable_btn.setEnabled(self.writes_allowed() and not self.active and not self.stop_pending and self._needs_enable())
+        if not self.active and not self.stop_pending:
+            self.start_btn.setEnabled(self.writes_allowed() and (self.demo or bool(self.pvs)))
         self.position.update()
         self.error.update()
         for key,label in self.readouts.items():

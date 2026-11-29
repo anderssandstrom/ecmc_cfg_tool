@@ -15,6 +15,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle("PV trend — " + (pvs[0] if len(pvs) == 1 else "Hardware"))
         self._demo_value = demo_value
+        self._tuning = None
+        self._axis_key = None
         if demo_value is not None:
             self.setWindowTitle(self.windowTitle() + ' [DEMO]')
         self.setModal(False)
@@ -41,6 +43,14 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(5)
+        self._trend_page = QtWidgets.QWidget(self)
+        outer = layout
+        self._pages = QtWidgets.QTabWidget(self)
+        outer.addWidget(self._pages)
+        self._pages.addTab(self._trend_page, "Trend")
+        self._pages.tabBar().hide()
+        layout = QtWidgets.QVBoxLayout(self._trend_page)
+        layout.setContentsMargins(0,0,0,0)
         controls = QtWidgets.QHBoxLayout()
         controls.addWidget(QtWidgets.QLabel("History [s]"))
         history = QtWidgets.QSpinBox()
@@ -164,6 +174,17 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         for name in self._initial_pvs:
             self.add_pv(name, demo_value)
         self.timer.start()
+
+    def attach_tuning(self, factory, expanded=False):
+        """One modeless window; reuse the established tuning widget and engine."""
+        if self._tuning is None:
+            self._tuning = factory(self)
+            self._tuning.setWindowFlags(QtCore.Qt.Widget)
+            self._pages.addTab(self._tuning, "Tuning")
+            self._pages.tabBar().show()
+        if expanded:
+            self._pages.setCurrentWidget(self._tuning)
+        self.setWindowTitle("Trend & Tuning — " + self._tuning.base)
 
     def add_pv(self, name, demo_value=None):
         name = str(name).strip()
@@ -474,6 +495,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             (f" | Dropped events: {self._dropped}" if self._dropped else ""))
 
     def closeEvent(self, event):
+        if self._tuning is not None and not self._tuning.close():
+            self._pages.setCurrentWidget(self._tuning)
+            event.ignore()
+            return
         with self._lock:
             self._closed = True
             self._pending.clear()

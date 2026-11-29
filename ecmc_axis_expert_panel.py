@@ -67,6 +67,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
     def __init__(self, base, axis_id, demo=False, on_plot=None, actions=(), interface="native"):
         super().__init__()
         self.base,self.demo,self.on_plot = base,demo,on_plot
+        self._axis_trend_action=next((fn for caption,fn in actions if caption=="Trend & Tuning"),None)
+        self._tuning_action=next((fn for caption,fn in actions if caption=="Tuning"),None)
         self._controller_action=next((fn for caption,fn in actions if caption=="Controller"),None)
         self._closed = False
         self._pvs = {}
@@ -187,7 +189,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.addWidget(self.body,1)
         buttons = QtWidgets.QHBoxLayout()
         for caption,action in actions:
-            if caption=="Controller":
+            if caption in ("Controller","Trend & Tuning","Tuning"):
                 continue
             b = QtWidgets.QPushButton(caption)
             b.clicked.connect(lambda checked=False, action=action: action())
@@ -631,6 +633,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
         else:
             launch.setToolTip("Controller App is unavailable in demo mode or without a navigator launcher.")
         actions.addWidget(launch)
+        if self._tuning_action is not None:
+            tuning=QtWidgets.QPushButton("Tuning")
+            tuning.clicked.connect(lambda checked=False:self._tuning_action())
+            actions.addWidget(tuning)
         if self.on_plot:
             trend=QtWidgets.QPushButton("Trend signals")
             trend.clicked.connect(lambda checked=False:self.on_plot([self.base+s for s in ("-PosSet","-PosAct","-PosErr","-VelAct")],demo_value=self._demo_value if self.demo else None))
@@ -1101,6 +1107,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         (self._stop_pool if stop else QtCore.QThreadPool.globalInstance()).start(task)
 
     def _trend_position(self):
+        if self._axis_trend_action is not None and self.interface.currentData()=="native":
+            self._axis_trend_action()
+            return
         if self.on_plot:
             self.on_plot(position_trend_pvs(self.base, self.interface.currentData()),
                          demo_value=self._demo_value if self.demo else None)
