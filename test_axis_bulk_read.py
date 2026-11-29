@@ -218,11 +218,12 @@ class AxisBulkReadTest(unittest.TestCase):
         row = next(r for r in w._leaf_rows if not r.get("blocked")
                    and (r.get("pair") or {}).get("get")
                    and r["path"] not in REVERSE)
-        row["poll_enabled"] = True
         item = row["item"]
         while item.parent() is not None:
             item = item.parent()
             item.setExpanded(True)
+        self.assertTrue(w._row_is_visible_for_poll(row))
+        w._set_poll_checkbox_state(row, True, suppress_signal=True)
         w._poll_timer.stop()
         return row
 
