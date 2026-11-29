@@ -33,24 +33,47 @@ _Signal = getattr(QtCore, "pyqtSignal", None) or QtCore.Signal
 
 
 class BulkReadSignals(QtCore.QObject):
-    result = _Signal(int, bool, str)
-    finished = _Signal(bool, str)
+    result = _Signal(int, int, str, object)
+    finished = _Signal(int, str)
 
 
 class BulkReadTask(QtCore.QRunnable):
     """Host-side sequential command reads; never accesses Qt widgets."""
-    def __init__(self, commands, command_pv, query_pv, timeout):
+    def __init__(self, commands, command_pv, query_pv, timeout, paths=(), rate_pv="", axis_id="1"):
         super().__init__()
         self.commands = tuple(commands)
         self.command_pv, self.query_pv = command_pv, query_pv
         self.timeout = timeout
+        self.paths = tuple(paths)
+        self.rate_pv = rate_pv
+        self.axis_id = axis_id
         self.cancelled = threading.Event()
         self.signals = BulkReadSignals()
 
     def run(self):
         error = ""
         try:
-            client = CommandClient(EpicsClient(timeout=self.timeout), self.command_pv, self.query_pv)
+            if self.cancelled.is_set():
+                return
+            epics = EpicsClient(timeout=self.timeout)
+            client = CommandClient(epics, self.command_pv, self.query_pv)
+            conversion = {}
+            converted = [p for p in self.paths if p in units.REVERSE]
+            if converted and not self.cancelled.is_set():
+                try:
+                    conversion["rate"] = units.rate(epics.get(self.rate_pv, as_string=True))
+                except Exception as ex:
+                    conversion["rate_error"] = str(ex)
+                for group in ("controller", "controller.inner"):
+                    if self.cancelled.is_set():
+                        break
+                    if not any(units.REVERSE[p] in units.PID and p.rsplit(".",1)[0] == group for p in converted):
+                        continue
+                    try:
+                        name = "AxisCntrlInnerKp" if group == "controller.inner" else "AxisCntrlKp"
+                        conversion[group] = units.number(client.query(f"Get{name}({self.axis_id})"))
+                    except Exception as ex:
+                        conversion[group+"_error"] = str(ex)
             for index, command in enumerate(self.commands):
                 if self.cancelled.is_set():
                     break
@@ -60,11 +83,11 @@ class BulkReadTask(QtCore.QRunnable):
                     message = ("QRY <- " if ok else "QRY ERROR <- ") + self.query_pv + ": " + value
                 except Exception as ex:
                     ok, message = False, "ERROR query read: " + str(ex)
-                self.signals.result.emit(index, ok, message)
+                self.signals.result.emit(index, int(ok), message, dict(conversion))
         except Exception as ex:
             error = str(ex)
         finally:
-            self.signals.finished.emit(self.cancelled.is_set(), error)
+            self.signals.finished.emit(int(self.cancelled.is_set()), error)
 
 
 PLACEHOLDER_RE = re.compile(r"<([^>]+)>")
@@ -2317,14 +2340,22 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         ok, msg = self.read_raw_command(cmd, quiet=quiet)
         return self._apply_read_result(row, ok, msg)
 
-    def _apply_read_result(self, row, ok, msg):
+    def _apply_read_result(self, row, ok, msg, conversion=None):
         self._set_row_phase_status(row, "read", ok, msg=msg)
         if ok and ": " in msg:
             val = msg.split(": ", 1)[1].strip()
             raw_value = compact_float_text(val)
             path = row.get("path","")
             try:
-                disp_val = self._convert_value(path, raw_value)
+                if conversion is not None and path in units.REVERSE:
+                    group = path.rsplit(".",1)[0]
+                    if "rate_error" in conversion:
+                        raise ValueError("Sample rate read failed: "+conversion["rate_error"])
+                    if units.REVERSE[path] in units.PID and group+"_error" in conversion:
+                        raise ValueError("Kp read failed: "+conversion[group+"_error"])
+                    disp_val = units.from_runtime(path, raw_value, conversion.get("rate"), conversion.get(group))
+                else:
+                    disp_val = self._convert_value(path, raw_value)
             except (ValueError, TypeError, OverflowError) as ex:
                 row["read_edit"].setText("N/A")
                 row["status"].setText(str(ex))
@@ -2344,9 +2375,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
     def _start_bulk_read(self, copy_after=False):
         if self._closed or self._read_all_in_progress:
             return False
-        # Alternate unit conversion currently needs additional IOC queries;
-        # retain the existing synchronous path until these are moved as well.
-        if self.demo or self.pid_units.isChecked() or self.time_units.isChecked():
+        if self.demo:
             return False
         if not self.cmd_pv.text().strip() or not self.qry_pv.text().strip():
             return False
@@ -2364,7 +2393,10 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not rows:
             return False
         task = BulkReadTask(commands, self.cmd_pv.text().strip(),
-                            self.qry_pv.text().strip(), self.timeout_edit.value())
+                            self.qry_pv.text().strip(), self.timeout_edit.value(),
+                            paths=[row["path"] for row in rows],
+                            rate_pv=_join_prefix_pv(self._ioc_prefix_for_title(), "MCU-Cfg-Rate"),
+                            axis_id=self._axis_id())
         self._bulk_rows = rows
         self._bulk_failed = False
         self._bulk_copy = bool(copy_after)
@@ -2377,10 +2409,10 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         QtCore.QThreadPool.globalInstance().start(task)
         return True
 
-    def _bulk_read_result(self, index, ok, message):
+    def _bulk_read_result(self, index, ok, message, conversion):
         if self._closed or self._read_all_cancel_requested or self._bulk_task is None:
             return
-        if not self._apply_read_result(self._bulk_rows[index], ok, message):
+        if not self._apply_read_result(self._bulk_rows[index], bool(ok), message, conversion):
             self._bulk_failed = True
         self.read_progress.setValue(index+1)
 
