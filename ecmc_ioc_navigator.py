@@ -1157,14 +1157,42 @@ class IocNavigator(QtWidgets.QMainWindow):
             return
         self._open_script_no_object("start.sh")
 
+    def _reuse_axis_tool(self, kind, prefix, axis_id):
+        # Use the current editable target, not the original launch identity.
+        for index in range(self.tabs.count()):
+            widget = self.tabs.widget(index)
+            if getattr(widget, "_axis_tool_kind", None) != kind or getattr(widget, "_closed", False):
+                continue
+            try:
+                if kind in ("motion", "iso230"):
+                    current_prefix = widget.prefix_edit.text().strip()
+                    current_axis = widget._axis_id_text()
+                else:
+                    cmd = widget.cmd_pv.text().strip()
+                    qry = widget.qry_pv.text().strip()
+                    if cmd != _join_prefix_pv(prefix, "MCU-Cmd.AOUT") or qry != _join_prefix_pv(prefix, "MCU-Cmd.AINP"):
+                        continue
+                    current_prefix = prefix
+                    current_axis = widget._axis_id() if kind == "axis" else widget.axis_all_edit.text().strip()
+                if current_prefix.rstrip(":") == prefix.rstrip(":") and str(current_axis).strip() == str(axis_id).strip():
+                    self.tabs.setCurrentIndex(index)
+                    return True
+            except (AttributeError, RuntimeError):
+                continue
+        return False
+
     def _open_motion(self, data, separate=False):
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
+            prefix = self._prefix()
+            if self._reuse_axis_tool("motion", prefix, axis_id):
+                return
             try:
-                window = MotionWindow(self._prefix(), axis_id, max(self.timeout, 2.0), axis_id_was_provided=True)
+                window = MotionWindow(prefix, axis_id, max(self.timeout, 2.0), axis_id_was_provided=True)
             except Exception as ex:
                 self._add_error_tab(f"Motion {axis_id}", f"Could not open Motion App inside the navigator.\n\n{ex}")
                 return
+            window._axis_tool_kind = "motion"
             self._add_tool_tab(window, f"Motion {axis_id}")
             return
         self._open_script("start_mtn.sh", data["id"])
@@ -1173,11 +1201,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         prefix = prefix or self._snapshot.get("prefix") or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
-            key = (prefix, axis_id, self._demo)
-            for index in range(self.tabs.count()):
-                if getattr(self.tabs.widget(index), "_axis_config_key", None) == key:
-                    self.tabs.setCurrentIndex(index)
-                    return
+            if self._reuse_axis_tool("axis", prefix, axis_id):
+                return
             try:
                 window = AxisYamlConfigWindow(
                     catalog_path=str(self.app_dir / "ecmc_commands.json"),
@@ -1199,7 +1224,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                     f"Could not open Axis Config App inside the navigator.\n\n{ex}",
                 )
                 return
-            window._axis_config_key = key
+            window._axis_tool_kind = "axis"
+            window._axis_config_key = (prefix, axis_id, self._demo)
             self._add_tool_tab(window, f"Axis {axis_id} Config")
             return
         self._open_script("start_axis.sh", data["id"], prefix=prefix)
@@ -1208,6 +1234,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         prefix = prefix or self._snapshot.get("prefix") or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
+            if self._reuse_axis_tool("controller", prefix, axis_id):
+                return
             try:
                 window = CntrlWindow(
                     catalog_path=str(self.app_dir / "ecmc_commands_cntrl.json"),
@@ -1225,6 +1253,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                     f"Could not open Controller App inside the navigator.\n\n{ex}",
                 )
                 return
+            window._axis_tool_kind = "controller"
             self._add_tool_tab(window, f"Controller {axis_id}")
             return
         self._open_script("start_cntrl.sh", data["id"], prefix=prefix)
@@ -1232,11 +1261,15 @@ class IocNavigator(QtWidgets.QMainWindow):
     def _open_iso230(self, data, separate=False):
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
+            prefix = self._prefix()
+            if self._reuse_axis_tool("iso230", prefix, axis_id):
+                return
             try:
-                window = Iso230Window(self._prefix(), axis_id, max(self.timeout, 2.0), axis_id_was_provided=True)
+                window = Iso230Window(prefix, axis_id, max(self.timeout, 2.0), axis_id_was_provided=True)
             except Exception as ex:
                 self._add_error_tab(f"ISO230 {axis_id}", f"Could not open ISO230 App inside the navigator.\n\n{ex}")
                 return
+            window._axis_tool_kind = "iso230"
             self._add_tool_tab(window, f"ISO230 {axis_id}")
             return
         self._open_script("start_iso230.sh", data["id"])
