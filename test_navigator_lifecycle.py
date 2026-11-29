@@ -260,6 +260,49 @@ class NavigatorLifecycleTest(unittest.TestCase):
             MotionWindow._open_daq_window(source, triggered=True)
             legacy.assert_called_once_with("daq", prefix, *pvs, "--motion-trigger", trigger)
 
+    def test_rtlog_launch_forwards_current_context(self):
+        for cls in (MotionWindow, CntrlWindow, AxisYamlConfigWindow, Iso230Window):
+            with self.subTest(tool=cls.__name__):
+                source = SimpleNamespace(
+                    prefix_edit=QtWidgets.QLineEdit("OTHER:IOC"),
+                    default_prefix="DEFAULT", default_axis_id="1",
+                    cmd_pv=QtWidgets.QLineEdit("OTHER:IOC:MCU-Cmd.AOUT"),
+                    qry_pv=QtWidgets.QLineEdit("OTHER:IOC:MCU-Cmd.AINP"),
+                    axis_all_edit=QtWidgets.QLineEdit("7"),
+                    _axis_id_text=lambda: "7", _axis_id=lambda: "7",
+                    _embedded_rtlog_launcher=Mock(return_value=True), _log=Mock())
+                cls._open_rtlog_window(source)
+                source._embedded_rtlog_launcher.assert_called_once_with("OTHER:IOC", "7")
+                if cls in (CntrlWindow, AxisYamlConfigWindow):
+                    source._embedded_rtlog_launcher.reset_mock()
+                    source.qry_pv.setText("WRONG:IOC:MCU-Cmd.AINP")
+                    cls._open_rtlog_window(source)
+                    source._embedded_rtlog_launcher.assert_not_called()
+                    source._log.assert_called_once()
+
+    def test_rtlog_routing_validates_target_and_demo(self):
+        nav = self.nav
+        with patch.object(nav, "_open_rtlog") as launch:
+            self.assertTrue(nav._navigate_rtlog("OTHER:IOC", "7"))
+            launch.assert_not_called()
+            nav._demo = False
+            try:
+                self.assertTrue(nav._navigate_rtlog("OTHER:IOC:", "7"))
+                launch.assert_called_once_with({"id": "7"}, prefix="OTHER:IOC")
+                launch.reset_mock()
+                self.assertTrue(nav._navigate_rtlog("OTHER:IOC", "invalid"))
+                launch.assert_not_called()
+                nav.embed_tools_check.setChecked(False)
+                self.assertFalse(nav._navigate_rtlog("OTHER:IOC", "7"))
+                launch.assert_not_called()
+            finally:
+                nav._demo = True
+                nav.embed_tools_check.setChecked(True)
+        with patch("ecmc_ioc_navigator.RtLogWindow", return_value=QtWidgets.QWidget()) as create:
+            nav._open_rtlog({"id": "7"}, prefix="OTHER:IOC")
+            create.assert_called_once_with(prefix="OTHER:IOC", timeout=max(nav.timeout, 2.0),
+                poll_ms=250, history_limit=200, launch_axis_id="7")
+
     def test_refused_close_keeps_tool(self):
         tool = RefusingTool()
         self.nav._add_tool_tab(tool, "Refuses close")
