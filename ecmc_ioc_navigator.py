@@ -154,6 +154,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self.safety_qt_dir = self.app_dir.parent / "ecmc_plugin_safety" / "qt"
         self.thread_pool = QtCore.QThreadPool.globalInstance()
         self._tasks = set()
+        self._closing = False
         self._global_motion_pool = QtCore.QThreadPool(self)
         self._global_motion_pool.setMaxThreadCount(1)
         tools_menu = self.menuBar().addMenu("Engineering tools")
@@ -394,13 +395,16 @@ class IocNavigator(QtWidgets.QMainWindow):
 
     def _close_tool_tab(self, index):
         widget = self.tabs.widget(index)
+        if widget is None or widget.property("placeholder"):
+            return
+        if not widget.close():
+            return
         self.tabs.removeTab(index)
         if widget in self._embedded_tools:
             self._embedded_tools.remove(widget)
-        widget.close()
         if isinstance(widget,DaqWindow):
             widget.deleteLater()
-        if self.tabs.count() == 0:
+        if self.tabs.count() == 0 and not self._closing:
             self._add_workspace_placeholder()
 
     def _close_all_tool_tabs(self):
@@ -410,6 +414,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self._close_tool_tab(index)
 
     def refresh(self):
+        if self._closing:
+            return
         prefix = self.prefix_edit.text().strip().rstrip(":")
         if not prefix:
             QtWidgets.QMessageBox.warning(self, "Missing IOC", "Enter an IOC prefix.")
@@ -422,6 +428,8 @@ class IocNavigator(QtWidgets.QMainWindow):
 
         def done(snapshot, error):
             self._tasks.discard(task)
+            if self._closing:
+                return
             self.refresh_btn.setEnabled(True)
             self.busy_progress.setVisible(False)
             if error:
@@ -701,6 +709,17 @@ class IocNavigator(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self,'Open incident failed',str(ex))
 
     def closeEvent(self,event):
+        self._closing = True
+        self._close_all_tool_tabs()
+        for widget in list(self._embedded_tools):
+            if widget.close():
+                self._embedded_tools.remove(widget)
+        if self._embedded_tools:
+            self._closing = False
+            event.ignore()
+            return
+        for window in list(getattr(self,"_hardware_trends",[])):
+            window.close()
         if self._ui_settings is not None:
             self._ui_settings.save_geometry(self)
             self._ui_settings.save_layout('workspace', self.workspace)
@@ -1377,6 +1396,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._tasks.add(task)
         def done(snapshot,error):
             self._tasks.discard(task)
+            if self._closing:
+                return
             matches=[a for a in snapshot.get("axes",[]) if a.get("motor")==motor] if not error else []
             if len(matches)!=1:
                 QtWidgets.QMessageBox.warning(self,"Axis unavailable",error or f"No unique axis found for {motor} in {prefix}.")
@@ -1401,6 +1422,8 @@ class IocNavigator(QtWidgets.QMainWindow):
 
         def done(hardware, error):
             self._tasks.discard(task)
+            if self._closing:
+                return
             if error:
                 self.statusBar().showMessage(f"Could not read hardware links for {motor}.", 5000)
                 QtWidgets.QMessageBox.warning(self, "Axis hardware lookup failed", error)
