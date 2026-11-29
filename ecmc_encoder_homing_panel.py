@@ -1,6 +1,6 @@
 """Read-only encoder homing configuration; only selected encoder is subscribed."""
 from qt_compat import QtCore, QtWidgets
-from ecmc_axis_diagnostics import format_axis_value
+from ecmc_axis_diagnostics import format_axis_value, format_engineering_value, display_decimal_places
 from ecmc_hardware_widgets import BooleanStatus
 
 FIELDS = (("Configured procedure","HmeProc"),("Home position","HmePos"),
@@ -10,11 +10,15 @@ FIELDS = (("Configured procedure","HmeProc"),("Home position","HmePos"),
           ("Reference at startup","HmeRefAtStrtToEncId"),("Reference at home","HmeRefAtHme"),
           ("Homed","Homed"))
 
+NUMERIC_FIELDS = {"HmePos","HmeVelToCam","HmeVelFrmCam","HmeAcc","HmeDec","HmePstMvePos"}
+
 class EncoderHomingPanel(QtWidgets.QWidget):
     def __init__(self,base,demo=False,on_plot=None):
         super().__init__()
         self.base,self.demo,self.on_plot=base,demo,on_plot
         self.pvs={}
+        self.auto_precision=True
+        self.decimal_places=3
         self.values={}
         self.count=None
         self.active=None
@@ -74,6 +78,12 @@ class EncoderHomingPanel(QtWidgets.QWidget):
             if isinstance(w,BooleanStatus): w.set_value(None)
             else: w.setText("—")
 
+    def set_precision(self, auto, places):
+        changed = self.auto_precision != bool(auto)
+        self.auto_precision, self.decimal_places = bool(auto), places
+        if changed and self.isVisible(): self._select()
+        else: self._tick()
+
     def _select(self,*_):
         self._disconnect()
         self.active=self.selector.currentData()
@@ -85,6 +95,8 @@ class EncoderHomingPanel(QtWidgets.QWidget):
                 try:
                     import epics
                     self.pvs[field]=epics.PV(name,auto_monitor=True)
+                    if self.auto_precision and field in NUMERIC_FIELDS:
+                        self.pvs[field+".PREC"]=epics.PV(name+".PREC",auto_monitor=True)
                 except Exception: pass
         self._tick()
 
@@ -103,6 +115,15 @@ class EncoderHomingPanel(QtWidgets.QWidget):
                         value=pv.get(use_monitor=True,timeout=.001,as_string=field=="HmeProc")
                 except Exception: pass
             if isinstance(w,BooleanStatus): w.set_value(value)
+            elif field in NUMERIC_FIELDS:
+                prec = 3 if self.demo and self.auto_precision else None
+                if self.auto_precision and not self.demo:
+                    try:
+                        pv = self.pvs.get(field+".PREC")
+                        if pv is not None and pv.connected and pv.severity != 3:
+                            prec = pv.get(use_monitor=True,timeout=.001)
+                    except Exception: pass
+                w.setText(format_engineering_value(value, display_decimal_places(prec,self.decimal_places)))
             else: w.setText(format_axis_value(value))
 
     def showEvent(self,event):

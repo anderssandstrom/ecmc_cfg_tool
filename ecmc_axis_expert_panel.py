@@ -78,8 +78,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._demo_scenario="Normal"
         self._writes = set()
         self._enum_task = None
-        self._precision = 8
-        self._auto_precision = True
+        from ecmc_axis_diagnostics import display_decimal_places
+        self._precision_settings = QtCore.QSettings("ECMC", "AxisExpert")
+        self._precision = display_decimal_places(self._precision_settings.value("decimalPlaces", 3))
+        self._auto_precision = self._precision_settings.value("useIocPrec", True, type=bool)
         self._display_precisions = {}
         self._generation = 0
         self._edit_widgets = {}
@@ -138,12 +140,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
             controls.addWidget(trend)
         controls.addStretch()
         precision = QtWidgets.QSpinBox()
-        precision.setRange(4,12)
+        precision.setRange(0,15)
         precision.setValue(self._precision)
-        precision.setToolTip("Manual significant digits when IOC precision is disabled")
+        precision.setToolTip("Decimal places for manual override and missing IOC PREC")
         auto_precision = QtWidgets.QCheckBox("Use IOC PREC")
-        auto_precision.setChecked(True)
-        precision.setEnabled(False)
+        auto_precision.setChecked(self._auto_precision)
+        precision.setEnabled(not self._auto_precision)
         auto_precision.toggled.connect(precision.setDisabled)
         auto_precision.toggled.connect(self._set_auto_precision)
         precision.valueChanged.connect(self._set_precision)
@@ -152,7 +154,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         form.setContentsMargins(8,4,8,4)
         form.addRow('Interface',self.interface)
         form.addRow(auto_precision)
-        form.addRow('Digits',precision)
+        form.addRow('Decimal places',precision)
         action=QtWidgets.QWidgetAction(self.settings_menu)
         action.setDefaultWidget(settings)
         self.settings_menu.addAction(action)
@@ -457,6 +459,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.detail_tabs.addTab(self._readiness,"Readiness")
         if native:
             self._encoder_overview=EncoderOverview(self.base,demo=self.demo,on_plot=self.on_plot,on_select=self._select_encoder_mode)
+            self._encoder_overview.set_precision(self._auto_precision, self._precision)
             pages["Encoders"].addWidget(self._encoder_overview)
         for index,(group,rows) in enumerate(axis_signals(self.base,self.interface.currentData())):
             if group=="Controller":
@@ -544,6 +547,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 self.home_indicators=HomingIndicators()
                 grid.addWidget(self.home_indicators,grid.rowCount(),0,1,4)
                 self._encoder_homing = EncoderHomingPanel(self.base,demo=self.demo,on_plot=self.on_plot)
+                self._encoder_homing.set_precision(self._auto_precision, self._precision)
                 grid.addWidget(self._encoder_homing,grid.rowCount(),0,1,4)
             tab=("Motion" if group.startswith("Motion") else "Homing" if group=="Homing" else
                  "Limits" if group in ("Limits","ECMC soft limits","Interlocks") else
@@ -742,6 +746,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def _set_auto_precision(self, enabled):
         self._auto_precision = bool(enabled)
+        self._precision_settings.setValue("useIocPrec", self._auto_precision)
+        self._propagate_precision()
         if self.isVisible():
             self._tick()
 
@@ -749,17 +755,28 @@ class AxisExpertPanel(QtWidgets.QWidget):
         if self.interface.currentData() == "motor":
             return ".PREC" if suffix in (".RBV", ".VAL", ".VELO", ".ACCL", ".TWV", ".HLM", ".LLM") else None
         if suffix in ("-PosAct", "-PosSet", "-TgtPosCmd", "-PosErr", "-VelAct", "-TgtVelCmd",
-                      "-AccCmd", "-DecCmd", "-TwkDstCmd", "-CfgDLLM", "-CfgDHLM"):
+                      "-AccCmd", "-DecCmd", "-TwkDstCmd", "-CfgDLLM", "-CfgDHLM",
+                      "-Ctrl-Kp", "-Ctrl-Ki", "-Ctrl-Kd", "-SS1-VelMaxLim", "-SS1-VelRestLim"):
             return suffix + ".PREC"
         return None
 
     def _format_display(self, suffix, value):
-        from ecmc_axis_diagnostics import format_axis_precision
-        decimals = self._display_precisions.get(self._precision_suffix(suffix)) if self._auto_precision else None
-        return format_axis_precision(value, decimals, self._precision)
+        from ecmc_axis_diagnostics import format_engineering_value, display_decimal_places
+        key = self._precision_suffix(suffix)
+        if key is None:
+            return format_axis_value(value)
+        decimals = self._display_precisions.get(key) if self._auto_precision else None
+        return format_engineering_value(value, display_decimal_places(decimals, self._precision))
+
+    def _propagate_precision(self):
+        for panel in (self._encoder_overview, self._encoder_homing):
+            if panel is not None:
+                panel.set_precision(self._auto_precision, self._precision)
 
     def _set_precision(self,value):
         self._precision = value
+        self._precision_settings.setValue("decimalPlaces", value)
+        self._propagate_precision()
         if self.isVisible():
             self._tick()
 

@@ -168,3 +168,27 @@ def axis_alarm_summary(samples, native=True):
     if unknown:
         messages.append('Unavailable: ' + ', '.join(unknown))
     return severity, ' · '.join(messages) if messages else 'No active reported alarms or interlocks'
+
+def display_decimal_places(value, fallback=3):
+    """Validate a PREC field without accepting fractional or invalid values."""
+    try:
+        places = int(value)
+        if float(value) == places and 0 <= places <= 15:
+            return places
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return fallback
+
+
+def format_engineering_value(value, decimals=3):
+    """Known engineering quantities are decimal, even when CA returns an integer."""
+    if value is None:
+        return "—"
+    try:
+        import math
+        number = float(value)
+        if math.isfinite(number):
+            return f"{number:.{display_decimal_places(decimals)}f}"
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return format_axis_value(value)

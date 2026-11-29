@@ -1,7 +1,7 @@
 """Read-only simultaneous native encoder diagnostics."""
 import math
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_axis_diagnostics import format_axis_value
+from ecmc_axis_diagnostics import format_axis_value, format_engineering_value, display_decimal_places
 from ecmc_pv_menu import pv_menu
 
 FIELDS=("PosAct","VelAct","Homed","Absolute","Ready","ErrId")
@@ -20,6 +20,8 @@ class EncoderOverview(QtWidgets.QWidget):
         self.count=0
         self.primary=None
         self.pvs={}
+        self.auto_precision=True
+        self.decimal_places=3
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(2,2,2,2)
         layout.setSpacing(3)
@@ -156,12 +158,24 @@ class EncoderOverview(QtWidgets.QWidget):
                     return {"PosAct":10+(i-1)*.001,"VelAct":0,"Homed":1,"Absolute":int(i>1),"Ready":1,"ErrId":0}[field]
         return None
 
+    def set_precision(self, auto, places):
+        changed = self.auto_precision != bool(auto)
+        self.auto_precision, self.decimal_places = bool(auto), places
+        if changed:
+            self._disconnect()
+            if self.isVisible(): self._connect()
+        self._tick()
+
+    def _places(self, i, field):
+        value = self._read(i, field+".PREC") if self.auto_precision else None
+        return display_decimal_places(value, self.decimal_places)
+
     def _connect(self):
         if self.demo or self.pvs: return
         try:
             from ecmc_pv_subscriptions import shared_subscriptions
             for i in range(1,self.count+1):
-                for field in FIELDS:
+                for field in FIELDS + (("PosAct.PREC","VelAct.PREC") if self.auto_precision else ()):
                     name=self._name(i,field)
                     self.pvs[name]=shared_subscriptions.acquire(name)
         except Exception: pass
@@ -174,7 +188,7 @@ class EncoderOverview(QtWidgets.QWidget):
 
     def _read(self,i,field):
         name=self._name(i,field)
-        if self.demo: return self._demo_value(name)
+        if self.demo: return 3 if field.endswith(".PREC") else self._demo_value(name)
         try:
             pv=self.pvs.get(name)
             if pv is not None:
@@ -202,7 +216,13 @@ class EncoderOverview(QtWidgets.QWidget):
             except (ValueError,TypeError,OverflowError): values.append("—")
             for col,value in enumerate(values):
                 item=self.table.item(i-1,col)
-                text = format_axis_value(value)
+                if col in (1,2,3):
+                    places = self._places(i, "VelAct" if col == 3 else "PosAct")
+                    if col == 2 and self.primary is not None:
+                        places = max(places, self._places(self.primary, "PosAct"))
+                    text = format_engineering_value(value, places)
+                else:
+                    text = format_axis_value(value)
                 if item.text() != text:
                     item.setText(text)
                 font=item.font()
