@@ -48,6 +48,18 @@ def format_axis_value(value, precision=8):
         return f"{value:.{precision}g}"
     return str(value)
 
+def format_axis_precision(value, decimals=None, fallback=8):
+    """Format floating readbacks with EPICS decimal-place precision."""
+    import math
+    if isinstance(value, float) and math.isfinite(value):
+        try:
+            places = int(decimals)
+            if float(decimals) == places and 0 <= places <= 15:
+                return f"{value:.{places}f}"
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return format_axis_value(value, fallback)
+
 # Native hard-limit inputs are active-low, unlike motor record HLS/LLS.
 ACTIVE_LOW_STATUS = {"-LimFwd","-LimBwd"}
 
