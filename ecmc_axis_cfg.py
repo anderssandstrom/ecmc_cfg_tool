@@ -1752,6 +1752,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             return None
 
     def _set_axis_id(self, axis_id):
+        self._cancel_poll_batch()
         a = str(axis_id or "").strip()
         if not a:
             return
@@ -2364,6 +2365,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             return False, msg
 
     def read_raw_command(self, cmd, quiet=False):
+        self._cancel_poll_batch()
         pv = self.cmd_pv.text().strip()
         if not pv:
             return False, "ERROR: Command PV is empty"
@@ -2393,6 +2395,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
                 return False, msg
 
     def _write_row(self, row):
+        self._cancel_poll_batch()
         pair = row.get("pair")
         if not pair or not pair.get("set"):
             row["status"].setText("missing setter")
@@ -3105,6 +3108,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             except queue.Empty:
                 return
             if kind == "finished":
+                cancelled, error = args
+                if error and not task.cancelled.is_set():
+                    for row in self._poll_rows:
+                        if any(row is r for r in self._leaf_rows) and row.get("poll_enabled") and self._row_is_visible_for_poll(row):
+                            self._apply_read_result(row, False, "ERROR polling: "+error)
                 self._poll_task = None
                 self._poll_rows = []
                 self._poll_context = None
