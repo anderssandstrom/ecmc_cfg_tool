@@ -110,8 +110,11 @@ class NavigatorLifecycleTest(unittest.TestCase):
         axis = nav._snapshot["axes"][0]
         nav._demo = False
         try:
-            with patch("ecmc_ioc_navigator.AxisExpertPanel", return_value=QtWidgets.QWidget()) as factory, patch.object(nav, "_open_axis_config") as open_config:
-                nav._open_native_axis_expert(axis)
+            with patch.object(nav, "_add_tool_tab"), patch.object(nav, "_open_axis_config") as open_config:
+                from ecmc_axis_expert_panel import AxisExpertPanel
+                with patch.object(AxisExpertPanel, "__init__", autospec=True) as factory:
+                    factory.side_effect = lambda self,*args,**kwargs: QtWidgets.QWidget.__init__(self)
+                    nav._open_native_axis_expert(axis)
                 actions = dict(factory.call_args.kwargs["actions"])
                 actions["Axis config"]()
                 open_config.assert_called_once_with(axis, prefix=nav._snapshot["prefix"])
