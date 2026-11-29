@@ -292,7 +292,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_target = QtWidgets.QLineEdit()
         self.move_target.setPlaceholderText("Position")
         self.move_target.setToolTip("Absolute position or relative distance; edit or click the travel graphic to stage a target.")
-        self.move_target.setMaximumWidth(140)
+        self.move_target.setMinimumWidth(125)
+        self.move_target.setMaximumWidth(220)
         self.move_target.textChanged.connect(self._refresh_draft)
         self.move_target.textEdited.connect(self._target_edited)
         self.move_mode.currentIndexChanged.connect(self._refresh_draft)
@@ -300,7 +301,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_velocity = QtWidgets.QLineEdit()
         self.move_velocity.setPlaceholderText("Velocity")
         self.move_velocity.textEdited.connect(lambda *_:self._draft_dirty.add("velocity"))
-        self.move_velocity.setMaximumWidth(90)
+        self.move_velocity.setMinimumWidth(100)
+        self.move_velocity.setMaximumWidth(160)
         self.move_button = QtWidgets.QPushButton("▶ Move")
         self.move_button.setStyleSheet("QPushButton:enabled { font-weight: bold; color: #26804b; } QPushButton:disabled { color: palette(mid); }")
         self.move_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Fixed)
@@ -309,7 +311,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_target,0,1)
         command_grid.addWidget(self.move_velocity,0,2)
         command_grid.addWidget(self.move_button,0,3)
-        command_grid.setColumnStretch(4,1)
+        command_grid.setColumnStretch(1,2)
+        command_grid.setColumnStretch(2,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
         self.move_velocity.setToolTip("Target velocity")
         self.move_target.setAccessibleName("Target position or distance")
@@ -326,11 +329,18 @@ class AxisExpertPanel(QtWidgets.QWidget):
         tweak_row.addWidget(QtWidgets.QLabel("Tweak"))
         self.tweak_suffix = "-TwkDstCmd" if native else ".TWV"
         self.tweak_value = QtWidgets.QLineEdit()
-        self.tweak_value.setMaximumWidth(90)
+        self.tweak_value.setMinimumWidth(115)
+        self.tweak_value.setMaximumWidth(180)
+        self._tweak_dirty = False
+        self.tweak_value.textEdited.connect(self._mark_tweak_dirty)
         self.tweak_value.setPlaceholderText("Distance")
-        self.tweak_value.setToolTip(self.base+self.tweak_suffix+" — edit and press Enter to apply")
+        self.tweak_value.setToolTip(self.base+self.tweak_suffix+" — edit and press Enter or Apply to write the distance")
         self.tweak_value.returnPressed.connect(self._apply_tweak_value)
-        self._motion_widgets.append(self.tweak_value)
+        self.tweak_apply = QtWidgets.QPushButton("Apply")
+        self.tweak_apply.setToolTip("Write tweak distance without moving the axis")
+        self.tweak_apply.clicked.connect(self._apply_tweak_value)
+        self._motion_widgets.extend((self.tweak_value,self.tweak_apply))
+        self._tweak_buttons = []
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
         self.enable_button.setToolTip(self.base+("-EnaCmd-RB" if native else ".CNEN"))
@@ -369,13 +379,16 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 command_grid.setColumnStretch(7,1)
             elif caption.startswith("Tweak"):
                 button.setText("◀" if caption == "Tweak −" else "▶")
+                button.setMinimumWidth(38)
+                self._tweak_buttons.append(button)
                 tweak_row.addWidget(button)
                 if caption=="Tweak −":
                     tweak_row.addWidget(self.tweak_value)
             else:
                 action_row.addWidget(button)
+        tweak_row.addWidget(self.tweak_apply)
         tweak_row.addStretch()
-        command_grid.addLayout(tweak_row,0,7)
+        command_grid.addLayout(tweak_row,1,0,1,8)
         action_row.addStretch()
         advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
@@ -614,7 +627,13 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.addLayout(actions)
         return box
 
+    def _mark_tweak_dirty(self,*_):
+        self._tweak_dirty = True
+        self._update_controls()
+
     def _apply_tweak_value(self):
+        if not self.tweak_value.isEnabled():
+            return
         try:
             value=float(self.tweak_value.text())
             if not math.isfinite(value) or value<=0:
@@ -622,6 +641,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         except ValueError:
             self.tweak_value.setToolTip("Enter a finite positive tweak distance")
             return
+        self._tweak_dirty = False
         self._write(self.tweak_suffix,(value,))
         self.tweak_value.clearFocus()
 
@@ -631,6 +651,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self.enable_button.set_editable(armed and self.enable_button.value is not None)
         for b in self._action_buttons + self._motion_widgets:
             b.setEnabled(armed)
+        if hasattr(self,"tweak_apply"):
+            self.tweak_apply.setEnabled(armed and self._tweak_dirty)
+            for button in self._tweak_buttons:
+                button.setEnabled(armed and not self._tweak_dirty)
         self.interface.setEnabled(not self._writes and self._jog_native is None and not self._jog_stops)
         for button in self._jog_buttons:
             button.setEnabled(armed or button is self._jog_button)
@@ -1203,7 +1227,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     label.setStyleSheet(style)
                 if label.text() != text:
                     label.setText(text)
-        if not self.tweak_value.hasFocus() and not self._writes:
+        if not self.tweak_value.hasFocus() and not self._writes and not self._tweak_dirty:
             value=samples.get(self.tweak_suffix)
             text=format_axis_value(value,self._precision) if value is not None else ""
             if self.tweak_value.text()!=text:
