@@ -557,6 +557,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._current_values_by_axis = {}
         self._original_values_by_axis = {}
         self._axis_is_real_cache = {}
+        self._startup_discovery = None
+        self._discovered_axes = None
+        self._discovered_prefix = ""
         self._did_initial_read_copy = False
         self._did_startup_axis_presence_check = False
         self._startup_axis_probe_ok = False
@@ -828,7 +831,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             self.axis_pick_combo.addItem(f"Axis {self._axis_id()}", self._axis_id())
         self._axis_combo_updating = False
         self._sync_axis_combo_to_axis_id(self._axis_id())
-        self._refresh_axis_pick_combo()
+        if self.demo:
+            self._refresh_axis_pick_combo()
 
     def _toggle_config_panel(self):
         visible = not self.cfg_group.isVisible()
@@ -1949,6 +1953,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
 
     def _discover_axes_from_ioc(self):
         prefix = self._ioc_prefix_for_title()
+        if self._discovered_axes is not None and self._discovered_prefix == prefix:
+            return list(self._discovered_axes)
         if not prefix:
             raise RuntimeError("Cannot determine IOC prefix from title/cmd PV")
 
@@ -2097,6 +2103,75 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             return
         self._did_startup_axis_presence_check = True
         prefix = self._ioc_prefix_for_title()
+        if prefix:
+            self._start_axis_discovery(prefix)
+            return
+        self._complete_startup_axis_check()
+
+    def _start_axis_discovery(self, prefix):
+        results = queue.SimpleQueue()
+        cancelled = threading.Event()
+        timeout = self.timeout_edit.value()
+        def run():
+            axes = []
+            error = ""
+            try:
+                client = EpicsClient(timeout=timeout)
+                def read(suffix, raw=False):
+                    if cancelled.is_set():
+                        return ""
+                    try:
+                        return str(client.get(suffix if raw else _join_prefix_pv(prefix, suffix),
+                                              as_string=True) or "").strip().strip('"')
+                    except Exception:
+                        return ""
+                current = normalize_axis_object_id(read("MCU-Cfg-AX-FrstObjId"))
+                visited = set()
+                while re.fullmatch(r"\d+", current or "") and current not in visited and len(visited)<10000 and not cancelled.is_set():
+                    visited.add(current)
+                    base = "MCU-Cfg-AX"+current
+                    pfx, name = read(base+"-Pfx"), read(base+"-Nam")
+                    motor = name if name and (name.startswith(pfx) or ":" in name) else (
+                        pfx+("" if pfx.endswith(":") else ":")+name if pfx and name else pfx or name)
+                    typ = normalize_axis_type_text(read(motor+"-Type", raw=True)) if motor else ""
+                    axes.append(dict(axis_id=current, axis_prefix=pfx, motor_name=name, motor=motor, axis_type=typ))
+                    current = normalize_axis_object_id(read(base+"-NxtObjId"))
+            except Exception as ex:
+                error = str(ex)
+            results.put((axes, error))
+        self._startup_discovery = (cancelled, results, prefix)
+        self._set_read_all_busy(True, 1)
+        self.read_progress.setFormat("Discovering IOC axes…")
+        self.cancel_read_all_btn.setEnabled(False)
+        self._discovery_timer = QtCore.QTimer(self)
+        self._discovery_timer.timeout.connect(self._finish_axis_discovery)
+        self._discovery_timer.start(50)
+        threading.Thread(target=run, name="ecmc-axis-discovery", daemon=True).start()
+
+    def _finish_axis_discovery(self):
+        if self._closed or self._startup_discovery is None:
+            return
+        cancelled, results, prefix = self._startup_discovery
+        try:
+            axes, error = results.get_nowait()
+        except queue.Empty:
+            return
+        self._discovery_timer.stop()
+        self._startup_discovery = None
+        self._discovered_axes = axes
+        self._discovered_prefix = prefix
+        self._axis_is_real_cache.update({a["axis_id"]: a["axis_type"] == "REAL" for a in axes})
+        self.read_progress.setFormat("Read All: %v/%m")
+        self._set_read_all_busy(False)
+        if self._closed:
+            return
+        if error:
+            self._log("Axis discovery failed: "+error)
+        self._refresh_axis_pick_combo()
+        self._complete_startup_axis_check()
+
+    def _complete_startup_axis_check(self):
+        prefix = self._ioc_prefix_for_title()
         current = self._axis_id()
         self._log(f"Startup axis check: prefix={prefix or '<none>'} axis={current or '<none>'} backend={getattr(self.client, 'backend', '')}")
 
@@ -2125,7 +2200,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         try:
             probe_pv = _join_prefix_pv(prefix, f"MCU-Cfg-AX{current}-Pfx")
             self._log(f"Startup axis probe: {probe_pv}")
-            raw = self.client.get(probe_pv, as_string=True)
+            discovered = next((a for a in (self._discovered_axes or []) if a["axis_id"] == current), None)
+            raw = discovered["axis_prefix"] if discovered is not None else self.client.get(probe_pv, as_string=True)
         except Exception as ex:
             self._log(f"Startup axis probe failed for axis {current}: {ex}; opening axis picker")
             self._open_axis_picker_dialog()
@@ -2143,6 +2219,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         prefix = self._ioc_prefix_for_title()
         if not prefix:
             return ""
+        if self._discovered_axes is not None and self._discovered_prefix == prefix:
+            return self._discovered_axes[0]["axis_id"] if self._discovered_axes else ""
         first_obj_pv = _join_prefix_pv(prefix, "MCU-Cfg-AX-FrstObjId")
         try:
             first_axis = normalize_axis_object_id(self._get_pv_best_effort(first_obj_pv, as_string=True))
@@ -2166,6 +2244,10 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not prefix:
             return ""
         a = str(axis_id or "").strip() or self.axis_id_default
+        if self._discovered_axes is not None and self._discovered_prefix == prefix:
+            for entry in self._discovered_axes:
+                if entry["axis_id"] == a:
+                    return entry["motor"]
         axis_pfx = ""
         motor_name = ""
         try:
@@ -2959,6 +3041,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self._closed = True
+        if self._startup_discovery is not None:
+            self._startup_discovery[0].set()
+            if hasattr(self, "_discovery_timer"):
+                self._discovery_timer.stop()
+            self._startup_discovery = None
         self._poll_timer.stop()
         self._request_read_all_cancel()
         if self._bulk_task is not None:
