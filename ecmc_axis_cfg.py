@@ -567,6 +567,12 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._axis_combo_open_new_instance = False
         self._read_all_in_progress = False
         self._bulk_task = None
+        self._poll_task = None
+        self._poll_context = None
+        self._poll_rows = []
+        self._poll_result_timer = QtCore.QTimer(self)
+        self._poll_result_timer.setInterval(50)
+        self._poll_result_timer.timeout.connect(self._drain_poll_results)
         self._bulk_rows = []
         self._bulk_failed = False
         self._bulk_copy = False
@@ -1023,6 +1029,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self.changes_log.appendPlainText(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
     def _set_read_all_busy(self, busy, total=0):
+        if busy:
+            self._cancel_poll_batch()
         self._read_all_in_progress = bool(busy)
         if busy:
             self._poll_timer.stop()
@@ -1403,6 +1411,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         return (units.to_runtime if write else units.from_runtime)(path,value,hz,kp)
 
     def _load_yaml_tree(self):
+        self._cancel_poll_batch()
         self._poll_timer.stop()
         self.tree.clear()
         self._leaf_rows = []
@@ -2335,6 +2344,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         )
 
     def send_raw_command(self, cmd, quiet=False, wait=True):
+        self._cancel_poll_batch()
         pv = self.cmd_pv.text().strip()
         cmd = normalize_float_literals((cmd or "").strip())
         if not pv:
@@ -2465,6 +2475,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
     def _start_bulk_read(self, copy_after=False):
         if self._closed or self._read_all_in_progress:
             return False
+        self._cancel_poll_batch()
         if self.demo:
             return False
         if not self.cmd_pv.text().strip() or not self.qry_pv.text().strip():
@@ -3049,11 +3060,70 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not rows:
             self._poll_timer.stop()
             return
-        for row in rows:
-            self._read_row(row, quiet=True)
+        if self.demo:
+            for row in rows:
+                self._read_row(row, quiet=True)
+            return
+        if self._poll_task is not None:
+            return
+        context = self._poll_snapshot()
+        axis, cmd_pv, qry_pv, prefix = context
+        if not cmd_pv or not qry_pv:
+            return
+        rows = [r for r in rows if (r.get("pair") or {}).get("get")
+                and not r.get("blocked") and not self._row_blocked_for_virtual_axis(r)]
+        if not rows:
+            return
+        commands = [normalize_float_literals(fill_axis_command(r["pair"]["get"], axis, "")) for r in rows]
+        task = BulkReadTask(commands, cmd_pv, qry_pv, self.timeout_edit.value(),
+                            paths=[r["path"] for r in rows],
+                            rate_pv=_join_prefix_pv(prefix, "MCU-Cfg-Rate"), axis_id=axis)
+        self._poll_task, self._poll_context, self._poll_rows = task, context, rows
+        self._poll_thread = threading.Thread(target=task.run, name="ecmc-axis-poll", daemon=True)
+        self._poll_thread.start()
+        self._poll_result_timer.start()
+
+    def _poll_snapshot(self):
+        return (self._axis_id(), self.cmd_pv.text().strip(), self.qry_pv.text().strip(),
+                self._ioc_prefix_for_title())
+
+    def _cancel_poll_batch(self):
+        # Keep the task until it finishes; never start overlapping poll batches.
+        if self._poll_task is not None:
+            self._poll_task.cancelled.set()
+
+    def _drain_poll_results(self):
+        task = self._poll_task
+        if task is None:
+            self._poll_result_timer.stop()
+            return
+        if self._closed or not self.isVisible() or self._poll_context != self._poll_snapshot():
+            task.cancelled.set()
+        for _ in range(64):
+            try:
+                kind, *args = task.results.get_nowait()
+            except queue.Empty:
+                return
+            if kind == "finished":
+                self._poll_task = None
+                self._poll_rows = []
+                self._poll_context = None
+                self._poll_result_timer.stop()
+                return
+            if task.cancelled.is_set() or self._read_all_in_progress:
+                continue
+            index, ok, message, conversion = args
+            row = self._poll_rows[index]
+            if (any(row is r for r in self._leaf_rows) and row.get("poll_enabled")
+                    and self._row_is_visible_for_poll(row)):
+                self._apply_read_result(row, ok, message, conversion)
 
     def closeEvent(self, event):
         self._closed = True
+        self._cancel_poll_batch()
+        self._poll_result_timer.stop()
+        self._poll_task = None
+        self._poll_rows = []
         if self._startup_discovery is not None:
             self._startup_discovery[0].set()
             if hasattr(self, "_discovery_timer"):
@@ -3069,6 +3139,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
     def hideEvent(self, event):
+        self._cancel_poll_batch()
         self._poll_timer.stop()
         super().hideEvent(event)
 
