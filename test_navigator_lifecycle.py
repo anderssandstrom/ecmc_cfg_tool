@@ -2,6 +2,7 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
+from unittest.mock import patch
 from qt_compat import QtCore, QtWidgets
 from ecmc_ioc_navigator import IocNavigator
 
@@ -27,6 +28,24 @@ class NavigatorLifecycleTest(unittest.TestCase):
         self.nav.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         self.app.processEvents()
+
+    def test_explicit_session_mode(self):
+        self.assertIn("DEMO", self.nav.session_label.text())
+        with patch.dict(os.environ, {"ECMC_ONLINE_SESSION": "simulation"}):
+            with patch.object(IocNavigator, "refresh", lambda self: None):
+                navigator = IocNavigator(prefix="CUSTOM", demo=False)
+                try:
+                    self.assertIn("SIMULATION", navigator.windowTitle())
+                    self.assertIn("not discovered", navigator.session_label.text())
+                    navigator._snapshot = {"prefix": "CUSTOM"}
+                    navigator._update_session_label()
+                    self.assertEqual(navigator.session_label.text(), "SIMULATION · CUSTOM")
+                    navigator.prefix_edit.setText("OTHER")
+                    self.assertIn("refresh required", navigator.session_label.text())
+                finally:
+                    navigator.close()
+                    navigator.deleteLater()
+                    self.app.processEvents()
 
     def test_close_axis_tab_stops_monitoring(self):
         self.nav._open_native_axis_expert(self.nav._snapshot["axes"][0])
