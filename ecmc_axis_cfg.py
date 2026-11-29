@@ -701,9 +701,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         cfg = QtWidgets.QGridLayout(self.cfg_group)
         self.cmd_pv = QtWidgets.QLineEdit(default_cmd_pv)
         self.cmd_pv.editingFinished.connect(self._update_window_title_with_motor)
-        for target_edit in (self.cmd_pv, self.qry_pv, self.axis_edit) if hasattr(self, "axis_edit") else (self.cmd_pv, self.qry_pv):
-            target_edit.textChanged.connect(self._invalidate_comparison)
+        self.cmd_pv.textChanged.connect(self._invalidate_comparison)
         self.qry_pv = QtWidgets.QLineEdit(default_qry_pv)
+        self.qry_pv.textChanged.connect(self._invalidate_comparison)
         self.axis_edit = QtWidgets.QLineEdit(self.axis_id_default)
         self.axis_edit.setMaximumWidth(80)
         self.axis_edit.editingFinished.connect(self._update_window_title_with_motor)
