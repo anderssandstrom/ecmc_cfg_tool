@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import threading
+import queue
 from datetime import datetime
 from pathlib import Path
 
@@ -32,15 +33,9 @@ from ecmc_stream_qt import (
 _Signal = getattr(QtCore, "pyqtSignal", None) or QtCore.Signal
 
 
-class BulkReadSignals(QtCore.QObject):
-    result = _Signal(int, int, str, object)
-    finished = _Signal(int, str)
-
-
-class BulkReadTask(QtCore.QRunnable):
+class BulkReadTask:
     """Host-side sequential command reads; never accesses Qt widgets."""
     def __init__(self, commands, command_pv, query_pv, timeout, paths=(), rate_pv="", axis_id="1"):
-        super().__init__()
         self.commands = tuple(commands)
         self.command_pv, self.query_pv = command_pv, query_pv
         self.timeout = timeout
@@ -48,7 +43,7 @@ class BulkReadTask(QtCore.QRunnable):
         self.rate_pv = rate_pv
         self.axis_id = axis_id
         self.cancelled = threading.Event()
-        self.signals = BulkReadSignals()
+        self.results = queue.SimpleQueue()
 
     def run(self):
         error = ""
@@ -83,11 +78,11 @@ class BulkReadTask(QtCore.QRunnable):
                     message = ("QRY <- " if ok else "QRY ERROR <- ") + self.query_pv + ": " + value
                 except Exception as ex:
                     ok, message = False, "ERROR query read: " + str(ex)
-                self.signals.result.emit(index, int(ok), message, dict(conversion))
+                self.results.put(("result", index, ok, message, dict(conversion)))
         except Exception as ex:
             error = str(ex)
         finally:
-            self.signals.finished.emit(int(self.cancelled.is_set()), error)
+            self.results.put(("finished", self.cancelled.is_set(), error))
 
 
 PLACEHOLDER_RE = re.compile(r"<([^>]+)>")
@@ -2401,13 +2396,32 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._bulk_failed = False
         self._bulk_copy = bool(copy_after)
         self._bulk_task = task
-        task.signals.result.connect(self._bulk_read_result)
-        task.signals.finished.connect(self._bulk_read_finished)
+        self._bulk_timer = QtCore.QTimer(self)
+        self._bulk_timer.setInterval(25)
+        self._bulk_timer.timeout.connect(self._drain_bulk_results)
         self._set_read_all_busy(True, len(rows))
         if self._closed:
             task.cancelled.set()
-        QtCore.QThreadPool.globalInstance().start(task)
+        self._bulk_thread = threading.Thread(target=task.run, name="ecmc-axis-read", daemon=True)
+        self._bulk_thread.start()
+        self._bulk_timer.start()
         return True
+
+    def _drain_bulk_results(self):
+        task = self._bulk_task
+        if task is None or self._closed:
+            return
+        for _ in range(64):
+            try:
+                kind, *args = task.results.get_nowait()
+            except queue.Empty:
+                return
+            if kind == "finished":
+                self._bulk_timer.stop()
+                self._bulk_timer.deleteLater()
+                self._bulk_read_finished(*args)
+                return
+            self._bulk_read_result(*args)
 
     def _bulk_read_result(self, index, ok, message, conversion):
         if self._closed or self._read_all_cancel_requested or self._bulk_task is None:
@@ -2947,6 +2961,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._closed = True
         self._poll_timer.stop()
         self._request_read_all_cancel()
+        if self._bulk_task is not None:
+            self._bulk_timer.stop()
+            self._bulk_timer.deleteLater()
+            self._bulk_task = None
+            self._bulk_rows = []
         super().closeEvent(event)
 
     def hideEvent(self, event):
