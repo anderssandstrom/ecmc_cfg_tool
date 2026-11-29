@@ -1215,6 +1215,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
             window._axis_tool_kind = "motion"
             window._embedded_axis_launcher = self._navigate_axis_tool
+            window._embedded_daq_launcher = self._navigate_daq
             self._add_tool_tab(window, f"Motion {axis_id}")
             return
         self._open_script("start_mtn.sh", data["id"], prefix=prefix)
@@ -1248,6 +1249,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
             window._axis_tool_kind = "axis"
             window._embedded_axis_launcher = self._navigate_axis_tool
+            window._embedded_daq_launcher = self._navigate_daq
             window._axis_config_key = (prefix, axis_id, self._demo)
             self._add_tool_tab(window, f"Axis {axis_id} Config")
             return
@@ -1278,6 +1280,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
             window._axis_tool_kind = "controller"
             window._embedded_axis_launcher = self._navigate_axis_tool
+            window._embedded_daq_launcher = self._navigate_daq
             self._add_tool_tab(window, f"Controller {axis_id}")
             return
         self._open_script("start_cntrl.sh", data["id"], prefix=prefix)
@@ -1295,6 +1298,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 return
             window._axis_tool_kind = "iso230"
             window._embedded_axis_launcher = self._navigate_axis_tool
+            window._embedded_daq_launcher = self._navigate_daq
             self._add_tool_tab(window, f"ISO230 {axis_id}")
             return
         self._open_script("start_iso230.sh", data["id"], prefix=prefix)
@@ -1378,16 +1382,32 @@ class IocNavigator(QtWidgets.QMainWindow):
         window.show()
         self._embedded_tools.append(window)
 
-    def _open_daq(self, initial_pvs=None, separate=False, title=None):
+    def _navigate_daq(self, prefix, pvs, motion_trigger=""):
+        if self._closing:
+            return True
+        if self._demo:
+            self.statusBar().showMessage("DAQ requires an online IOC", 5000)
+            return True
+        if not self.embed_tools_check.isChecked():
+            return False
+        self._open_daq(pvs, prefix=prefix, motion_trigger=motion_trigger,
+                       title="Triggered DAQ" if motion_trigger else "DAQ / FFT")
+        return True
+
+    def _open_daq(self, initial_pvs=None, separate=False, title=None, prefix=None, motion_trigger=""):
+        prefix = prefix or self._prefix()
         initial_pvs = list(initial_pvs or [])
         if self.embed_tools_check.isChecked() and not separate:
-            window = DaqWindow(default_prefix=self._prefix(), initial_pvs=initial_pvs, timeout=max(self.timeout, 2.0))
+            window = DaqWindow(default_prefix=prefix, initial_pvs=initial_pvs, timeout=max(self.timeout, 2.0))
+            if motion_trigger:
+                window.trigger_pv.setText(motion_trigger)
+                window.trigger_edge.setCurrentIndex(0)
+                window.trigger_threshold.setValue(0.5)
+                window.trigger_enabled.setChecked(True)
             self._add_tool_tab(window, title or ("PV Graph" if initial_pvs else "DAQ / FFT"))
             return
-        if initial_pvs:
-            self._spawn(script_command("start_daq.sh", self._prefix(), *initial_pvs, app_dir=self.app_dir), self.app_dir)
-        else:
-            self._open_script_no_object("start_daq.sh")
+        args = ["--motion-trigger", motion_trigger] if motion_trigger else []
+        self._spawn(script_command("start_daq.sh", prefix, *initial_pvs, *args, app_dir=self.app_dir), self.app_dir)
 
     def _open_rtlog(self, data=None, separate=False):
         axis_id = str((data or {}).get("id", "1"))
