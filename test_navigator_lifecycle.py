@@ -83,6 +83,28 @@ class NavigatorLifecycleTest(unittest.TestCase):
         self.assertFalse(self.nav._health_timer.isActive())
         self.assertFalse(self.nav._embedded_tools)
 
+    def test_online_axis_config_enables_initial_read_only_for_new_tab(self):
+        nav = self.nav
+        class FakeConfig(QtWidgets.QWidget):
+            def __init__(self, **kw):
+                super().__init__()
+                self.cmd_pv = QtWidgets.QLineEdit(kw["default_cmd_pv"], self)
+                self.qry_pv = QtWidgets.QLineEdit(kw["default_qry_pv"], self)
+                self.axis_edit = QtWidgets.QLineEdit(kw["axis_id"], self)
+            def _axis_id(self):
+                return self.axis_edit.text()
+        nav._demo = False
+        try:
+            with patch("ecmc_ioc_navigator.AxisYamlConfigWindow", side_effect=FakeConfig) as create:
+                nav._open_axis_config({"id": "1"})
+                config = nav.tabs.currentWidget()
+                self.assertTrue(create.call_args.kwargs["auto_read_on_startup"])
+                nav._open_axis_config({"id": "1"})
+                self.assertIs(nav.tabs.currentWidget(), config)
+                self.assertEqual(create.call_count, 1)
+        finally:
+            nav._demo = True
+
     def test_axis_config_reuse_tracks_current_axis_and_command_pvs(self):
         nav = self.nav
         nav._open_axis_config({"id": "1"})
