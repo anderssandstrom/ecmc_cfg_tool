@@ -48,8 +48,13 @@ class AxisTrendInteractionTests(unittest.TestCase):
                     self.assertEqual(float(panel.tweak_value.text()), 0.1)
                     def rect(w):
                         return QtCore.QRect(w.mapTo(panel, QtCore.QPoint()), w.size())
-                    self.assertLess(abs(rect(panel.move_button).center().y() -
-                                        rect(panel.tweak_value).center().y()), 12)
+                    # Move and tweak intentionally occupy adjacent compact rows.
+                    move, tweak = rect(panel.move_button), rect(panel.tweak_value)
+                    self.assertGreater(tweak.top(), move.bottom())
+                    self.assertLessEqual(tweak.top() - move.bottom(), 12)
+                    for button in panel._tweak_buttons:
+                        self.assertLess(abs(rect(button).center().y() - tweak.center().y()), 12)
+                        self.assertFalse(rect(button).intersects(tweak))
                     before = panel.detail_tabs.height()
                     height = panel._overview.height()
                     panel.resize(panel.width(), panel.height()+220)
