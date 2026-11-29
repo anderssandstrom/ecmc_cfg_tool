@@ -1057,7 +1057,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             self.cancel_read_all_btn.setEnabled(False)
             self._update_open_selected_button_state()
             self._update_poll_timer_state()
-        if self._bulk_task is not None:
+        if self._bulk_task is not None or self._startup_discovery is not None:
             return
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 5)
 
@@ -1071,6 +1071,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not self._read_all_in_progress:
             return
         self._read_all_cancel_requested = True
+        if self._startup_discovery is not None:
+            self._startup_discovery[0].set()
         if self._bulk_task is not None:
             self._bulk_task.cancelled.set()
         self.cancel_read_all_btn.setEnabled(False)
@@ -1751,7 +1753,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if prev_axis != a:
             if prev_axis:
                 self._axis_is_real_cache.pop(prev_axis, None)
-            self._axis_is_real_cache.pop(a, None)
+            if self._discovered_axes is not None and self._discovered_prefix == self._ioc_prefix_for_title():
+                for entry in self._discovered_axes:
+                    self._axis_is_real_cache[entry["axis_id"]] = entry["axis_type"] == "REAL"
+            else:
+                self._axis_is_real_cache.pop(a, None)
             self._load_yaml_tree()
 
     def _sync_axis_combo_to_axis_id(self, axis_id):
@@ -2142,7 +2148,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._startup_discovery = (cancelled, results, prefix)
         self._set_read_all_busy(True, 1)
         self.read_progress.setFormat("Discovering IOC axes…")
-        self.cancel_read_all_btn.setEnabled(False)
+        self.cancel_read_all_btn.setText("Cancel discovery")
         self._discovery_timer = QtCore.QTimer(self)
         self._discovery_timer.timeout.connect(self._finish_axis_discovery)
         self._discovery_timer.start(50)
@@ -2157,7 +2163,14 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         except queue.Empty:
             return
         self._discovery_timer.stop()
+        self._discovery_timer.deleteLater()
         self._startup_discovery = None
+        self.cancel_read_all_btn.setText("Cancel Read All")
+        if cancelled.is_set():
+            self.read_progress.setFormat("Read All: %v/%m")
+            self._log("Axis discovery cancelled")
+            self._set_read_all_busy(False)
+            return
         self._discovered_axes = axes
         self._discovered_prefix = prefix
         self._axis_is_real_cache.update({a["axis_id"]: a["axis_type"] == "REAL" for a in axes})
