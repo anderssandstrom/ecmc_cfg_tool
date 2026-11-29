@@ -48,7 +48,6 @@ class PlcBrowser(QtWidgets.QWidget):
         self.read_values = QtWidgets.QPushButton('Refresh watch list')
         self.read_values.setEnabled(False)
         self.read_values.clicked.connect(self._load_values)
-        layout.addWidget(self.read_values)
         self.status = QtWidgets.QLabel('Load source, then hover or right-click a registered variable.')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -62,16 +61,21 @@ class PlcBrowser(QtWidgets.QWidget):
         self.highlighter = PlcHighlighter(self.source.document())
         layout.addWidget(self.source, 2)
         source_actions = QtWidgets.QHBoxLayout()
-        export = QtWidgets.QPushButton("Export source")
-        export.clicked.connect(self._export_source)
-        source_actions.addWidget(export)
+        self.export_source = QtWidgets.QPushButton("Export source")
+        self.export_source.setEnabled(False)
+        self.export_source.clicked.connect(self._export_source)
+        self.source.textChanged.connect(lambda: self.export_source.setEnabled(bool(self.source.toPlainText().strip())))
+        source_actions.addWidget(self.export_source)
         source_actions.addStretch()
         layout.addLayout(source_actions)
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText('Find a registered variable to watch')
         self.search.returnPressed.connect(self._search_add)
-        layout.addWidget(QtWidgets.QLabel('Watch list'))
-        layout.addWidget(self.search)
+        watch_actions = QtWidgets.QHBoxLayout()
+        watch_actions.addWidget(QtWidgets.QLabel('Watch list'))
+        watch_actions.addWidget(self.search, 1)
+        watch_actions.addWidget(self.read_values)
+        layout.addLayout(watch_actions)
         self.table = QtWidgets.QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(('Scope', 'Registered variable', 'Snapshot value'))
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -318,12 +322,34 @@ class PlcBrowser(QtWidgets.QWidget):
 
     def _export_source(self):
         from pathlib import Path
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export compiled PLC source", f"PLC{self.index:02d}.plc")
-        if path:
+        source = self.source.toPlainText()
+        if not source.strip():
+            return
+        try:
+            # Navigator IDs may arrive as strings; do not apply integer
+            # formatting directly to the original ID in a Qt slot.
             try:
-                Path(path).write_text(self.source.toPlainText(), encoding="utf-8")
-            except OSError as exc:
-                QtWidgets.QMessageBox.warning(self, "Export failed", str(exc))
+                identifier = f"{int(self.index):02d}"
+            except (ValueError, TypeError):
+                identifier = "source"
+            self.hover_timer.stop()
+            self.hover_index = None
+            QtWidgets.QToolTip.hideText()
+            dialog = QtWidgets.QFileDialog(self, "Export compiled PLC source")
+            dialog.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+            dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
+            dialog.setFileMode(QtWidgets.QFileDialog.AnyFile)
+            dialog.setNameFilter("PLC source (*.plc);;All files (*)")
+            dialog.setDefaultSuffix("plc")
+            dialog.selectFile(f"PLC{identifier}.plc")
+            execute = getattr(dialog, "exec", None) or dialog.exec_
+            if execute():
+                paths = dialog.selectedFiles()
+                if paths:
+                    Path(paths[0]).write_text(source, encoding="utf-8")
+                    self.status.setText("PLC source exported")
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Export failed", str(exc))
 
     def _variable_menu(self, pos):
         row = self.table.rowAt(pos.y())
