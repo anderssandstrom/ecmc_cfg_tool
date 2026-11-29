@@ -144,7 +144,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         self, prefix="IOC:ECMC", ssh_host="", ssh_host_pv="MCU-Cfg-Hostname", timeout=1.0, caqtdm_dir="", demo=False
     ):
         super().__init__()
-        self.setWindowTitle("ecmc IOC Navigator" + (" [DEMO]" if demo else " [EPICS]"))
+        self._session_mode = ("DEMO" if demo else "SIMULATION" if os.environ.get("ECMC_ONLINE_SESSION") == "simulation" else "EPICS")
+        self.setWindowTitle("ecmc IOC Navigator [" + self._session_mode + "]")
         self.resize(980, 700)
         self.timeout = float(timeout)
         self.app_dir = Path(__file__).resolve().parent
@@ -358,13 +359,13 @@ class IocNavigator(QtWidgets.QMainWindow):
             label = "DEMO · " + (discovered or requested)
             tip = "Offline demo data; no native IOC writes. External launch actions may not be simulated."
         elif discovered and discovered == requested:
-            label = "EPICS · " + discovered
-            tip = "Discovered IOC; may control physical or simulated hardware. Check individual connection indicators."
+            label = self._session_mode + " · " + discovered
+            tip = ("Simulation launcher context; verify individual IOC connections." if self._session_mode == "SIMULATION" else "Discovered IOC; may control physical or simulated hardware. Check individual connection indicators.")
         elif discovered:
-            label = "EPICS · " + discovered + " (refresh required)"
+            label = self._session_mode + " · " + discovered + " (refresh required)"
             tip = "Displayed data belongs to the last discovered IOC, not the newly entered prefix."
         else:
-            label = "EPICS · not discovered"
+            label = self._session_mode + " · not discovered"
             tip = "No IOC has been discovered yet."
         self.session_label.setText(label)
         self.session_label.setToolTip(tip)
