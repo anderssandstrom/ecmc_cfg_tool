@@ -9,7 +9,7 @@ from pathlib import Path
 from qt_compat import QtCore, QtWidgets
 from ecmc_demo import DemoClient
 from ecmc_axis_cfg import AxisYamlConfigWindow, BulkReadTask
-from ecmc_parameter_conversion import from_runtime
+from ecmc_parameter_conversion import from_runtime, REVERSE
 
 ROOT = Path(__file__).resolve().parent
 
@@ -70,10 +70,11 @@ class AxisBulkReadTest(unittest.TestCase):
     def tearDown(self):
         SlowClient.release.set()
         self.window.close()
-        worker = getattr(self.window, '_bulk_thread', None)
-        if worker is not None:
-            worker.join(6)
-            self.assertFalse(worker.is_alive())
+        for name in ('_bulk_thread', '_poll_thread'):
+            worker = getattr(self.window, name, None)
+            if worker is not None:
+                worker.join(6)
+                self.assertFalse(worker.is_alive())
         self.app.processEvents()
         self.window.deleteLater()
         self.app.processEvents()
@@ -210,3 +211,71 @@ class AxisBulkReadTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertTrue(w.axis_pick_combo.isEnabled())
         self.assertTrue(w.read_all_btn.isEnabled())
+
+
+    def _prepare_poll_row(self):
+        w = self.window
+        row = next(r for r in w._leaf_rows if not r.get("blocked")
+                   and (r.get("pair") or {}).get("get")
+                   and r["path"] not in REVERSE)
+        row["poll_enabled"] = True
+        item = row["item"]
+        while item.parent() is not None:
+            item = item.parent()
+            item.setExpanded(True)
+        w._poll_timer.stop()
+        return row
+
+    def test_poll_does_not_overlap_and_keeps_controls_enabled(self):
+        w = self.window
+        row = self._prepare_poll_row()
+        with patch.object(w, "_visible_poll_rows", return_value=[row]), \
+             patch.object(w, "_row_is_visible_for_poll", return_value=True), \
+             patch.object(w, "_apply_read_result", wraps=w._apply_read_result) as apply:
+            w._poll_checked_rows_once()
+            self.wait_until(SlowClient.entered.is_set)
+            task = w._poll_task
+            self.assertTrue(w.write_all_btn.isEnabled())
+            self.assertTrue(w.axis_pick_combo.isEnabled())
+            w._poll_checked_rows_once()
+            self.assertIs(w._poll_task, task)
+            self.assertEqual(len(SlowClient.commands), 1)
+            fired = []
+            QtCore.QTimer.singleShot(0, lambda: fired.append(True))
+            self.wait_until(lambda: bool(fired))
+            SlowClient.release.set()
+            self.wait_until(lambda: w._poll_task is None)
+            apply.assert_called_once()
+            self.assertEqual(len(SlowClient.commands), 1)
+
+    def test_poll_discards_results_after_context_change(self):
+        w = self.window
+        row = self._prepare_poll_row()
+        with patch.object(w, "_visible_poll_rows", return_value=[row]), \
+             patch.object(w, "_row_is_visible_for_poll", return_value=True), \
+             patch.object(w, "_apply_read_result") as apply:
+            w._poll_checked_rows_once()
+            self.wait_until(SlowClient.entered.is_set)
+            task = w._poll_task
+            w.qry_pv.setText("OTHER:MCU-Cmd.AINP")
+            SlowClient.release.set()
+            self.wait_until(lambda: w._poll_task is None)
+            self.assertTrue(task.cancelled.is_set())
+            apply.assert_not_called()
+
+    def test_poll_cancel_discards_in_flight_result(self):
+        w = self.window
+        row = self._prepare_poll_row()
+        with patch.object(w, "_visible_poll_rows", return_value=[row]), \
+             patch.object(w, "_row_is_visible_for_poll", return_value=True), \
+             patch.object(w, "_apply_read_result") as apply:
+            w._poll_checked_rows_once()
+            self.wait_until(SlowClient.entered.is_set)
+            task = w._poll_task
+            w._cancel_poll_batch()
+            w._poll_checked_rows_once()
+            self.assertIs(w._poll_task, task)
+            SlowClient.release.set()
+            self.wait_until(lambda: w._poll_task is None)
+            apply.assert_not_called()
+            self.assertEqual(len(SlowClient.commands), 1)
