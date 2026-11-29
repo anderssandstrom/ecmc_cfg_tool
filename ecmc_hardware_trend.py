@@ -49,6 +49,14 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         outer.addWidget(self._pages)
         self._pages.addTab(self._trend_page, "Trend")
         self._pages.tabBar().hide()
+        self._fast_capture = None
+        if demo_value is None:
+            from ecmc_fast_capture_qt import FastCapturePanel
+            self._fast_capture = FastCapturePanel(self)
+            if pvs and ":" in pvs[0]:
+                self._fast_capture.prefix.setText(pvs[0].split(":",1)[0])
+            self._pages.addTab(self._fast_capture, "Fast Capture")
+            self._pages.tabBar().show()
         layout = QtWidgets.QVBoxLayout(self._trend_page)
         layout.setContentsMargins(0,0,0,0)
         controls = QtWidgets.QHBoxLayout()
@@ -499,6 +507,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             (f" | Dropped events: {self._dropped}" if self._dropped else ""))
 
     def closeEvent(self, event):
+        if self._fast_capture is not None and self._fast_capture.worker is not None:
+            self._fast_capture._stop()
+            event.ignore()
+            return
         if self._tuning is not None and not self._tuning.close():
             self._pages.setCurrentWidget(self._tuning)
             event.ignore()

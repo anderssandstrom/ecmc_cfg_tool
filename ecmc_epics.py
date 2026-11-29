@@ -228,6 +228,35 @@ class EpicsClient:
         output = bytes(int(value) & 255 for value in values).split(b'\0', 1)[0].decode('utf-8', errors='replace')
         return (output, timestamp) if with_timestamp else output
 
+    def put_char_waveform(self, pv, value):
+        pv=self._validate_pv(pv)
+        data=list(value.encode("ascii"))+[0]
+        if self.backend=="epicsPV":
+            self._epicspv(pv).putWait(data)
+        elif self.backend=="pyepics":
+            ok=self._epics.caput(pv,data,wait=True,timeout=self.timeout)
+            if ok is None or ok<=0: raise RuntimeError("Waveform put failed: "+pv)
+        else:
+            subprocess.run([self._caput_bin,"-w",str(self.timeout),"-a",pv,str(len(data)),*map(str,data)],
+                           check=True,capture_output=True,timeout=self.timeout+2)
+
+    def get_numeric_waveform(self, pv):
+        pv=self._validate_pv(pv)
+        if self.backend=="epicsPV":
+            values=self._epicspv(pv).getw()
+        elif self.backend=="pyepics":
+            channel=self._epics.get_pv(pv,timeout=self.timeout)
+            values=channel.get(use_monitor=False,timeout=self.timeout)
+        else:
+            proc=subprocess.run([self._caget_bin,"-t","-w",str(self.timeout),pv],
+                                check=True,capture_output=True,text=True,timeout=self.timeout+2)
+            count,*values=proc.stdout.split()
+            if int(count)!=len(values): raise RuntimeError("Invalid waveform length")
+        if values is None: raise RuntimeError("Waveform read failed: "+pv)
+        if isinstance(values,(int,float)): values=[values]
+        return [float(v) for v in values]
+
+
     def get_optional(self, pv, as_string=True):
         """Bounded, quiet discovery probe; absence is expected."""
         pv = self._validate_pv(pv)
