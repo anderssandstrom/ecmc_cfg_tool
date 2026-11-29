@@ -1028,7 +1028,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
     def _log_change(self, msg):
         self.changes_log.appendPlainText(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
-    def _set_read_all_busy(self, busy, total=0):
+    def _set_read_all_busy(self, busy, total=0, process_events=True):
         if busy:
             self._cancel_poll_batch()
         self._read_all_in_progress = bool(busy)
@@ -1065,7 +1065,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             self.cancel_read_all_btn.setEnabled(False)
             self._update_open_selected_button_state()
             self._update_poll_timer_state()
-        if self._bulk_task is not None or self._startup_discovery is not None:
+        if not process_events or self._bulk_task is not None or self._startup_discovery is not None:
             return
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 5)
 
@@ -2179,13 +2179,13 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if cancelled.is_set():
             self.read_progress.setFormat("Read All: %v/%m")
             self._log("Axis discovery cancelled")
-            self._set_read_all_busy(False)
+            self._set_read_all_busy(False, process_events=False)
             return
         self._discovered_axes = axes
         self._discovered_prefix = prefix
         self._axis_is_real_cache.update({a["axis_id"]: a["axis_type"] == "REAL" for a in axes})
         self.read_progress.setFormat("Read All: %v/%m")
-        self._set_read_all_busy(False)
+        self._set_read_all_busy(False, process_events=False)
         if self._closed:
             return
         if error:
@@ -2551,8 +2551,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
                   "Read All finished (with errors)" if self._bulk_failed else "Read All finished")
         if copy_after and not cancelled and not self._read_all_cancel_requested and not error:
             self._copy_read_to_set()
-        self._set_read_all_busy(False)
         self.cancel_read_all_btn.setText("Cancel Read All")
+        self._set_read_all_busy(False, process_events=False)
 
     def _read_all_matched(self, abort_on_error=False):
         if self._read_all_in_progress:
@@ -2677,7 +2677,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not hasattr(self, "open_selected_btn"):
             return
         count = len(self._selected_rows())
-        self.open_selected_btn.setEnabled(count > 0)
+        self.open_selected_btn.setEnabled(count > 0 and not self._read_all_in_progress)
         if count > 0:
             self.open_selected_btn.setText(f"Open Selected ({count})")
         else:
@@ -2697,6 +2697,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._update_poll_timer_state()
 
     def _open_selected_rows_popup(self):
+        if self._read_all_in_progress or self._closed:
+            return
         selected_rows = self._selected_rows()
         if not selected_rows:
             self._log("No rows selected")
