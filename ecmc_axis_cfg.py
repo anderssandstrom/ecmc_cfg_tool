@@ -576,6 +576,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         self._bulk_rows = []
         self._bulk_failed = False
         self._bulk_copy = False
+        self._comparison_snapshot = None
+        self._comparison_pending = None
         self._read_all_cancel_requested = False
         self._poll_interval_ms = 500
         self._poll_timer = QtCore.QTimer(self)
@@ -2496,6 +2498,18 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not self._start_bulk_read():
             self._read_all_matched()
 
+    def _comparison_target(self):
+        return (self.cmd_pv.text().strip(), self.qry_pv.text().strip(), self._axis_id())
+
+    def comparison_readback(self):
+        """Return only successful values from the last completed bulk read."""
+        snapshot = self._comparison_snapshot
+        if self.demo or self._closed or self._read_all_in_progress or not snapshot:
+            return None
+        if snapshot["target"] != self._comparison_target():
+            return None
+        return {**snapshot, "values": dict(snapshot["values"])}
+
     def _start_bulk_read(self, copy_after=False):
         if self._closed or self._read_all_in_progress:
             return False
@@ -2522,6 +2536,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
                             paths=[row["path"] for row in rows],
                             rate_pv=_join_prefix_pv(self._ioc_prefix_for_title(), "MCU-Cfg-Rate"),
                             axis_id=self._axis_id())
+        self._comparison_snapshot = None
+        self._comparison_pending = {"target": self._comparison_target(), "values": {}}
         self._bulk_rows = rows
         self._bulk_failed = False
         self._bulk_copy = bool(copy_after)
@@ -2556,13 +2572,22 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
     def _bulk_read_result(self, index, ok, message, conversion):
         if self._closed or self._read_all_cancel_requested or self._bulk_task is None:
             return
-        if not self._apply_read_result(self._bulk_rows[index], bool(ok), message, conversion):
+        row = self._bulk_rows[index]
+        if not self._apply_read_result(row, bool(ok), message, conversion):
             self._bulk_failed = True
+        elif ok and self._comparison_pending is not None and self._comparison_pending["target"] == self._comparison_target():
+            value = row["read_edit"].text().strip()
+            if self._read_value_for_copy_is_valid(value, row):
+                self._comparison_pending["values"][row["path"]] = value
         self.read_progress.setValue(index+1)
 
     def _bulk_read_finished(self, cancelled, error):
         self._bulk_task = None
         self._bulk_rows = []
+        pending = self._comparison_pending
+        self._comparison_pending = None
+        if pending and not cancelled and not error and not self._read_all_cancel_requested and pending["target"] == self._comparison_target():
+            self._comparison_snapshot = pending
         copy_after = self._bulk_copy
         self._bulk_copy = False
         if self._closed:
