@@ -46,7 +46,10 @@ class SignalValue(QtWidgets.QLabel):
         self.setFrameShape(QtWidgets.QFrame.Box if enabled else QtWidgets.QFrame.NoFrame)
         self.setFrameShadow(QtWidgets.QFrame.Plain)
         if type(self) is SignalValue:
-            self.setStyleSheet('background-color: white; color: #202020;' if enabled else '')
+            # Use the current Qt palette rather than overriding text colours.
+            # Readback updates may independently set a semantic foreground.
+            self.setBackgroundRole(QtGui.QPalette.Base if enabled else QtGui.QPalette.Window)
+            self.setAutoFillBackground(bool(enabled))
         self.update()
 
     def mouseReleaseEvent(self, event):
@@ -152,7 +155,7 @@ class BooleanValue(SignalValue):
         color=QtGui.QColor('#26804b' if active else '#89939e')
         editable=self._editable and self.value is not None
         p.setPen(QtGui.QPen(QtGui.QColor('#287bc0') if editable else color,1.3))
-        p.setBrush(QtGui.QColor('white') if editable else color if self.value is not None else QtCore.Qt.NoBrush)
+        p.setBrush(self.palette().color(QtGui.QPalette.Base) if editable else color if self.value is not None else QtCore.Qt.NoBrush)
         p.drawRoundedRect(rect,2,2)
         if active:
             p.setPen(QtGui.QPen(QtGui.QColor('#26804b' if editable else 'white'),1.6))
@@ -196,7 +199,7 @@ class AnalogValue(SignalValue):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         if self._editable:
-            p.fillRect(QtCore.QRectF(1,1,self.width()-2,25),QtGui.QColor('white'))
+            p.fillRect(QtCore.QRectF(1,1,self.width()-2,25),self.palette().color(QtGui.QPalette.Base))
         p.setPen(QtGui.QColor("#26804b" if self.command else "#287bc0") if self.value is not None else self.palette().color(QtGui.QPalette.Text))
         font = p.font()
         font.setBold(True)
@@ -304,7 +307,7 @@ class CompactBit(BooleanStatus):
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         color=QtGui.QColor(self.active_color if self.value==1 else "#89939e")
         p.setPen(QtGui.QPen(QtGui.QColor("#287bc0") if self._editable else color,1.2))
-        p.setBrush(QtGui.QColor("white") if self._editable else color if self.value is not None else QtCore.Qt.NoBrush)
+        p.setBrush(self.palette().color(QtGui.QPalette.Base) if self._editable else color if self.value is not None else QtCore.Qt.NoBrush)
         if self.callback:
             p.drawRoundedRect(QtCore.QRectF(5,4,12,12),2,2)
         else:
@@ -357,7 +360,7 @@ class DigitalArrayValue(WordValue):
                 p.drawText(QtCore.QRectF(x,0,cell,16),QtCore.Qt.AlignCenter,str(bit))
             color=QtGui.QColor('#26804b' if self.word is not None and self.word & (1<<bit) else '#89939e')
             p.setPen(QtGui.QPen(QtGui.QColor('#287bc0') if self._editable else color,1))
-            p.setBrush(QtGui.QColor('white') if self._editable else color if self.word is not None else QtCore.Qt.NoBrush)
+            p.setBrush(self.palette().color(QtGui.QPalette.Base) if self._editable else color if self.word is not None else QtCore.Qt.NoBrush)
             rect=QtCore.QRectF(x+1,18 if self.show_bit_labels else 1,max(2,cell-2),13)
             p.drawRoundedRect(rect,2,2)
             if self._editable and self.word is not None and self.word & (1<<bit):

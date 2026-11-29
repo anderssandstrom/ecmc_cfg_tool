@@ -277,7 +277,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         overview_layout.addLayout(trend_row)
         overview_layout.addWidget(self._live_trend)
         overview_layout.addWidget(self._overview)
-        layout.addWidget(overview_card)
+        overview_card.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        layout.addWidget(overview_card,0)
         command = QtWidgets.QWidget()
         command_grid = QtWidgets.QGridLayout(command)
         command_grid.setContentsMargins(0,0,0,0)
@@ -310,8 +311,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_button,0,3)
         command_grid.setColumnStretch(4,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
-        command_grid.addWidget(QtWidgets.QLabel("Target / distance"),1,1)
-        command_grid.addWidget(QtWidgets.QLabel("Velocity"),1,2)
+        self.move_velocity.setToolTip("Target velocity")
+        self.move_target.setAccessibleName("Target position or distance")
+        self.move_velocity.setAccessibleName("Target velocity")
         overview_layout.addWidget(command)
         advanced=QtWidgets.QWidget()
         advanced_layout=QtWidgets.QVBoxLayout(advanced)
@@ -320,7 +322,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         action_row = QtWidgets.QHBoxLayout()
         action_row.setSpacing(4)
         tweak_row = QtWidgets.QHBoxLayout()
-        tweak_row.setSpacing(4)
+        tweak_row.setSpacing(2)
+        tweak_row.addWidget(QtWidgets.QLabel("Tweak"))
         self.tweak_suffix = "-TwkDstCmd" if native else ".TWV"
         self.tweak_value = QtWidgets.QLineEdit()
         self.tweak_value.setMaximumWidth(90)
@@ -365,13 +368,16 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 command_grid.setColumnStretch(6,0)
                 command_grid.setColumnStretch(7,1)
             elif caption.startswith("Tweak"):
+                button.setText("◀" if caption == "Tweak −" else "▶")
                 tweak_row.addWidget(button)
                 if caption=="Tweak −":
                     tweak_row.addWidget(self.tweak_value)
             else:
-                tweak_row.addWidget(button)
+                action_row.addWidget(button)
         tweak_row.addStretch()
-        overview_layout.addLayout(tweak_row)
+        command_grid.addLayout(tweak_row,0,7)
+        action_row.addStretch()
+        advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
         self.jog_speed=QtWidgets.QLineEdit()
         self.jog_speed.setPlaceholderText("Jog speed")
@@ -394,7 +400,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         jog_row.addStretch()
         advanced_layout.addLayout(jog_row)
         more=QtWidgets.QToolButton()
-        more.setText("Jog")
+        more.setText("Jog / Home")
         more.setCheckable(True)
         more.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         more.setArrowType(QtCore.Qt.RightArrow)
@@ -411,6 +417,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
         self.detail_tabs.setMinimumHeight(90)
+        self.detail_tabs.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         layout.addWidget(self.detail_tabs,1)
         pages={}
         for title in (("Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Limits","Diagnostics")):
@@ -635,7 +642,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for pv,w in self._edit_widgets.items():
             available = w.value is not None if isinstance(w,BooleanValue) else w.text() != "—"
             w.set_editable(armed and available)
-            w.setCursor(QtCore.Qt.PointingHandCursor if armed else QtCore.Qt.ArrowCursor)
+            w.setCursor(QtCore.Qt.PointingHandCursor if armed and available else QtCore.Qt.ArrowCursor)
 
     def _select_source(self,suffix):
         if not self.arm.isChecked() or self._writes or self._enum_task is not None or not self.isVisible() or self.interface.currentData()!="native":

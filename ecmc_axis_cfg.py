@@ -468,8 +468,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         error_db_path="",
         axis_id_was_provided=True,
         demo=False,
+        auto_read_on_startup=True,
     ):
         super().__init__()
+        self._auto_read_on_startup = bool(auto_read_on_startup)
+        self._closed = False
         self._base_title = f"ecmc Axis Configurator [{title_prefix}]" if title_prefix else "ecmc Axis Configurator"
         self.setWindowTitle(self._base_title)
         _f = self.font()
@@ -2004,6 +2007,8 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         dlg.exec_()
 
     def _startup_axis_presence_check(self):
+        if self._closed:
+            return
         if self.demo:
             self._did_startup_axis_presence_check = True
             self._startup_axis_probe_ok = True
@@ -2293,6 +2298,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             self.cancel_read_all_btn.setText("Cancel Read All")
 
     def _initial_read_all_and_copy(self):
+        if not self._auto_read_on_startup:
+            self._log("Automatic startup Read All skipped. Use Read All to acquire IOC parameters.")
+            return
         if not self._startup_axis_probe_ok:
             return
         if self._did_initial_read_copy:
@@ -2768,8 +2776,22 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         for row in rows:
             self._read_row(row, quiet=True)
 
+    def closeEvent(self, event):
+        self._closed = True
+        self._poll_timer.stop()
+        self._request_read_all_cancel()
+        super().closeEvent(event)
+
+    def hideEvent(self, event):
+        self._poll_timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_poll_timer_state()
+
     def _update_poll_timer_state(self):
-        if self._visible_poll_rows():
+        if not self._closed and self.isVisible() and self._visible_poll_rows():
             if not self._poll_timer.isActive():
                 self._poll_timer.start(self._poll_interval_ms)
         else:

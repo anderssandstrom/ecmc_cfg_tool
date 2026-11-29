@@ -145,7 +145,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         parent=None, live_health=True
     ):
         super().__init__(parent, QtCore.Qt.Widget if parent is not None else QtCore.Qt.Window)
-        self.setWindowTitle("ecmc IOC Navigator")
+        self._session_mode = ("DEMO" if demo else "SIMULATION" if os.environ.get("ECMC_ONLINE_SESSION") == "simulation" else "EPICS")
+        self.setWindowTitle("ecmc IOC Navigator [" + self._session_mode + "]")
         self.resize(980, 700)
         self.timeout = float(timeout)
         self.app_dir = Path(__file__).resolve().parent
@@ -155,6 +156,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self.safety_qt_dir = self.app_dir.parent / "ecmc_plugin_safety" / "qt"
         self.thread_pool = QtCore.QThreadPool.globalInstance()
         self._tasks = set()
+        self._closing = False
         self._global_motion_pool = QtCore.QThreadPool(self)
         self._global_motion_pool.setMaxThreadCount(1)
         tools_menu = self.menuBar().addMenu("Engineering tools")
@@ -186,8 +188,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._health_timer=QtCore.QTimer(self)
         self._health_timer.setInterval(500)
         self._health_timer.timeout.connect(self._update_health)
-        self.health_check.setChecked(live_health)
         self._health_timer.start()
+        self.health_check.setChecked(live_health)
         if demo:
             self._snapshot = demo_ioc(prefix)
             self._ssh_host = ssh_host or self._snapshot["ssh_host"]
@@ -344,8 +346,31 @@ class IocNavigator(QtWidgets.QMainWindow):
         self.busy_progress.setMaximumWidth(160)
         self.busy_progress.setRange(0, 0)
         self.busy_progress.setVisible(False)
+        self.session_label = QtWidgets.QLabel()
+        self.session_label.setStyleSheet("font-weight: bold; padding: 0 4px;")
+        self.statusBar().addPermanentWidget(self.session_label)
+        self._update_session_label()
+        self.prefix_edit.textChanged.connect(self._update_session_label)
         self.statusBar().addPermanentWidget(self.busy_progress)
         self.statusBar().showMessage("Ready")
+
+    def _update_session_label(self, *_):
+        discovered = self._snapshot.get("prefix", "")
+        requested = self._prefix()
+        if self._demo:
+            label = "DEMO · " + (discovered or requested)
+            tip = "Offline demo data; no native IOC writes. External launch actions may not be simulated."
+        elif discovered and discovered == requested:
+            label = self._session_mode + " · " + discovered
+            tip = ("Simulation launcher context; verify individual IOC connections." if self._session_mode == "SIMULATION" else "Discovered IOC; may control physical or simulated hardware. Check individual connection indicators.")
+        elif discovered:
+            label = self._session_mode + " · " + discovered + " (refresh required)"
+            tip = "Displayed data belongs to the last discovered IOC, not the newly entered prefix."
+        else:
+            label = self._session_mode + " · not discovered"
+            tip = "No IOC has been discovered yet."
+        self.session_label.setText(label)
+        self.session_label.setToolTip(tip)
 
     def _edit_ssh_host_pv(self):
         value, accepted = QtWidgets.QInputDialog.getText(
@@ -396,13 +421,16 @@ class IocNavigator(QtWidgets.QMainWindow):
 
     def _close_tool_tab(self, index):
         widget = self.tabs.widget(index)
+        if widget is None or widget.property("placeholder"):
+            return
+        if not widget.close():
+            return
         self.tabs.removeTab(index)
         if widget in self._embedded_tools:
             self._embedded_tools.remove(widget)
-        widget.close()
         if isinstance(widget,DaqWindow):
             widget.deleteLater()
-        if self.tabs.count() == 0:
+        if self.tabs.count() == 0 and not self._closing:
             self._add_workspace_placeholder()
 
     def _close_all_tool_tabs(self):
@@ -412,7 +440,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self._close_tool_tab(index)
 
     def refresh(self):
-        if not self.refresh_btn.isEnabled():
+        if self._closing or not self.refresh_btn.isEnabled():
             return
         prefix = self.prefix_edit.text().strip().rstrip(":")
         if not prefix:
@@ -426,6 +454,8 @@ class IocNavigator(QtWidgets.QMainWindow):
 
         def done(snapshot, error):
             self._tasks.discard(task)
+            if self._closing:
+                return
             self.refresh_btn.setEnabled(True)
             self.busy_progress.setVisible(False)
             if error:
@@ -454,6 +484,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             menu.exec_(header.mapToGlobal(pos))
 
     def _populate(self, snapshot):
+        self._update_session_label()
         self._disconnect_health()
         self.tree.clear()
         self._add_ecmc_info(snapshot)
@@ -705,6 +736,17 @@ class IocNavigator(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self,'Open incident failed',str(ex))
 
     def closeEvent(self,event):
+        self._closing = True
+        self._close_all_tool_tabs()
+        for widget in list(self._embedded_tools):
+            if widget.close():
+                self._embedded_tools.remove(widget)
+        if self._embedded_tools:
+            self._closing = False
+            event.ignore()
+            return
+        for window in list(getattr(self,"_hardware_trends",[])):
+            window.close()
         if self._ui_settings is not None:
             self._ui_settings.save_geometry(self)
             self._ui_settings.save_layout('workspace', self.workspace)
@@ -780,6 +822,13 @@ class IocNavigator(QtWidgets.QMainWindow):
             self.statusBar().showMessage("Refresh IOC before resetting errors",5000)
             return
         reset_pv = _join_prefix_pv(self._prefix(), "MCU-ErrRst")
+        answer = QtWidgets.QMessageBox.question(
+            self,
+            "Reset Error PV",
+            f"Write 1 to {reset_pv}?",
+        )
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
         try:
             client = EpicsClient(timeout=max(self.timeout, 1.0))
             client.put(reset_pv, 1, wait=True)
@@ -1124,6 +1173,11 @@ class IocNavigator(QtWidgets.QMainWindow):
         prefix = prefix or self._snapshot.get("prefix") or self._prefix()
         if self.embed_tools_check.isChecked() and not separate:
             axis_id = str(data.get("id", ""))
+            key = (prefix, axis_id, self._demo)
+            for index in range(self.tabs.count()):
+                if getattr(self.tabs.widget(index), "_axis_config_key", None) == key:
+                    self.tabs.setCurrentIndex(index)
+                    return
             try:
                 window = AxisYamlConfigWindow(
                     catalog_path=str(self.app_dir / "ecmc_commands.json"),
@@ -1136,6 +1190,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                     title_prefix=prefix,
                     error_db_path=str(self.app_dir / "ecmc_error_codes.json"),
                     axis_id_was_provided=True,
+                    demo=self._demo,
+                    auto_read_on_startup=False,
                 )
             except Exception as ex:
                 self._add_error_tab(
@@ -1143,7 +1199,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                     f"Could not open Axis Config App inside the navigator.\n\n{ex}",
                 )
                 return
-            self._add_tool_tab(window, f"Axis {axis_id}")
+            window._axis_config_key = key
+            self._add_tool_tab(window, f"Axis {axis_id} Config")
             return
         self._open_script("start_axis.sh", data["id"], prefix=prefix)
 
@@ -1366,6 +1423,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._tasks.add(task)
         def done(snapshot,error):
             self._tasks.discard(task)
+            if self._closing:
+                return
             matches=[a for a in snapshot.get("axes",[]) if a.get("motor")==motor] if not error else []
             if len(matches)!=1:
                 QtWidgets.QMessageBox.warning(self,"Axis unavailable",error or f"No unique axis found for {motor} in {prefix}.")
@@ -1390,6 +1449,8 @@ class IocNavigator(QtWidgets.QMainWindow):
 
         def done(hardware, error):
             self._tasks.discard(task)
+            if self._closing:
+                return
             if error:
                 self.statusBar().showMessage(f"Could not read hardware links for {motor}.", 5000)
                 QtWidgets.QMessageBox.warning(self, "Axis hardware lookup failed", error)
