@@ -8,7 +8,8 @@ from unittest.mock import patch
 from pathlib import Path
 from qt_compat import QtCore, QtWidgets
 from ecmc_demo import DemoClient
-from ecmc_axis_cfg import AxisYamlConfigWindow
+from ecmc_axis_cfg import AxisYamlConfigWindow, BulkReadTask
+from ecmc_parameter_conversion import from_runtime
 
 ROOT = Path(__file__).resolve().parent
 
@@ -17,10 +18,17 @@ class SlowClient(DemoClient):
     entered = threading.Event()
     release = threading.Event()
     threads = []
+    commands = []
+    reads = []
+
+    def get(self, pv, **kwargs):
+        self.reads.append(str(pv))
+        return super().get(pv, **kwargs)
 
     def put(self, pv, value, **kwargs):
         if str(pv).endswith("MCU-Cmd.AOUT"):
             self.threads.append(threading.get_ident())
+            self.commands.append(str(value))
             self.entered.set()
             if not self.release.wait(5):
                 raise RuntimeError("Test worker release timed out")
@@ -44,6 +52,8 @@ class AxisBulkReadTest(unittest.TestCase):
         SlowClient.entered.clear()
         SlowClient.release.clear()
         SlowClient.threads.clear()
+        SlowClient.commands.clear()
+        SlowClient.reads.clear()
         self.window = AxisYamlConfigWindow(
             catalog_path=str(ROOT/"ecmc_commands.json"),
             yaml_path=str(ROOT/"axis_template.yaml"), mapping_path="",
@@ -60,7 +70,10 @@ class AxisBulkReadTest(unittest.TestCase):
     def tearDown(self):
         SlowClient.release.set()
         self.window.close()
-        self.assertTrue(QtCore.QThreadPool.globalInstance().waitForDone(6000))
+        worker = getattr(self.window, '_bulk_thread', None)
+        if worker is not None:
+            worker.join(6)
+            self.assertFalse(worker.is_alive())
         self.app.processEvents()
         self.window.deleteLater()
         self.app.processEvents()
@@ -94,3 +107,43 @@ class AxisBulkReadTest(unittest.TestCase):
             self.wait_until(lambda: not w._read_all_in_progress)
             copy.assert_not_called()
             self.assertEqual(len(SlowClient.threads), 1)
+
+    def test_close_cancels_in_flight_worker(self):
+        w = self.window
+        self.assertTrue(w._start_bulk_read(copy_after=True))
+        self.wait_until(SlowClient.entered.is_set)
+        task = w._bulk_task
+        worker = w._bulk_thread
+        w.close()
+        self.assertTrue(task.cancelled.is_set())
+        self.assertIsNone(w._bulk_task)
+        SlowClient.release.set()
+        worker.join(6)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(SlowClient.commands), 1)
+
+    def test_conversion_metadata_acquired_once(self):
+        SlowClient.release.set()
+        paths = ("controller.TiMs", "controller.TdMs",
+                 "controller.inner.TiMs", "monitoring.lag.timeMs")
+        task = BulkReadTask(
+            ["GetAxisCntrlKi(1)", "GetAxisCntrlKd(1)",
+             "GetAxisCntrlInnerKi(1)", "GetAxisMonPosLagTime(1)"],
+            "DEMO:MCU-Cmd.AOUT", "DEMO:MCU-Cmd.AINP", .1,
+            paths=paths, rate_pv="DEMO:MCU-Cfg-Rate", axis_id="1")
+        worker = threading.Thread(target=task.run)
+        worker.start()
+        worker.join(6)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(SlowClient.reads.count("DEMO:MCU-Cfg-Rate"), 1)
+        self.assertEqual(SlowClient.commands.count("GetAxisCntrlKp(1)"), 1)
+        self.assertEqual(SlowClient.commands.count("GetAxisCntrlInnerKp(1)"), 1)
+        expected = [200., 5., 500., 100.]
+        for index, path in enumerate(paths):
+            kind, i, ok, msg, metadata = task.results.get_nowait()
+            self.assertEqual((kind, i, ok), ("result", index, True))
+            raw = msg.split(": ", 1)[1]
+            value = from_runtime(path, raw, metadata["rate"],
+                                 metadata.get(path.rsplit(".", 1)[0]))
+            self.assertAlmostEqual(float(value), expected[index])
+        self.assertEqual(task.results.get_nowait(), ("finished", False, ""))
