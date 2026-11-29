@@ -79,6 +79,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._writes = set()
         self._enum_task = None
         self._precision = 8
+        self._auto_precision = True
+        self._display_precisions = {}
         self._generation = 0
         self._edit_widgets = {}
         self._source_widgets = {}
@@ -138,12 +140,18 @@ class AxisExpertPanel(QtWidgets.QWidget):
         precision = QtWidgets.QSpinBox()
         precision.setRange(4,12)
         precision.setValue(self._precision)
-        precision.setToolTip("Significant digits for floating point values")
+        precision.setToolTip("Manual significant digits when IOC precision is disabled")
+        auto_precision = QtWidgets.QCheckBox("Use IOC PREC")
+        auto_precision.setChecked(True)
+        precision.setEnabled(False)
+        auto_precision.toggled.connect(precision.setDisabled)
+        auto_precision.toggled.connect(self._set_auto_precision)
         precision.valueChanged.connect(self._set_precision)
         settings=QtWidgets.QWidget()
         form=QtWidgets.QFormLayout(settings)
         form.setContentsMargins(8,4,8,4)
         form.addRow('Interface',self.interface)
+        form.addRow(auto_precision)
         form.addRow('Digits',precision)
         action=QtWidgets.QWidgetAction(self.settings_menu)
         action.setDefaultWidget(settings)
@@ -706,7 +714,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             return
         self.move_mode.setCurrentIndex(0)
         self._draft_dirty.add('target')
-        self.move_target.setText(format_axis_value(value,self._precision))
+        self.move_target.setText(str(value))
         if not self.move_velocity.text():
             suffix = "-TgtVelCmd" if self.interface.currentData()=="native" else ".VELO"
             label = self._labels.get(self.base+suffix)
@@ -731,6 +739,24 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 return True
             self._write(suffix,(value,))
         return True
+
+    def _set_auto_precision(self, enabled):
+        self._auto_precision = bool(enabled)
+        if self.isVisible():
+            self._tick()
+
+    def _precision_suffix(self, suffix):
+        if self.interface.currentData() == "motor":
+            return ".PREC" if suffix in (".RBV", ".VAL", ".VELO", ".ACCL", ".TWV", ".HLM", ".LLM") else None
+        if suffix in ("-PosAct", "-PosSet", "-TgtPosCmd", "-PosErr", "-VelAct", "-TgtVelCmd",
+                      "-AccCmd", "-DecCmd", "-TwkDstCmd", "-CfgDLLM", "-CfgDHLM"):
+            return suffix + ".PREC"
+        return None
+
+    def _format_display(self, suffix, value):
+        from ecmc_axis_diagnostics import format_axis_precision
+        decimals = self._display_precisions.get(self._precision_suffix(suffix)) if self._auto_precision else None
+        return format_axis_precision(value, decimals, self._precision)
 
     def _set_precision(self,value):
         self._precision = value
@@ -819,7 +845,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 valid=value is not None and math.isfinite(float(value))
             except (ValueError,TypeError,OverflowError):
                 valid=False
-            text=format_axis_value(value,self._precision) if valid else ""
+            text=str(value) if valid else ""
             if field.text()!=text:
                 field.setText(text)
 
@@ -1125,6 +1151,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def _sync_monitor_scope(self):
         wanted=self._monitor_scope()
+        if self._auto_precision:
+            wanted.update(self.base+p for p in {self._precision_suffix(n[len(self.base):]) for n in wanted} if p)
         if not self.demo:
             from ecmc_pv_subscriptions import shared_subscriptions
             for name in set(self._pvs)-wanted:
@@ -1150,6 +1178,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             except Exception:
                 pass
         self._pvs.clear()
+        self._display_precisions.clear()
         for label in self._labels.values():
             if isinstance(label,(BooleanValue,BooleanStatus)):
                 label.set_value(None)
@@ -1190,6 +1219,18 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 "-PosErr":0,"-Busy":int(x.active),"-Moving":int(x.active),"-AtTarget":int(not x.active),
                 ".RBV":m.position,".DMOV":int(not m.active),".MSTA":0x4100 | (0x400 if m.active else 2)})
         wanted=self._sync_monitor_scope()
+        self._display_precisions = {}
+        for name in wanted:
+            if not name.endswith(".PREC"):
+                continue
+            suffix = name[len(self.base):]
+            if self.demo:
+                value = 4
+            else:
+                lease = self._pvs.get(name)
+                snap = lease.snapshot() if lease is not None else {}
+                value = snap.get("value") if snap.get("connected") and snap.get("received") is not None and snap.get("severity") != 3 else None
+            self._display_precisions[suffix] = value
         count = 0
         samples = {}
         for name,label in self._labels.items():
@@ -1209,7 +1250,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 label.set_value(axis_status_value(name[len(self.base):],value))
             else:
                 suffix = name[len(self.base):]
-                text = source_label(value) if suffix in SOURCE_COMMANDS else format_axis_value(value,self._precision)
+                text = source_label(value) if suffix in SOURCE_COMMANDS else self._format_display(suffix,value)
                 color = ""
                 if suffix in ("-ErrId","-WrnId"):
                     try:
@@ -1229,7 +1270,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     label.setText(text)
         if not self.tweak_value.hasFocus() and not self._writes and not self._tweak_dirty:
             value=samples.get(self.tweak_suffix)
-            text=format_axis_value(value,self._precision) if value is not None else ""
+            text=str(value) if value is not None else ""
             if self.tweak_value.text()!=text:
                 self.tweak_value.setText(text)
         self.enable_button.set_value(samples.get("-EnaCmd-RB" if self.interface.currentData()=="native" else ".CNEN"))
@@ -1248,7 +1289,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._overview.set_values(samples)
         self._live_trend.append(samples)
         for suffix,label in self._controller_live.items():
-            text=format_axis_value(samples.get(suffix),self._precision)
+            text=self._format_display(suffix,samples.get(suffix))
             if label.text()!=text: label.setText(text)
         units=samples.get("-TgtPosCmd.EGU" if self.interface.currentData()=="native" else ".EGU")
         units=str(units).strip() if units is not None else ""
@@ -1256,7 +1297,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             caption,base_caption=self._summary_captions[suffix]
             unit=units+("/s" if suffix in ("-VelAct",".VELO") else "") if units else ""
             caption.setText(base_caption+(" ["+unit+"]" if unit else ""))
-            text = format_axis_value(samples.get(suffix),self._precision)
+            text = self._format_display(suffix,samples.get(suffix))
             if label.text()!=text:
                 label.setText(text)
         samples.update({"msta:"+label: bit for label,bit in decode_msta(samples.get(".MSTA")).items()})
