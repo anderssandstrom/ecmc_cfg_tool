@@ -78,6 +78,73 @@ class NavigatorLifecycleTest(unittest.TestCase):
         self.assertFalse(self.nav._health_timer.isActive())
         self.assertFalse(self.nav._embedded_tools)
 
+    def test_axis_config_reuse_tracks_current_axis_and_command_pvs(self):
+        nav = self.nav
+        nav._open_axis_config({"id": "1"})
+        original = nav.tabs.currentWidget()
+        original.axis_edit.setText("2")
+        nav._open_axis_config({"id": "2"})
+        self.assertIs(nav.tabs.currentWidget(), original)
+        nav._open_axis_config({"id": "1"})
+        second = nav.tabs.currentWidget()
+        self.assertIsNot(second, original)
+        second.cmd_pv.setText("OTHER:MCU-Cmd.AOUT")
+        second.qry_pv.setText("OTHER:MCU-Cmd.AINP")
+        nav._open_axis_config({"id": "1"})
+        self.assertIsNot(nav.tabs.currentWidget(), second)
+        self.assertEqual(nav.tabs.count(), 3)
+
+    def test_motion_and_iso230_reuse_current_target(self):
+        nav = self.nav
+        class FakeAxisTool(QtWidgets.QWidget):
+            def __init__(self, prefix, axis_id, *args, **kwargs):
+                super().__init__()
+                self.prefix_edit = QtWidgets.QLineEdit(prefix, self)
+                self.axis_edit = QtWidgets.QLineEdit(axis_id, self)
+            def _axis_id_text(self):
+                return self.axis_edit.text()
+        for kind, factory, launch in (
+                ("motion", "MotionWindow", nav._open_motion),
+                ("iso230", "Iso230Window", nav._open_iso230)):
+            with self.subTest(kind=kind), patch(
+                    "ecmc_ioc_navigator."+factory, side_effect=FakeAxisTool) as create:
+                launch({"id": "1"})
+                first = nav.tabs.currentWidget()
+                launch({"id": "1"})
+                self.assertIs(nav.tabs.currentWidget(), first)
+                first.axis_edit.setText("2")
+                launch({"id": "2"})
+                self.assertIs(nav.tabs.currentWidget(), first)
+                first.prefix_edit.setText("OTHER")
+                launch({"id": "2"})
+                second = nav.tabs.currentWidget()
+                self.assertIsNot(second, first)
+                self.assertEqual(create.call_count, 2)
+                nav._close_tool_tab(nav.tabs.currentIndex())
+                launch({"id": "2"})
+                self.assertEqual(create.call_count, 3)
+
+    def test_controller_reuse_checks_both_command_pvs(self):
+        nav = self.nav
+        class FakeController(QtWidgets.QWidget):
+            def __init__(self, **kw):
+                super().__init__()
+                self.cmd_pv = QtWidgets.QLineEdit(kw["default_cmd_pv"], self)
+                self.qry_pv = QtWidgets.QLineEdit(kw["default_qry_pv"], self)
+                self.axis_all_edit = QtWidgets.QLineEdit(kw["default_axis_id"], self)
+        with patch("ecmc_ioc_navigator.CntrlWindow", side_effect=FakeController) as create:
+            nav._open_controller({"id": "1"})
+            first = nav.tabs.currentWidget()
+            nav._open_controller({"id": "1"})
+            self.assertIs(nav.tabs.currentWidget(), first)
+            first.axis_all_edit.setText("2")
+            nav._open_controller({"id": "2"})
+            self.assertIs(nav.tabs.currentWidget(), first)
+            first.qry_pv.setText("OTHER:MCU-Cmd.AINP")
+            nav._open_controller({"id": "2"})
+            self.assertIsNot(nav.tabs.currentWidget(), first)
+            self.assertEqual(create.call_count, 2)
+
     def test_refused_close_keeps_tool(self):
         tool = RefusingTool()
         self.nav._add_tool_tab(tool, "Refuses close")
