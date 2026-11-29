@@ -701,10 +701,13 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         cfg = QtWidgets.QGridLayout(self.cfg_group)
         self.cmd_pv = QtWidgets.QLineEdit(default_cmd_pv)
         self.cmd_pv.editingFinished.connect(self._update_window_title_with_motor)
+        for target_edit in (self.cmd_pv, self.qry_pv, self.axis_edit) if hasattr(self, "axis_edit") else (self.cmd_pv, self.qry_pv):
+            target_edit.textChanged.connect(self._invalidate_comparison)
         self.qry_pv = QtWidgets.QLineEdit(default_qry_pv)
         self.axis_edit = QtWidgets.QLineEdit(self.axis_id_default)
         self.axis_edit.setMaximumWidth(80)
         self.axis_edit.editingFinished.connect(self._update_window_title_with_motor)
+        self.axis_edit.textChanged.connect(self._invalidate_comparison)
         axis_apply_btn = QtWidgets.QPushButton("Apply Axis")
         axis_apply_btn.setAutoDefault(False)
         axis_apply_btn.setDefault(False)
@@ -1434,6 +1437,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         return (units.to_runtime if write else units.from_runtime)(path,value,hz,kp)
 
     def _load_yaml_tree(self):
+        self._comparison_snapshot = None
         self._cancel_poll_batch()
         self._poll_timer.stop()
         self.tree.clear()
@@ -2418,6 +2422,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
                 return False, msg
 
     def _write_row(self, row):
+        self._comparison_snapshot = None
         self._cancel_poll_batch()
         pair = row.get("pair")
         if not pair or not pair.get("set"):
@@ -2498,6 +2503,10 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         if not self._start_bulk_read():
             self._read_all_matched()
 
+    def _invalidate_comparison(self, *_):
+        self._comparison_snapshot = None
+        self._comparison_pending = None
+
     def _comparison_target(self):
         return (self.cmd_pv.text().strip(), self.qry_pv.text().strip(), self._axis_id())
 
@@ -2508,7 +2517,9 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             return None
         if snapshot["target"] != self._comparison_target():
             return None
-        return {**snapshot, "values": dict(snapshot["values"])}
+        return {**snapshot, "values": dict(snapshot["values"]),
+                "raw_values": dict(snapshot["raw_values"]),
+                "conversion": dict(snapshot["conversion"])}
 
     def _start_bulk_read(self, copy_after=False):
         if self._closed or self._read_all_in_progress:
@@ -2537,7 +2548,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
                             rate_pv=_join_prefix_pv(self._ioc_prefix_for_title(), "MCU-Cfg-Rate"),
                             axis_id=self._axis_id())
         self._comparison_snapshot = None
-        self._comparison_pending = {"target": self._comparison_target(), "values": {}}
+        self._comparison_pending = {"target": self._comparison_target(), "values": {}, "raw_values": {}, "conversion": {}}
         self._bulk_rows = rows
         self._bulk_failed = False
         self._bulk_copy = bool(copy_after)
@@ -2579,6 +2590,10 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             value = row["read_edit"].text().strip()
             if self._read_value_for_copy_is_valid(value, row):
                 self._comparison_pending["values"][row["path"]] = value
+                raw = compact_float_text(message.split(": ", 1)[1].strip())
+                self._comparison_pending["raw_values"][units.REVERSE.get(row["path"], row["path"])] = raw
+                if conversion:
+                    self._comparison_pending["conversion"].update(conversion)
         self.read_progress.setValue(index+1)
 
     def _bulk_read_finished(self, cancelled, error):
@@ -2587,6 +2602,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         pending = self._comparison_pending
         self._comparison_pending = None
         if pending and not cancelled and not error and not self._read_all_cancel_requested and pending["target"] == self._comparison_target():
+            pending["completed_at"] = time.time()
             self._comparison_snapshot = pending
         copy_after = self._bulk_copy
         self._bulk_copy = False
