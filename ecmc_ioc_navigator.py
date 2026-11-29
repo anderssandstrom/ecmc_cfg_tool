@@ -144,7 +144,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         self, prefix="IOC:ECMC", ssh_host="", ssh_host_pv="MCU-Cfg-Hostname", timeout=1.0, caqtdm_dir="", demo=False
     ):
         super().__init__()
-        self.setWindowTitle("ecmc IOC Navigator")
+        self.setWindowTitle("ecmc IOC Navigator" + (" [DEMO]" if demo else " [EPICS]"))
         self.resize(980, 700)
         self.timeout = float(timeout)
         self.app_dir = Path(__file__).resolve().parent
@@ -343,8 +343,31 @@ class IocNavigator(QtWidgets.QMainWindow):
         self.busy_progress.setMaximumWidth(160)
         self.busy_progress.setRange(0, 0)
         self.busy_progress.setVisible(False)
+        self.session_label = QtWidgets.QLabel()
+        self.session_label.setStyleSheet("font-weight: bold; padding: 0 4px;")
+        self.statusBar().addPermanentWidget(self.session_label)
+        self._update_session_label()
+        self.prefix_edit.textChanged.connect(self._update_session_label)
         self.statusBar().addPermanentWidget(self.busy_progress)
         self.statusBar().showMessage("Ready")
+
+    def _update_session_label(self, *_):
+        discovered = self._snapshot.get("prefix", "")
+        requested = self._prefix()
+        if self._demo:
+            label = "DEMO · " + (discovered or requested)
+            tip = "Offline demo data; no native IOC writes. External launch actions may not be simulated."
+        elif discovered and discovered == requested:
+            label = "EPICS · " + discovered
+            tip = "Discovered IOC; may control physical or simulated hardware. Check individual connection indicators."
+        elif discovered:
+            label = "EPICS · " + discovered + " (refresh required)"
+            tip = "Displayed data belongs to the last discovered IOC, not the newly entered prefix."
+        else:
+            label = "EPICS · not discovered"
+            tip = "No IOC has been discovered yet."
+        self.session_label.setText(label)
+        self.session_label.setToolTip(tip)
 
     def _edit_ssh_host_pv(self):
         value, accepted = QtWidgets.QInputDialog.getText(
@@ -458,6 +481,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             menu.exec_(header.mapToGlobal(pos))
 
     def _populate(self, snapshot):
+        self._update_session_label()
         self._disconnect_health()
         self.tree.clear()
         self._add_ecmc_info(snapshot)
