@@ -1,6 +1,6 @@
 import unittest
 
-from ecmc_ioc_tree import demo_ioc, discover_ioc, linked_ids, object_id
+from ecmc_ioc_tree import demo_ioc, discover_ioc, linked_ids, normalize_axis_type, object_id
 
 
 class FakeClient:
@@ -29,6 +29,12 @@ class IocTreeTests(unittest.TestCase):
         client = FakeClient({"first": "1", "next1": "2", "next2": "1"})
         self.assertEqual(linked_ids(client, "first", lambda value: f"next{value}"), ["1", "2"])
 
+    def test_axis_type_accepts_labels_and_numeric_enums(self):
+        for value, expected in (("REAL", "REAL"), (1, "REAL"), ("1.0", "REAL"),
+                                ("virtual", "VIRTUAL"), ("2", "VIRTUAL"), (None, "")):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_axis_type(value), expected)
+
     def test_unloaded_safety_does_not_probe_groups(self):
         class ProbeClient(FakeClient):
             def get_optional(self, pv, as_string=True):
@@ -53,7 +59,7 @@ class IocTreeTests(unittest.TestCase):
             f"{p}:MCU-Cfg-AX3-NxtObjId": "-1",
             f"{p}:MCU-Cfg-AX3-Pfx": "DEV:",
             f"{p}:MCU-Cfg-AX3-Nam": "M1",
-            "DEV:M1-Type": "REAL",
+            "DEV:M1-Type": "1",
             f"{p}:MCU-Cfg-EC-FrstObjId": "7",
             f"{p}:m0s007-NxtObjId": "-1",
             f"{p}:m0s007-HWType": "EL7041",
@@ -73,6 +79,7 @@ class IocTreeTests(unittest.TestCase):
         result = discover_ioc(FakeClient(values), p, "MCU-Cfg-Host")
         self.assertEqual(result["ssh_host"], "c6025a")
         self.assertEqual(result["axes"][0]["motor"], "DEV:M1")
+        self.assertEqual(result["axes"][0]["axis_type"], "REAL")
         self.assertEqual(result["hardware"][0]["panel"], "EL70x1")
         self.assertEqual(result["plcs"][0]["name"], "Motion PLC")
         self.assertEqual(result["plugins"][0]["id"], "4")

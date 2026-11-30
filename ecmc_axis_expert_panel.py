@@ -67,7 +67,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
     def __init__(self, base, axis_id, demo=False, on_plot=None, actions=(), interface="native"):
         super().__init__()
         self.base,self.demo,self.on_plot = base,demo,on_plot
-        self._axis_trend_action=next((fn for caption,fn in actions if caption=="Trend & Tuning"),None)
+        self._axis_trend_action=next((fn for caption,fn in actions if caption in ("Trend & Tuning","Trend")),None)
         self._tuning_action=next((fn for caption,fn in actions if caption=="Tuning"),None)
         self._controller_action=next((fn for caption,fn in actions if caption=="Controller"),None)
         self._closed = False
@@ -189,7 +189,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.addWidget(self.body,1)
         buttons = QtWidgets.QHBoxLayout()
         for caption,action in actions:
-            if caption in ("Controller","Trend & Tuning","Tuning"):
+            if caption in ("Controller","Trend & Tuning","Trend","Tuning"):
                 continue
             b = QtWidgets.QPushButton(caption)
             b.clicked.connect(lambda checked=False, action=action: action())

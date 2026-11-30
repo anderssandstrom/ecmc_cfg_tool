@@ -27,6 +27,13 @@ def text_value(client, pv: str, optional=False) -> str:
         return ""
 
 
+def normalize_axis_type(value) -> str:
+    """Accept EPICS enum labels and numeric values from different CA clients."""
+    text = str(value if value is not None else "").strip().strip('"').upper()
+    labels = {"0": "BASE", "1": "REAL", "2": "VIRTUAL", "3": "TRAJECTORY", "4": "ENCODER"}
+    return labels.get(object_id(text), text)
+
+
 def read_pv_group(client, prefix: str, rows: list[tuple[str, str]]) -> list[dict]:
     values = []
     for label, suffix in rows:
@@ -157,7 +164,7 @@ def discover_ioc(client, prefix: str, ssh_host_pv: str = "") -> dict:
         axis_prefix = text_value(client, join_pv(prefix, f"MCU-Cfg-AX{item_id}-Pfx"))
         name = text_value(client, join_pv(prefix, f"MCU-Cfg-AX{item_id}-Nam"))
         motor = combine_motor_record(axis_prefix, name) if name else axis_prefix.rstrip(":")
-        axis_type = text_value(client, f"{motor}-Type") if motor else ""
+        axis_type = normalize_axis_type(text_value(client, f"{motor}-Type")) if motor else ""
         snapshot["axes"].append(
             {"id": item_id, "name": name or f"Axis {item_id}", "motor": motor, "axis_type": axis_type}
         )

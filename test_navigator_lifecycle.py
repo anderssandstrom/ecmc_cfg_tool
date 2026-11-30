@@ -63,6 +63,18 @@ class NavigatorLifecycleTest(unittest.TestCase):
         self.assertNotIn(panel, self.nav._embedded_tools)
         self.assertTrue(self.nav.tabs.currentWidget().property("placeholder"))
 
+    def test_axis_tuning_tabs_are_only_shown_for_real_axes(self):
+        for axis, value, expected in zip(
+            self.nav._snapshot["axes"], ("1", "2"), (["Trend", "Tuning", "Excitation"], ["Trend"])
+        ):
+            with self.subTest(axis_type=value):
+                self.nav._open_native_axis_expert(dict(axis, axis_type=value))
+                panel = self.nav.tabs.currentWidget()
+                self.assertEqual(panel._tuning_action is not None, value == "1")
+                panel._trend_position()
+                window = self.nav._hardware_trends[-1]
+                self.assertEqual([window._pages.tabText(i) for i in range(window._pages.count())], expected)
+
     def test_config_reuse_and_shutdown(self):
         axis = self.nav._snapshot["axes"][0]
         self.nav._open_axis_config(axis)

@@ -31,7 +31,7 @@ from ecmc_daq_qt import DaqWindow
 from ecmc_plot_widgets import SeriesPlotWidget
 from ecmc_acquisition import bounded_series, append_sample
 from ecmc_rtlog_qt import RtLogWindow
-from ecmc_ioc_tree import demo_ioc, discover_ioc
+from ecmc_ioc_tree import demo_ioc, discover_ioc, normalize_axis_type
 from ecmc_sdo_qt import SdoBrowserWindow
 from ecmc_ethercat_qt import EthercatToolWindow
 
@@ -860,7 +860,8 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._menu_action(menu,"Motion App",lambda:self._open_motion(data))
             self._menu_action(menu,"Axis Configuration",lambda:self._open_axis_config(data))
             self._menu_action(menu,"Controller",lambda:self._open_controller(data))
-            self._menu_action(menu,"Tuning",lambda:self._open_axis_trend(data,expanded=True))
+            if normalize_axis_type(data.get("axis_type")) == "REAL":
+                self._menu_action(menu,"Tuning",lambda:self._open_axis_trend(data,expanded=True))
             self._menu_action(menu,"ISO230",lambda:self._open_iso230(data))
             self._menu_action(menu,"DAQ / FFT",lambda:self._open_daq(axis_diagnostic_pvs(data.get("motor"),"controller"),title=f"DAQ Axis {data.get('id','')}"))
             self._menu_action(menu,"Axis Hardware Overview",lambda:self._open_axis_hardware(data))
@@ -1484,9 +1485,11 @@ class IocNavigator(QtWidgets.QMainWindow):
                 panel.interface.setCurrentIndex(1 if interface == "motor" else 0)
                 self.tabs.setCurrentIndex(index)
                 return
+        is_real = normalize_axis_type(data.get("axis_type")) == "REAL"
         actions = [("Hardware",lambda: self._open_axis_hardware(data,prefix=prefix,master=master)),
-                   ("Trend & Tuning",lambda: self._open_axis_trend(data,prefix=prefix)),
-                   ("Tuning",lambda: self._open_axis_trend(data,prefix=prefix,expanded=True))]
+                   ("Trend & Tuning" if is_real else "Trend",lambda: self._open_axis_trend(data,prefix=prefix))]
+        if is_real:
+            actions.append(("Tuning",lambda: self._open_axis_trend(data,prefix=prefix,expanded=True)))
         if not self._demo:
             actions.extend([("Controller",lambda: self._open_controller(data,prefix=prefix)),
                             ("Axis config",lambda: self._open_axis_config(data,prefix=prefix))])
@@ -1642,6 +1645,10 @@ class IocNavigator(QtWidgets.QMainWindow):
         if not base or not axis_id.isdecimal():
             self.statusBar().showMessage("Axis identity unavailable", 5000)
             return
+        is_real = normalize_axis_type(data.get("axis_type")) == "REAL"
+        if expanded and not is_real:
+            self.statusBar().showMessage("Tuning requires a real axis", 5000)
+            return
         key = (prefix, base, axis_id, self._demo)
         for window in getattr(self, "_hardware_trends", []):
             if not window._closed and window._axis_key == key:
@@ -1660,8 +1667,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         if window._fast_capture is not None:
             window._fast_capture.set_axis(prefix, int(axis_id))
             self._update_fast_sources(window)
-        if str(data.get("axis_type", "")).upper() != "REAL" and not self._demo:
-            self.statusBar().showMessage("Tuning requires a real axis", 5000)
+        if not is_real:
             return
         try:
             client = None if self._demo else EpicsClient(timeout=max(self.timeout, 2.0))
