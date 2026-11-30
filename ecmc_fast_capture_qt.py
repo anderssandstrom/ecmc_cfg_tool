@@ -1,16 +1,18 @@
 """Finite capture panel; all network operations run outside the GUI thread."""
 from threading import Event
-from qt_compat import QtCore, QtWidgets
-from ecmc_fast_sampler import FastSampler
+from qt_compat import QtCore, QtGui, QtWidgets
+from ecmc_fast_sampler import FastSampler, InvalidSamplerSource
 from ecmc_epics import EpicsClient
 from ecmc_tuning_qt import Trend
 from ecmc_acquisition import export_event_csv
 
 Signal = getattr(QtCore, 'Signal', None) or QtCore.pyqtSignal
+DEFAULT_AXIS_FIELDS = ("enc.actpos", "traj.setpos", "enc.actvel", "traj.setvel")
 
 class CaptureThread(QtCore.QThread):
     result=Signal(object)
     failure=Signal(str)
+    source_failure=Signal(str, str)
     def __init__(self,prefix,sources,samples,divisor,parent):
         super().__init__(parent)
         self.args=prefix,sources,samples,divisor
@@ -21,6 +23,8 @@ class CaptureThread(QtCore.QThread):
             client=FastSampler(EpicsClient(),prefix)
             if not client.available(): raise RuntimeError("Fast sampler unavailable on this IOC")
             self.result.emit(client.capture(sources,samples,divisor,self.cancel))
+        except InvalidSamplerSource as ex:
+            self.source_failure.emit(str(ex), ex.source)
         except Exception as ex: self.failure.emit(str(ex))
 
 class FastCapturePanel(QtWidgets.QWidget):
@@ -32,12 +36,36 @@ class FastCapturePanel(QtWidgets.QWidget):
         layout=QtWidgets.QVBoxLayout(self)
         form=QtWidgets.QFormLayout()
         self.prefix=QtWidgets.QLineEdit()
-        self.sources=QtWidgets.QPlainTextEdit("ax1.enc.actpos\nax1.traj.setpos\nax1.enc.actvel\nax1.traj.setvel")
+        self.sources=QtWidgets.QPlainTextEdit(self._default_sources(1))
         self.sources.setMaximumHeight(100)
+        self._source_axis = 1
+        self._discovery_prefix = ""
+        self._discovered_sources = ()
+        self.source_filter = QtWidgets.QLineEdit()
+        self.source_filter.setPlaceholderText("Search parameters")
+        self.source_filter.setAccessibleName("Filter capture sources")
+        self.source_filter.setClearButtonEnabled(True)
+        self.source_results = QtWidgets.QListWidget()
+        self.source_results.setAccessibleName("Matching capture sources")
+        self.source_results.setUniformItemSizes(True)
+        self.source_results.setMaximumHeight(4 * (self.source_results.fontMetrics().height() + 4))
+        self.source_results.setToolTip(
+            "Click a source to add it. EtherCAT suggestions come from ecmccfg "
+            "hardware definitions. Edit the entry or optional zero-based bit to match your IOC."
+        )
+        self._update_source_results()
+        self.prefix.textChanged.connect(self._update_source_results)
+        self.source_filter.textChanged.connect(self._update_source_results)
+        self.source_results.itemClicked.connect(self._add_source)
+        self.source_results.itemActivated.connect(self._add_source)
         self.samples=QtWidgets.QSpinBox(); self.samples.setRange(1,65536); self.samples.setValue(1000)
         self.divisor=QtWidgets.QSpinBox(); self.divisor.setRange(1,65536)
         form.addRow("IOC prefix",self.prefix)
         form.addRow("Native sources (one per line)",self.sources)
+        source_picker = QtWidgets.QVBoxLayout()
+        source_picker.addWidget(self.source_filter)
+        source_picker.addWidget(self.source_results)
+        form.addRow("Add source", source_picker)
         form.addRow("Samples/channel",self.samples)
         form.addRow("Cycle divisor",self.divisor)
         layout.addLayout(form)
@@ -51,11 +79,69 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.plot=Trend([]); self.plot.include_zero=False; self.plot.sample_hold=False
         layout.addWidget(self.plot,1)
         self.status=QtWidgets.QLabel("Finite synchronous capture — no motion commands")
+        self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.start.clicked.connect(self._start)
         self.stop.clicked.connect(self._stop)
         self.export.clicked.connect(self._export)
         self.analyze.clicked.connect(self._analyze)
+    @staticmethod
+    def _default_sources(axis_id):
+        return "\n".join(f"ax{axis_id}.{field}" for field in DEFAULT_AXIS_FIELDS)
+
+    def _update_source_results(self):
+        axis_id = self._source_axis
+        query = self.source_filter.text().casefold().split()
+        self.source_results.clear()
+        discovered = self._discovered_sources if self.prefix.text().strip().rstrip(":") == self._discovery_prefix else ()
+        examples = (
+            (f"ax{axis_id}.enc.actpos", "Encoder position"),
+            (f"ax{axis_id}.traj.setpos", "Position setpoint"),
+            (f"ax{axis_id}.enc.actvel", "Encoder velocity"),
+            (f"ax{axis_id}.traj.setvel", "Velocity setpoint"),
+            (f"ax{axis_id}.traj.targetpos", "Trajectory target"),
+            ("ec0.s2.status", "EtherCAT entry"),
+            ("ec0.s2.status.3", "EtherCAT entry bit"),
+            (f"plcs.ax{axis_id}.mon.lowsoftlim", "PLC monitor"),
+            ("plcs.plc1.static.value", "PLC static variable"),
+        )
+        seen = set()
+        for group, suffix in ((discovered, ""), (examples, " (example)")):
+            for source, label in group:
+                display = f"{source}  —  {label}{suffix}"
+                if source not in seen and all(term in display.casefold() for term in query):
+                    item = QtWidgets.QListWidgetItem(display)
+                    item.setData(QtCore.Qt.UserRole, source)
+                    self.source_results.addItem(item)
+                    seen.add(source)
+        if not seen:
+            item = QtWidgets.QListWidgetItem("No matching sources")
+            item.setFlags(QtCore.Qt.NoItemFlags)
+            self.source_results.addItem(item)
+
+    def set_discovered_sources(self, prefix, sources):
+        self._discovery_prefix = prefix.rstrip(":")
+        self._discovered_sources = tuple(sources)
+        self._update_source_results()
+
+    def _add_source(self, item):
+        source = item.data(QtCore.Qt.UserRole)
+        if not source:
+            return
+        existing = self.sources.toPlainText()
+        if source in {line.strip() for line in existing.splitlines()}:
+            return
+        if existing.strip():
+            self.sources.appendPlainText(source)
+        else:
+            self.sources.setPlainText(source)
+
+    def set_axis(self,prefix,axis_id):
+        self._source_axis = axis_id
+        self.prefix.setText(prefix)
+        self.sources.setPlainText(self._default_sources(axis_id))
+        self._update_source_results()
+
     def _start(self):
         if self.worker is not None: return
         prefix=self.prefix.text().strip()
@@ -65,12 +151,30 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.worker=CaptureThread(prefix,sources,self.samples.value(),self.divisor.value(),self)
         self.worker.result.connect(self._result)
         self.worker.failure.connect(self.status.setText)
+        self.worker.source_failure.connect(self._show_source_failure)
         self.worker.finished.connect(self._finished)
         self.start.setEnabled(False); self.stop.setEnabled(True)
         self.status.setText("Acquiring…")
         self.worker.start()
+
+    def _show_source_failure(self, message, source):
+        self.status.setText(message)
+        block = self.sources.document().firstBlock()
+        while block.isValid():
+            if block.text().strip() == source:
+                cursor = QtGui.QTextCursor(block)
+                cursor.select(QtGui.QTextCursor.LineUnderCursor)
+                self.sources.setTextCursor(cursor)
+                self.sources.ensureCursorVisible()
+                self.sources.setFocus()
+                return
+            block = block.next()
+
     def _stop(self):
-        if self.worker: self.worker.cancel.set()
+        if self.worker and not self.worker.cancel.is_set():
+            self.worker.cancel.set()
+            self.stop.setEnabled(False)
+            self.status.setText("Stopping…")
     def _finished(self):
         worker=self.worker; self.worker=None
         worker.deleteLater()

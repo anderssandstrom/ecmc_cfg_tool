@@ -27,6 +27,13 @@ class EpicsClientTests(unittest.TestCase):
         client.put("IOC:X", 1)
         client._epics.caput.assert_called_once_with("IOC:X", 1, wait=True, timeout=1.0)
 
+    def test_legacy_waveform_read_requests_capture_length(self):
+        client = self.client("epicsPV")
+        client._epicspv = Mock()
+        client._epicspv.return_value.getw.return_value = 1.25
+        self.assertEqual(client.get_numeric_waveform("IOC:Data1", count=1), [1.25])
+        client._epicspv.return_value.getw.assert_called_once_with(count=1, use_numpy=False)
+
     def test_invalid_pvs(self):
         client = self.client()
         for pv in ("", "-h", "IOC: X", "IOC:\nX"):

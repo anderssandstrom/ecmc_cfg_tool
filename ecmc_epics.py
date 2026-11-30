@@ -240,18 +240,18 @@ class EpicsClient:
             subprocess.run([self._caput_bin,"-w",str(self.timeout),"-a",pv,str(len(data)),*map(str,data)],
                            check=True,capture_output=True,timeout=self.timeout+2)
 
-    def get_numeric_waveform(self, pv):
+    def get_numeric_waveform(self, pv, *, count=None):
         pv=self._validate_pv(pv)
         if self.backend=="epicsPV":
-            values=self._epicspv(pv).getw()
+            values=self._epicspv(pv).getw(count=count,use_numpy=False)
         elif self.backend=="pyepics":
             channel=self._epics.get_pv(pv,timeout=self.timeout)
-            values=channel.get(use_monitor=False,timeout=self.timeout)
+            values=channel.get(count=count,as_numpy=False,use_monitor=False,timeout=self.timeout)
         else:
             proc=subprocess.run([self._caget_bin,"-t","-w",str(self.timeout),pv],
                                 check=True,capture_output=True,text=True,timeout=self.timeout+2)
-            count,*values=proc.stdout.split()
-            if int(count)!=len(values): raise RuntimeError("Invalid waveform length")
+            reported_count,*values=proc.stdout.split()
+            if int(reported_count)!=len(values): raise RuntimeError("Invalid waveform length: "+pv)
         if values is None: raise RuntimeError("Waveform read failed: "+pv)
         if isinstance(values,(int,float)): values=[values]
         return [float(v) for v in values]
@@ -278,7 +278,7 @@ class EpicsClient:
                 return None
         return None
 
-    def get(self, pv, as_string=True):
+    def get(self, pv, as_string=True, *, use_monitor=True):
         pv = self._validate_pv(pv)
         if self.backend == 'epicsPV':
             try:
@@ -289,18 +289,19 @@ class EpicsClient:
                 return str(val)
             except Exception as ex:
                 if self._fallback_if_backend_unavailable(ex):
-                    return self.get(pv, as_string=as_string)
+                    return self.get(pv, as_string=as_string, use_monitor=use_monitor)
                 raise
 
         if self.backend == 'pyepics':
             try:
-                val = self._epics.caget(pv, as_string=as_string, timeout=self.timeout)
+                val = self._epics.caget(pv, as_string=as_string, timeout=self.timeout,
+                                        use_monitor=use_monitor)
                 if val is None:
                     raise RuntimeError(f'caget failed for {pv}')
                 return str(val)
             except Exception as ex:
                 if self._fallback_if_backend_unavailable(ex):
-                    return self.get(pv, as_string=as_string)
+                    return self.get(pv, as_string=as_string, use_monitor=use_monitor)
                 raise
 
         # Prefer a clean value-only output to avoid PV/alarm text mixing

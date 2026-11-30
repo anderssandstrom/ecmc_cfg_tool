@@ -466,6 +466,8 @@ class IocNavigator(QtWidgets.QMainWindow):
             if snapshot.get("ssh_host") and not self._ssh_host:
                 self._ssh_host = snapshot["ssh_host"]
             self._populate(snapshot)
+            for window in getattr(self, "_hardware_trends", ()):
+                self._update_fast_sources(window)
 
         task.signals.finished.connect(done)
         self.thread_pool.start(task)
@@ -1655,6 +1657,9 @@ class IocNavigator(QtWidgets.QMainWindow):
         if window is None:
             return
         window._axis_key = key
+        if window._fast_capture is not None:
+            window._fast_capture.set_axis(prefix, int(axis_id))
+            self._update_fast_sources(window)
         if str(data.get("axis_type", "")).upper() != "REAL" and not self._demo:
             self.statusBar().showMessage("Tuning requires a real axis", 5000)
             return
@@ -1691,8 +1696,25 @@ class IocNavigator(QtWidgets.QMainWindow):
         windows.append(window)
         window.destroyed.connect(lambda *_: self._hardware_trends.remove(window)
                                  if window in self._hardware_trends else None)
+        if window._fast_capture is not None:
+            prefix = self._snapshot.get("prefix", "").rstrip(":")
+            if prefix and pvs[0].startswith(prefix + ":"):
+                window._fast_capture.prefix.setText(prefix)
+            self._update_fast_sources(window)
         window.show()
         return window
+
+    def _update_fast_sources(self, window):
+        from ecmc_fast_source_discovery import axis_sources, catalog_ethercat_sources
+
+        panel = window._fast_capture
+        snapshot = self._snapshot
+        prefix = snapshot.get("prefix", "").rstrip(":")
+        if panel is None or window._closed or not prefix or panel.prefix.text().strip().rstrip(":") != prefix:
+            return
+        sources = list(axis_sources(snapshot.get("axes", ())))
+        sources.extend(catalog_ethercat_sources(snapshot))
+        panel.set_discovered_sources(prefix, sources)
 
     def _open_snapshot_compare(self):
         from ecmc_snapshot_compare_panel import SnapshotCompare
