@@ -119,3 +119,27 @@ def watchable_indices(source, variables):
     code = re.sub(r"""//[^\n]*|\#[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", " ", source)
     locals_ = set(re.findall(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)", code))
     return {i for i, (_, name) in enumerate(variables) if name not in locals_}
+
+
+def fast_sampler_source(plc_index, scope, name):
+    """Map registered scalar names to the ECMC sampler's native resolver.
+
+    Do not guess paths for expression locals, special PLC variables or
+    unsupported metadata. The IOC validates the binding again on Start.
+    """
+    import re
+    if not isinstance(name, str):
+        return None
+    if scope == "Local" and re.fullmatch(r"static\.[A-Za-z_][\w.]*", name, re.ASCII):
+        index = str(plc_index)
+        if not re.fullmatch(r"[0-9]+", index):
+            return None
+        source = f"plcs.plc{int(index)}.{name}"
+    elif scope == "Global" and re.fullmatch(r"global\.[A-Za-z_][\w.]*", name, re.ASCII):
+        source = "plcs." + name
+    elif scope == "Global" and re.fullmatch(r"(?:ax[0-9]+|ec[0-9]+\.s[0-9]+)\.[A-Za-z_][\w.]*", name, re.ASCII):
+        # Resolve the registered PLC data interface, not a guessed axis PV.
+        source = "plcs." + name
+    else:
+        return None
+    return source if len(source) <= 96 else None
