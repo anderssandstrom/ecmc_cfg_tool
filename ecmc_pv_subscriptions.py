@@ -3,7 +3,8 @@
 Callbacks run on the CA thread: consumers must queue data, never touch Qt.
 No get/put methods are exposed; snapshots never perform network reads.
 """
-from threading import RLock
+from threading import RLock, Thread
+from queue import SimpleQueue
 import time
 
 
@@ -25,6 +26,8 @@ class SubscriptionPool:
         self.lock = RLock()
         self.entries = {}
         self.event_count = 0
+        self._cleanup_queue = SimpleQueue()
+        self._cleanup_worker = None
 
     def acquire(self, name, callback=None, connection_callback=None):
         name = str(name).strip()
@@ -109,10 +112,36 @@ class SubscriptionPool:
             del self.entries[name]
             pv = e['pv']
         if pv is not None:
+            if self.factory is not None:
+                self._dispose(pv)
+            else:
+                # Retire the lease immediately; never wait for CA in the GUI.
+                with self.lock:
+                    self._cleanup_queue.put(pv)
+                    if self._cleanup_worker is None:
+                        self._cleanup_worker = Thread(target=self._cleanup_loop,
+                            name='ecmc-ca-cleanup', daemon=True)
+                        self._cleanup_worker.start()
+
+    @staticmethod
+    def _dispose(pv):
+        try:
+            pv.clear_callbacks()
+        finally:
+            pv.disconnect()
+
+    def _cleanup_loop(self):
+        try:
+            import epics
+            epics.ca.use_initial_context()
+        except Exception:
+            pass
+        while True:
+            pv = self._cleanup_queue.get()
             try:
-                pv.clear_callbacks()
-            finally:
-                pv.disconnect()
+                self._dispose(pv)
+            except Exception:
+                pass
 
 
 shared_subscriptions = SubscriptionPool()
