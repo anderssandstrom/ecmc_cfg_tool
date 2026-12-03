@@ -1,5 +1,6 @@
 """Live RT sampler and legacy capture panel; network operations stay off Qt."""
 from threading import Event
+import math
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_fast_sampler import FastSampler, InvalidSamplerSource
 from ecmc_epics import EpicsClient
@@ -123,7 +124,57 @@ class FastCapturePanel(QtWidgets.QWidget):
         row.addStretch(1)
         layout.addLayout(row)
         self.plot=Trend([]); self.plot.include_zero=False; self.plot.sample_hold=False
-        layout.addWidget(self.plot,1)
+        self.plot.show_legend=False
+        self._curve_options={}
+        self._displayed={}
+        self._display_live=False
+        self._independent={}
+        self.independent=QtWidgets.QCheckBox("Independent axes")
+        self.independent.toggled.connect(self._redraw)
+        row.insertWidget(row.count()-1,self.independent)
+        reset=QtWidgets.QPushButton("Reset zoom")
+        reset.clicked.connect(self._reset_zoom)
+        row.insertWidget(row.count()-1,reset)
+        self._scale_controls={}
+        for side in ("Left","Right"):
+            widget=QtWidgets.QWidget()
+            scale=QtWidgets.QHBoxLayout(widget)
+            scale.setContentsMargins(0,0,0,0)
+            scale.addWidget(QtWidgets.QLabel(side+" Y-axis"))
+            mode=QtWidgets.QComboBox()
+            mode.addItems(["Auto","Include zero","Manual"])
+            scale.addWidget(mode)
+            lo,hi=QtWidgets.QLineEdit("0"),QtWidgets.QLineEdit("1")
+            apply=QtWidgets.QPushButton("Apply")
+            for caption,edit in (("Min",lo),("Max",hi)):
+                scale.addWidget(QtWidgets.QLabel(caption))
+                edit.setMaximumWidth(100)
+                scale.addWidget(edit)
+            scale.addWidget(apply); scale.addStretch()
+            self._scale_controls[side]=(widget,mode,lo,hi,apply)
+            mode.currentIndexChanged.connect(lambda _,side=side:self._scale(side,True))
+            apply.clicked.connect(lambda _,side=side:self._scale(side))
+            lo.returnPressed.connect(lambda side=side:self._scale(side))
+            hi.returnPressed.connect(lambda side=side:self._scale(side))
+            layout.addWidget(widget)
+            self._scale(side)
+        self._scale_controls["Right"][0].hide()
+        self.plot_area=QtWidgets.QScrollArea()
+        self.plot_area.setWidgetResizable(True)
+        root=QtWidgets.QWidget()
+        self._plots=QtWidgets.QVBoxLayout(root)
+        self._plots.setContentsMargins(0,0,0,0)
+        self._plots.addWidget(self.plot,1)
+        self.plot_area.setWidget(root)
+        layout.addWidget(self.plot_area,1)
+        self.curves=QtWidgets.QTableWidget(0,4)
+        self.curves.setHorizontalHeaderLabels(["Show / Source","Color","Value","Y-axis"])
+        self.curves.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
+        self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.curves.itemChanged.connect(self._visibility)
+        self.curves.cellDoubleClicked.connect(self._color)
+        layout.addWidget(self.curves)
+        self._refresh_curves()
         self.status=QtWidgets.QLabel("Ready — select sources and Start")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -216,7 +267,10 @@ class FastCapturePanel(QtWidgets.QWidget):
             self.status.setText("Enter the IOC prefix"); return
         sources=[s.strip() for s in self.sources.toPlainText().splitlines() if s.strip()]
         self.series={}
+        self._displayed={}
         self._clear_after=None
+        self._refresh_curves(sources)
+        self._redraw()
         self.freeze.setChecked(False)
         self.plot.frozen=None
         self.plot.reset_zoom()
@@ -271,16 +325,121 @@ class FastCapturePanel(QtWidgets.QWidget):
         count=max((len(rows) for rows in series.values()),default=0)
         self.export.setEnabled(count>0); self.analyze.setEnabled(count>0)
         if self.freeze.isChecked(): return
-        palette=("#287bc0","#d06d22","#26804b","#a64070","#7258bb")
-        self.plot.series=[(key,key,palette[i%len(palette)]) for i,key in enumerate(series)]
-        end=max((rows[-1][0] for rows in series.values() if rows),default=0)
-        self.plot.history=float(self.history.value()) if live else max(.001,end)
-        self.plot.frozen=(end,series)
-        if not live: self.plot.reset_zoom()
-        self.plot.update()
-        count=max((len(rows) for rows in series.values()),default=0)
+        self._displayed=series
+        self._display_live=live
+        if set(series)!=set(self._curve_options):
+            self._refresh_curves(series)
+        self._redraw()
+        if not live: self._reset_zoom()
         self.status.setText(f"{count} samples/channel · {len(series)} channels")
-        self.export.setEnabled(count>0); self.analyze.setEnabled(count>0)
+
+    def _refresh_curves(self,keys=()):
+        palette=("#287bc0","#d06d22","#26804b","#a64070","#7258bb")
+        self._curve_options={key:self._curve_options.get(key,[True,palette[i%len(palette)],"Right" if key.endswith(("actvel","setvel")) else "Left"]) for i,key in enumerate(dict.fromkeys(keys))}
+        self.curves.blockSignals(True)
+        self.curves.setRowCount(len(self._curve_options))
+        for i,(key,(visible,color,side)) in enumerate(self._curve_options.items()):
+            item=QtWidgets.QTableWidgetItem(key)
+            item.setFlags(item.flags()|QtCore.Qt.ItemIsUserCheckable)
+            item.setCheckState(QtCore.Qt.Checked if visible else QtCore.Qt.Unchecked)
+            self.curves.setItem(i,0,item)
+            item=QtWidgets.QTableWidgetItem(color)
+            item.setForeground(QtGui.QColor(color))
+            self.curves.setItem(i,1,item)
+            self.curves.setItem(i,2,QtWidgets.QTableWidgetItem("—"))
+            combo=QtWidgets.QComboBox()
+            combo.addItems(["Left","Right"])
+            combo.setCurrentText(side)
+            combo.currentTextChanged.connect(lambda value,key=key:self._axis(key,value))
+            self.curves.setCellWidget(i,3,combo)
+        self.curves.blockSignals(False)
+        self.curves.setFixedHeight(self.curves.horizontalHeader().height()+sum(self.curves.rowHeight(i) for i in range(min(5,self.curves.rowCount())))+8)
+
+    def _visibility(self,item):
+        if item.column()==0 and item.text() in self._curve_options:
+            self._curve_options[item.text()][0]=item.checkState()==QtCore.Qt.Checked
+            self._reset_zoom()
+            self._redraw()
+
+    def _axis(self,key,side):
+        self._curve_options[key][2]=side
+        self._reset_zoom()
+        self._redraw()
+
+    def _color(self,row,column):
+        if column!=1: return
+        key=self.curves.item(row,0).text()
+        color=QtWidgets.QColorDialog.getColor(QtGui.QColor(self._curve_options[key][1]),self)
+        if color.isValid():
+            self._curve_options[key][1]=color.name()
+            self._refresh_curves(self._curve_options)
+            self._redraw()
+
+    def _scale(self,side,initialize=False):
+        _,mode,lo,hi,apply=self._scale_controls[side]
+        manual=mode.currentIndex()==2
+        for widget in (lo,hi,apply): widget.setEnabled(manual)
+        limits=None
+        if manual:
+            if initialize:
+                values=[v for key,rows in self._displayed.items() if self._curve_options.get(key,[False,None,None])[0] and self._curve_options[key][2]==side for _,v in rows if v is not None and math.isfinite(v)]
+                if values:
+                    low,high=min(values),max(values)
+                    pad=(high-low)*.05 or max(abs(high)*1e-6,1e-9)
+                    lo.setText(format(low-pad,".12g")); hi.setText(format(high+pad,".12g"))
+            try:
+                limits=(float(lo.text()),float(hi.text()))
+                if not all(math.isfinite(x) for x in limits) or limits[0]>=limits[1] or not math.isfinite(limits[1]-limits[0]): raise ValueError()
+            except ValueError:
+                QtWidgets.QMessageBox.warning(self,"Invalid range","Enter finite Min < Max.")
+                return
+        if side=="Left":
+            self.plot.fixed_range=limits
+            self.plot.include_zero=mode.currentIndex()==1
+        else:
+            self.plot.right_fixed_range=limits
+            self.plot.right_include_zero=mode.currentIndex()==1
+        self.plot.reset_zoom()
+
+    def _reset_zoom(self):
+        self.plot.reset_zoom()
+        for plot in self._independent.values(): plot.reset_zoom()
+
+    def _redraw(self,*_):
+        series=self._displayed
+        visible=[(key,key,options[1]) for key,options in self._curve_options.items() if options[0]]
+        separate=self.independent.isChecked()
+        right={key for key,_,_ in visible if self._curve_options[key][2]=="Right"}
+        self.plot.series=visible
+        self.plot.right_keys=right
+        self.plot.dual_axis=bool(right) and not separate
+        self._scale_controls["Right"][0].setVisible(self.plot.dual_axis)
+        self._scale_controls["Left"][0].setEnabled(not separate)
+        self.plot.setVisible(not separate)
+        end=max((rows[-1][0] for rows in series.values() if rows),default=0)
+        history=float(self.history.value()) if self._display_live else max(.001,end)
+        self.plot.history=history
+        self.plot.frozen=(end,series)
+        self.plot.update()
+        desired={key:(key,label,color) for key,label,color in visible} if separate else {}
+        for key in list(self._independent):
+            if key not in desired:
+                plot=self._independent.pop(key)
+                self._plots.removeWidget(plot); plot.deleteLater()
+        for key,entry in desired.items():
+            if key not in self._independent:
+                self._independent[key]=Trend([entry])
+                self._plots.addWidget(self._independent[key])
+            plot=self._independent[key]
+            plot.series=[entry]; plot.include_zero=False
+            plot.history=history; plot.frozen=(end,{key:series.get(key,[])})
+            plot.update()
+        for i,key in enumerate(self._curve_options):
+            rows=series.get(key,[])
+            value=rows[-1][1] if rows else None
+            self.curves.item(i,2).setText("—" if value is None else format(value,".8g"))
+            self.curves.cellWidget(i,3).setEnabled(not separate)
+
     def _export(self):
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Export capture","fast_capture.csv","CSV (*.csv)")
         if path:
