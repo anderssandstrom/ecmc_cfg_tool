@@ -188,8 +188,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         self._embedded_tools = []
         self._build_ui(prefix, ssh_host, ssh_host_pv)
         protection_bar = self.addToolBar("Widget write protection")
-        self.widget_protection = QtWidgets.QCheckBox("Write protection (axis / hardware)")
-        self.widget_protection.setToolTip("Disable writes in native axis and hardware widgets. STOP and KILL remain available.")
+        self.widget_protection = QtWidgets.QCheckBox("Write protection (axis / hardware / PLC)")
+        self.widget_protection.setToolTip("Disable writes in native axis, hardware and PLC widgets. STOP and KILL remain available.")
         protection_bar.addWidget(self.widget_protection)
         self.widget_protection.toggled.connect(self._apply_widget_protection)
         self._ui_settings = None if demo or parent is not None else UiSettings('navigator')
@@ -1870,7 +1870,9 @@ class IocNavigator(QtWidgets.QMainWindow):
             diagnostics = pane
             pane = QtWidgets.QTabWidget()
             pane.addTab(diagnostics, "Existing PV diagnostics / trends")
-            pane.addTab(PlcBrowser(prefix, object_id, demo=self._demo, on_plot=self._open_hardware_trend, on_fast=self._open_plc_fast_capture), "Compiled source / variables")
+            browser = PlcBrowser(prefix, object_id, demo=self._demo, on_plot=self._open_hardware_trend, on_fast=self._open_plc_fast_capture)
+            pane.addTab(browser, "Compiled source / variables")
+            pane.set_write_protected = browser.set_write_protected
         pane._native_diagnostic_key=key
         self._add_tool_tab(pane,kind.replace("_"," ").title()+(" "+str(object_id) if object_id is not None else ""))
 
