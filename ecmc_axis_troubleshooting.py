@@ -161,7 +161,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             col=QtWidgets.QVBoxLayout(card)
             col.setContentsMargins(5,5,5,5)
             col.setSpacing(2)
-            alarm=AlarmSummary()
+            alarm=AlarmSummary(fixed_lines=3)
             col.addWidget(alarm)
             grid=QtWidgets.QGridLayout()
             grid.setSpacing(2)
@@ -251,8 +251,9 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             self.tweak_fields[base]=tweak
             feedback=QtWidgets.QLabel()
             feedback.setWordWrap(True)
+            feedback.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Fixed)
+            feedback.setFixedHeight(feedback.fontMetrics().lineSpacing()*2+4)
             col.addLayout(control)
-            col.addWidget(feedback)
             self.feedback[base]=feedback
             self.controls[base]=(target,speed,buttons)
             actions=QtWidgets.QHBoxLayout()
@@ -275,6 +276,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             col.addLayout(actions)
             col.addWidget(detail)
             detail.hide()
+            col.addWidget(feedback)
             col.addStretch()
             self._axis_widgets.append(card)
             row.addWidget(card,len(self._axis_widgets)-1,0,QtCore.Qt.AlignTop)
@@ -328,6 +330,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             return
         if base in self.feedback:
             self.feedback[base].clear()
+            self.feedback[base].setToolTip('')
         task.stop_command=stop
         self.pending.setdefault(base,set()).add(task)
         def done(error):
@@ -337,6 +340,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
                 if error:
                     if base in self.feedback:
                         self.feedback[base].setText(error)
+                        self.feedback[base].setToolTip(error)
                 elif type(task) is PositionTask:
                     self.drafts.get(base,set()).clear()
         task.signals.finished.connect(done)
