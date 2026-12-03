@@ -252,11 +252,17 @@ class BooleanStatus(SignalValue):
 
 class AlarmSummary(QtWidgets.QLabel):
     """Always-visible status text, independent of control permissions."""
-    def __init__(self):
+    def __init__(self, fixed_lines=None):
         super().__init__()
         self.setWordWrap(True)
         self.setTextFormat(QtCore.Qt.PlainText)
         self._summary = None
+        if fixed_lines is not None:
+            self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+            font = self.font()
+            font.setBold(True)
+            self.setFixedHeight(QtGui.QFontMetrics(font).lineSpacing()*fixed_lines+14)
+            self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         self.set_summary('unknown', 'Status unavailable')
 
     def set_summary(self, severity, text):
@@ -266,6 +272,7 @@ class AlarmSummary(QtWidgets.QLabel):
         color = {'fault':'#c43c3c','warning':'#b7791f','ok':'#26804b','unknown':'#78838e'}[severity]
         title = {'fault':'FAULT','warning':'WARNING','ok':'OK','unknown':'UNKNOWN'}[severity]
         self.setText(title + ' — ' + text)
+        self.setToolTip(title + ' — ' + text)
         self.setStyleSheet('QLabel { border: 1px solid '+color+'; border-left: 4px solid '+color+'; padding: 5px; font-weight: bold; }')
 
 
