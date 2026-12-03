@@ -4,7 +4,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices
+from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices, fast_sampler_source
 from ecmc_plc_demo import demo_program, demo_snapshot
 
 
@@ -20,10 +20,11 @@ class PlcHighlighter(QtGui.QSyntaxHighlighter):
 
 
 class PlcBrowser(QtWidgets.QWidget):
-    def __init__(self, prefix, index, demo=False, on_plot=None):
+    def __init__(self, prefix, index, demo=False, on_plot=None, on_fast=None):
         super().__init__()
         self.prefix, self.index, self.demo = prefix, index, demo
         self.on_plot = on_plot
+        self.on_fast = on_fast
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
         self.variables = []
@@ -75,6 +76,11 @@ class PlcBrowser(QtWidgets.QWidget):
         watch_actions.addWidget(QtWidgets.QLabel('Watch list'))
         watch_actions.addWidget(self.search, 1)
         watch_actions.addWidget(self.read_values)
+        if on_fast and not demo:
+            fast = QtWidgets.QPushButton('Fast capture watched…')
+            fast.setToolTip('Add registered variables in the watch list to RT Fast Capture')
+            fast.clicked.connect(lambda: self._fast_capture(sorted(self.watched), True))
+            watch_actions.addWidget(fast)
         layout.addLayout(watch_actions)
         self.table = QtWidgets.QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(('Scope', 'Registered variable', 'Snapshot value'))
@@ -178,6 +184,7 @@ class PlcBrowser(QtWidgets.QWidget):
             menu.addAction('Add to watch list', lambda: self._watch(index))
             menu.addAction('Highlight occurrences', lambda: self._highlight_variable(name))
             menu.addAction('Copy variable name', lambda: QtWidgets.QApplication.clipboard().setText(name))
+            self._fast_actions(menu, index)
         execute = getattr(menu, 'exec', None) or menu.exec_
         execute(self.source.viewport().mapToGlobal(pos))
 
@@ -364,6 +371,7 @@ class PlcBrowser(QtWidgets.QWidget):
         if self.on_plot and not self.demo:
             menu.addAction("Trend existing EPICS PV…", lambda: self._trend_pv(name, False))
             menu.addAction("Add existing EPICS PV to trend…", lambda: self._trend_pv(name, True))
+        self._fast_actions(menu, index)
         execute = getattr(menu, "exec", None) or menu.exec_
         execute(self.table.viewport().mapToGlobal(pos))
 
@@ -376,3 +384,30 @@ class PlcBrowser(QtWidgets.QWidget):
             "Full PV name for " + name + " (no PLC sampling):")
         if ok and re.fullmatch(r"[A-Za-z0-9_:.\\-]+", pv.strip()):
             self.on_plot([pv.strip()], add=add)
+
+
+    def _fast_source(self, index):
+        if index not in self.watchable or not 0 <= index < len(self.variables):
+            return None
+        scope, name = self.variables[index]
+        return fast_sampler_source(self.index, scope, name)
+
+    def _fast_actions(self, menu, index):
+        if self.demo or not self.on_fast or not self._fast_source(index):
+            return
+        menu.addSeparator()
+        menu.addAction("Open Fast Capture", lambda: self._fast_capture([index], False))
+        menu.addAction("Add to Fast Capture…", lambda: self._fast_capture([index], True))
+
+    def _fast_capture(self, indices, add):
+        if self.demo or not self.on_fast:
+            return
+        sources = list(dict.fromkeys(source for index in indices
+                                    if (source := self._fast_source(index))))
+        if not sources:
+            self.status.setText("No supported registered scalar variables selected")
+            return
+        if len(sources) > 32:
+            self.status.setText("Fast Capture supports at most 32 sources; reduce the watch list")
+            return
+        self.on_fast(self.prefix, sources, add=add)
