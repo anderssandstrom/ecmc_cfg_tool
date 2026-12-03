@@ -9,7 +9,8 @@ class FakeClient:
         self.responses = iter(responses)
         self.commands = []
 
-    def query(self, command):
+    def query(self, command, process=False):
+        assert not process
         self.commands.append(command)
         result = next(self.responses)
         if isinstance(result, Exception):
@@ -42,6 +43,32 @@ class TestPlcWriteOnce(unittest.TestCase):
                                10., command_client=client)
             self.assertEqual(sum(c.startswith("WritePLCVarOnce(")
                                  for c in client.commands), 1)
+
+    def test_long_command_transport(self):
+        from ecmc_command_client import LongCommandClient
+
+        class Transport:
+            def __init__(self):
+                self.writes = []
+                self.responses = iter(["7", "OK", "3"])
+
+            def put_char_waveform(self, pv, value):
+                self.writes.append((pv, value))
+
+            def get(self, pv, *, as_string, use_monitor):
+                assert pv == "TEST:MCU-CmdLong.AINP"
+                assert as_string and not use_monitor
+                return next(self.responses)
+
+        transport = Transport()
+        client = LongCommandClient.for_ioc(transport, "TEST")
+        name = "static.long_variable_name_for_testing"
+        self.assertEqual(write_plc_once("TEST", 3, "Local", name,
+                                       100000., command_client=client), 8)
+        self.assertEqual(transport.writes, [
+            ("TEST:MCU-CmdLong.BOUT", "GetPLCWriteToken()"),
+            ("TEST:MCU-CmdLong.BOUT", f"WritePLCVarOnce(3,{name},100000,8)"),
+            ("TEST:MCU-CmdLong.BOUT", "GetPLCWriteStatus(8)")])
 
     def test_invalid_value(self):
         client = FakeClient([])
