@@ -52,3 +52,24 @@ class CommandClient:
             if result is None:
                 raise RuntimeError("Command readback unavailable")
             return str(result).strip()
+
+class LongCommandClient(CommandClient):
+    """Dedicated Hybrid asyn record; a BOUT put processes exactly once."""
+
+    @classmethod
+    def for_ioc(cls, client, prefix):
+        return cls(client, _join_prefix_pv(prefix, "MCU-CmdLong.BOUT"),
+                   _join_prefix_pv(prefix, "MCU-CmdLong.AINP"))
+
+    def query(self, command, process=False):
+        if process:
+            raise ValueError("Long command records must not be reprocessed")
+        command = str(command)
+        if not command.strip() or "\0" in command or len(command.encode("ascii")) >= 512:
+            raise ValueError("Invalid or oversized long ASCII command")
+        with command_transaction(self.command_pv):
+            self.client.put_char_waveform(self.command_pv, command)
+            result = self.client.get(self.query_pv, as_string=True, use_monitor=False)
+            if result is None:
+                raise RuntimeError("Long command readback unavailable")
+            return str(result).strip()
