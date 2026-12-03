@@ -143,3 +143,44 @@ def fast_sampler_source(plc_index, scope, name):
     else:
         return None
     return source if len(source) <= 96 else None
+
+
+def writable_plc_name(scope, name):
+    import re
+    prefix = {"Local": "static", "Global": "global"}.get(scope)
+    return bool(prefix and isinstance(name, str) and len(name) <= 95
+                and re.fullmatch(prefix + r"\.[A-Za-z_][A-Za-z0-9_.]*", name))
+
+
+def write_plc_once(prefix, index, scope, name, value, timeout=3.0, command_client=None):
+    """Submit once; never retry a write after ambiguous transport failure."""
+    import math
+    from ecmc_command_client import CommandClient, command_transaction
+    from ecmc_epics import EpicsClient
+    if not writable_plc_name(scope, name) or not math.isfinite(value):
+        raise ValueError("Invalid PLC scalar or value")
+    index = int(index)
+    if index < 0:
+        raise ValueError("Invalid PLC index")
+    client = command_client or CommandClient.for_ioc(EpicsClient(timeout=timeout), prefix)
+    with command_transaction(client.command_pv):
+        token = int(client.query("GetPLCWriteToken()")) + 1
+        if not 0 < token <= 2147483647:
+            raise RuntimeError("PLC write token exhausted")
+        try:
+            response = client.query(f"WritePLCVarOnce({index},{name},{value:.17g},{token})")
+            if response != "OK":
+                raise RuntimeError("Write not confirmed: " + response)
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                state = int(client.query(f"GetPLCWriteStatus({token})"))
+                if state == 3:
+                    return token
+                if state == 4:
+                    raise RuntimeError("Request cancelled by IOC")
+                if state == 0:
+                    raise RuntimeError("Request status unavailable or replaced")
+                time.sleep(.05)
+            raise RuntimeError("Acknowledgement timed out")
+        except Exception as exc:
+            raise RuntimeError(f"{exc}; verify the PLC value before any further write (no retry)") from exc
