@@ -85,7 +85,13 @@ class ThreadTrendWindow(QtWidgets.QMainWindow):
         self.history_s = float(history_s)
         self._start = time.monotonic()
         self._samples = bounded_series(self.pvs, 100000)
-        self._client = EpicsClient(timeout=max(self.timeout, 0.5))
+        from ecmc_pv_subscriptions import shared_subscriptions
+        self._trend_monitors = {}
+        for pv in self.pvs:
+            try:
+                self._trend_monitors[pv] = shared_subscriptions.acquire(pv)
+            except Exception:
+                pass
 
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
@@ -119,8 +125,12 @@ class ThreadTrendWindow(QtWidgets.QMainWindow):
         errors = []
         for pv in self.pvs:
             try:
-                raw = self._client.get(pv, as_string=True)
-                value = float(str(raw).strip().strip('"'))
+                monitor = self._trend_monitors.get(pv)
+                cached = monitor.snapshot() if monitor is not None else {}
+                if not cached.get('connected') or cached.get('value') is None:
+                    errors.append(f'{pv}: disconnected')
+                    continue
+                value = float(cached['value'])
             except Exception as ex:
                 errors.append(f"{pv}: {ex}")
                 continue
@@ -134,6 +144,9 @@ class ThreadTrendWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        for monitor in self._trend_monitors.values():
+            monitor.close()
+        self._trend_monitors.clear()
         super().closeEvent(event)
 
 
