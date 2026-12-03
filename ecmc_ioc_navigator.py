@@ -1723,6 +1723,55 @@ class IocNavigator(QtWidgets.QMainWindow):
         window.show()
         return window
 
+    def _open_plc_fast_capture(self, prefix, sources, add=False):
+        """Stage sources without starting acquisition or changing an active sampler."""
+        if self._closing or self._demo:
+            return
+        from ecmc_hardware_trend import HardwareTrendWindow
+        prefix = prefix.strip().rstrip(":")
+        sources = list(dict.fromkeys(sources))
+        if not prefix or not sources or len(sources) > 32:
+            return
+        windows = [w for w in getattr(self, "_hardware_trends", []) if not w._closed]
+        self._hardware_trends = windows
+        candidates = [w for w in windows if w._fast_capture is not None
+                      and w._fast_capture.prefix.text().strip().rstrip(":") == prefix]
+        if any(w._fast_capture.worker is not None for w in candidates):
+            self.statusBar().showMessage("Stop active Fast Capture on this IOC before changing sources", 6000)
+            return
+        window = None
+        if add and candidates:
+            labels = [f"{i+1}: {w.windowTitle()}" for i,w in enumerate(candidates)]
+            labels.append("New Fast Capture window")
+            choice, ok = QtWidgets.QInputDialog.getItem(self, "Add PLC variables",
+                "Fast Capture window", labels, 0, False)
+            if not ok:
+                return
+            if choice != labels[-1]:
+                window = candidates[labels.index(choice)]
+        if window is None:
+            window = HardwareTrendWindow([], parent=self)
+            window.setWindowTitle("Fast Capture — " + prefix)
+            windows.append(window)
+            window.destroyed.connect(lambda *_: self._hardware_trends.remove(window)
+                                     if window in self._hardware_trends else None)
+            window._fast_capture.prefix.setText(prefix)
+            existing = []
+        else:
+            existing = [line.strip() for line in window._fast_capture.sources.toPlainText().splitlines() if line.strip()]
+        panel = window._fast_capture
+        combined = list(dict.fromkeys(existing + sources))
+        if len(combined) > 32:
+            self.statusBar().showMessage("Fast Capture supports at most 32 sources", 6000)
+            return
+        panel.sources.setPlainText("\n".join(combined))
+        panel.mode.setCurrentIndex(0)
+        self._update_fast_sources(window)
+        window._pages.setCurrentWidget(panel)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
     def _update_fast_sources(self, window):
         from ecmc_fast_source_discovery import axis_sources, catalog_ethercat_sources
 
@@ -1821,7 +1870,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             diagnostics = pane
             pane = QtWidgets.QTabWidget()
             pane.addTab(diagnostics, "Existing PV diagnostics / trends")
-            pane.addTab(PlcBrowser(prefix, object_id, demo=self._demo, on_plot=self._open_hardware_trend), "Compiled source / variables")
+            pane.addTab(PlcBrowser(prefix, object_id, demo=self._demo, on_plot=self._open_hardware_trend, on_fast=self._open_plc_fast_capture), "Compiled source / variables")
         pane._native_diagnostic_key=key
         self._add_tool_tab(pane,kind.replace("_"," ").title()+(" "+str(object_id) if object_id is not None else ""))
 
