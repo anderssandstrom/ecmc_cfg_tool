@@ -4,7 +4,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices, fast_sampler_source
+from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices, fast_sampler_source, writable_plc_name, write_plc_once
 from ecmc_plc_demo import demo_program, demo_snapshot
 
 
@@ -27,6 +27,8 @@ class PlcBrowser(QtWidgets.QWidget):
         self.on_fast = on_fast
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
+        self._write_index = None
+        self._write_protected = True
         self.variables = []
         self.watchable = set()
         self.values = {}
@@ -185,6 +187,7 @@ class PlcBrowser(QtWidgets.QWidget):
             menu.addAction('Highlight occurrences', lambda: self._highlight_variable(name))
             menu.addAction('Copy variable name', lambda: QtWidgets.QApplication.clipboard().setText(name))
             self._fast_actions(menu, index)
+            self._write_action(menu, index)
         execute = getattr(menu, 'exec', None) or menu.exec_
         execute(self.source.viewport().mapToGlobal(pos))
 
@@ -257,7 +260,10 @@ class PlcBrowser(QtWidgets.QWidget):
         if not self.future.done():
             return
         try:
-            if self._fetching_values:
+            if self._write_index is not None:
+                token = self.future.result()
+                self.status.setText(f'Write applied (request {token}); refresh snapshot to read current value.')
+            elif self._fetching_values:
                 self.values.update({i:v for i,v in self.future.result().items() if i in self.watchable})
                 self.page_times[self.active_page] = time.monotonic()
                 self._filter()
@@ -274,6 +280,7 @@ class PlcBrowser(QtWidgets.QWidget):
             self.status.setText(str(ex))
         finally:
             self.future = None
+            self._write_index = None
             self._fetching_values = False
             self.active_page = None
             self.refresh.setEnabled(not self.pending_pages)
@@ -372,8 +379,68 @@ class PlcBrowser(QtWidgets.QWidget):
             menu.addAction("Trend existing EPICS PV…", lambda: self._trend_pv(name, False))
             menu.addAction("Add existing EPICS PV to trend…", lambda: self._trend_pv(name, True))
         self._fast_actions(menu, index)
+        self._write_action(menu, index)
         execute = getattr(menu, "exec", None) or menu.exec_
         execute(self.table.viewport().mapToGlobal(pos))
+
+    def set_write_protected(self, protected):
+        self._write_protected = bool(protected)
+
+    def _can_write(self, index):
+        return (not self.demo and not self._write_protected
+                and self.future is None and index in self.watchable
+                and 0 <= index < len(self.variables)
+                and writable_plc_name(*self.variables[index]))
+
+    def _write_action(self, menu, index):
+        if self.demo or index not in self.watchable or not 0 <= index < len(self.variables):
+            return
+        if not writable_plc_name(*self.variables[index]):
+            return
+        action = menu.addAction("Write value once…", lambda: self._write_once(index))
+        action.setEnabled(self._can_write(index))
+
+    def _write_once(self, index):
+        import math
+        if not self._can_write(index):
+            return
+        scope, name = self.variables[index]
+        old = self.values.get(index)
+        snapshot = "unavailable" if old is None else format(old, ".12g")
+        text, ok = QtWidgets.QInputDialog.getText(
+            self, "Write PLC value once",
+            f"{self.prefix} / PLC {self.index} / {scope}: {name}\n"
+            f"Last snapshot: {snapshot}\nNew numeric value:")
+        if not ok:
+            return
+        try:
+            value = float(text)
+            if not math.isfinite(value):
+                raise ValueError()
+        except ValueError:
+            QtWidgets.QMessageBox.warning(self, "Invalid value", "Enter a finite number.")
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, "Confirm one-shot PLC write",
+            f"Write {value:.17g} to {self.prefix} / PLC {self.index} / {name}?\n\n"
+            "This can affect machine behavior. The PLC may overwrite the value "
+            "on its next execution. The IOC must explicitly allow online writes.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes or not self._can_write(index):
+            return
+        self.hover_timer.stop()
+        self.pending_pages.clear()
+        self.values.pop(index, None)
+        self.page_times.pop(index//32, None)
+        self._filter()
+        self._write_index = index
+        self.refresh.setEnabled(False)
+        self.read_values.setEnabled(False)
+        self.status.setText("Submitting one-shot write; awaiting RT acknowledgement…")
+        self.future = self.executor.submit(write_plc_once, self.prefix, self.index,
+                                           scope, name, value)
+        self.timer.start()
 
     def _remove_watch(self, index):
         self.watched.discard(index)
