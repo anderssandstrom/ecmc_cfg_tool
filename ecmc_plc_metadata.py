@@ -155,23 +155,22 @@ def writable_plc_name(scope, name):
 def write_plc_once(prefix, index, scope, name, value, timeout=3.0, command_client=None):
     """Submit once; never retry a write after ambiguous transport failure."""
     import math
-    from ecmc_command_client import CommandClient, command_transaction
+    from ecmc_command_client import LongCommandClient, command_transaction
     from ecmc_epics import EpicsClient
     if not writable_plc_name(scope, name) or not math.isfinite(value):
         raise ValueError("Invalid PLC scalar or value")
     index = int(index)
     if index < 0:
         raise ValueError("Invalid PLC index")
-    client = command_client or CommandClient.for_ioc(EpicsClient(timeout=timeout), prefix)
+    client = command_client or LongCommandClient.for_ioc(EpicsClient(timeout=timeout), prefix)
     with command_transaction(client.command_pv):
         token = int(client.query("GetPLCWriteToken()")) + 1
         if not 0 < token <= 2147483647:
             raise RuntimeError("PLC write token exhausted")
         try:
             response = client.query(f"WritePLCVarOnce({index},{name},{value:.17g},{token})", process=False)
-            # AOUT processes the asyn record. Never trigger PROC again for a write.
-            # The token-specific RT status is authoritative, not the immediate readback.
-            if response.startswith("Error:") and response != "Error: 132877":
+            # BOUT processes the dedicated record once; never retry a rejected write.
+            if response != "OK":
                 raise RuntimeError("Write not confirmed: " + response)
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
