@@ -168,8 +168,10 @@ def write_plc_once(prefix, index, scope, name, value, timeout=3.0, command_clien
         if not 0 < token <= 2147483647:
             raise RuntimeError("PLC write token exhausted")
         try:
-            response = client.query(f"WritePLCVarOnce({index},{name},{value:.17g},{token})")
-            if response != "OK":
+            response = client.query(f"WritePLCVarOnce({index},{name},{value:.17g},{token})", process=False)
+            # AOUT processes the asyn record. Never trigger PROC again for a write.
+            # The token-specific RT status is authoritative, not the immediate readback.
+            if response.startswith("Error:") and response != "Error: 132877":
                 raise RuntimeError("Write not confirmed: " + response)
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
