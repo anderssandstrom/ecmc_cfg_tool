@@ -4,6 +4,7 @@ from ecmc_compact_layout import column_count, visible_width, BoundedTabWidget
 from threading import Lock
 from qt_compat import QtCore, QtWidgets
 from ecmc_epics import EpicsClient
+from ecmc_asyn_group import AsynGroupLabel
 from ecmc_hardware_catalog import hardware_pvs, hardware_writable_pvs, hardware_views, hardware_commands
 from ecmc_hardware_options import variant, read_options, allowed_signal, demo_options, overview_signal, option_pages, option_tab
 from ecmc_hardware_write import WriteTask, EnumTask
@@ -167,6 +168,9 @@ class HardwarePanel(QtWidgets.QWidget):
         status_row.setSpacing(6)
         status_row.addWidget(self.axis_links,0)
         status_row.addWidget(self.status,1)
+        self.asyn_group = AsynGroupLabel(self)
+        self.asyn_group.setVisible(not self.demo)
+        status_row.addWidget(self.asyn_group)
         self.status.setWordWrap(True)
         layout.addLayout(status_row)
         self.table = QtWidgets.QTableWidget(0, 4)
@@ -229,6 +233,8 @@ class HardwarePanel(QtWidgets.QWidget):
         slave = self.selector.currentData()
         if not slave:
             return
+        if not self.demo:
+            self.asyn_group.request(self.prefix, f"ec{slave.get('master', self.master)}.s{slave['id']}")
         self._axis_link_generation+=1
         self._identity_cache.clear()
         self._monitor_link_cache.clear()
