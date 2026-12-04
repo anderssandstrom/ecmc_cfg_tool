@@ -43,7 +43,9 @@ def read_options(base,key,channels,timeout,epics_module=None):
     try:
         # Missing metadata is normal on older IOCs and in some simulations.
         # Probe quietly rather than calling caget(), which prints connection errors.
-        channel = epics_module.get_pv(base+'HWOptions
+        channel = epics_module.get_pv(base+'HWOptions.VAL'+chr(36), connect=False, timeout=timeout)
+        raw = (channel.get(as_string=False, timeout=timeout, use_monitor=False)
+               if channel.wait_for_connection(timeout=timeout) else None)
         opts = parse_options(raw,key,channels)
         if opts:
             return opts,'HWOptions'
