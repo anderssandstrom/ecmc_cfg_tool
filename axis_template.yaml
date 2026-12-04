@@ -1,4 +1,5 @@
 axis:
+  asynGroup: -1                                      # Startup publication group, -1 = automatic; read-only online
   # id: block                                          # Axis id
   # type: block                                        # this is for future selection of axis type
   # mode: block                                        # readonly supported mode, CSV=0 and CSP=1, CSP_PC=2 (only readback)
