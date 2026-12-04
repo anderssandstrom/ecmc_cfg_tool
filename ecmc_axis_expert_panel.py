@@ -137,7 +137,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.arm = QtWidgets.QCheckBox("Enable writes")
         self._write_protected = False
         self.arm.setChecked(True)
-        self.arm.setToolTip("Enable writes explicitly after STOP or KILL. Navigator write protection overrides this control.")
+        self.arm.setToolTip("Enable or disable local writes. STOP and KILL do not change this setting. Navigator write protection overrides this control.")
         self.arm.toggled.connect(self._update_controls)
         self.arm.toggled.connect(lambda on: None if on else self._release_jog())
         controls.addWidget(self.arm)
@@ -1066,7 +1066,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for model in self._demo_motion.values(): model.stop()
         if self._position_task is not None:
             self._position_task.cancelled.set()
-        self.arm.setChecked(False)
+        self._update_controls()
 
     def _kill_motion(self):
         self.cancel_pending_motion()
@@ -1095,7 +1095,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for model in self._demo_motion.values(): model.stop()
         if self._position_task is not None:
             self._position_task.cancelled.set()
-        self.arm.setChecked(False)
         self._write("-StpCmd" if self.interface.currentData()=="native" else ".STOP",(1,),stop=True)
 
     def _write(self,suffix,values,stop=False,enum=False):
