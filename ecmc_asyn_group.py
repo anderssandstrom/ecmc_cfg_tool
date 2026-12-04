@@ -2,18 +2,13 @@
 import re
 from qt_compat import QtCore, QtWidgets
 from ecmc_epics import EpicsClient
-from ecmc_command_client import CommandClient
 
 
-def read_asyn_group(prefix, object_name, timeout=1.0, client=None):
-    if not re.fullmatch(r"(?:ax[0-9]+|ec[0-9]+\.s[0-9]+)", object_name):
-        raise ValueError("Invalid ECMC object")
-    command = "GetAsynGroup(" + object_name + ")"
-    if len(command) > 39:
-        raise ValueError("Object command exceeds legacy transport")
+def read_asyn_group(base, timeout=1.0, client=None):
+    """Read a static metadata PV, never send an ASCII command."""
     try:
-        client = client or CommandClient.for_ioc(EpicsClient(timeout=timeout), prefix)
-        result = client.query(command)
+        client = client or EpicsClient(timeout=timeout)
+        result = client.get_optional(base + "AsynGroup", as_string=True)
         if not re.fullmatch(r"-?[0-9]+", str(result).strip()):
             return None
         value = int(result)
@@ -32,14 +27,14 @@ class GroupSignals(QtCore.QObject):
 
 
 class GroupTask(QtCore.QRunnable):
-    def __init__(self, prefix, object_name, generation):
+    def __init__(self, base, generation):
         super().__init__()
-        self.prefix, self.object_name, self.generation = prefix, object_name, generation
+        self.base, self.generation = base, generation
         self.signals = GroupSignals()
 
     def run(self):
         try:
-            result = read_asyn_group(self.prefix, self.object_name)
+            result = read_asyn_group(self.base)
         except Exception:
             result = None
         self.signals.finished.emit((self.generation, result))
@@ -51,10 +46,10 @@ class AsynGroupLabel(QtWidgets.QLabel):
         self._generation = 0
         self.setToolTip("Configured startup publication group; automatic means independently balanced. Unavailable on older IOCs or on communication failure.")
 
-    def request(self, prefix, object_name):
+    def request(self, base):
         self._generation += 1
         self.setText("Asyn group: …")
-        task = GroupTask(prefix, object_name, self._generation)
+        task = GroupTask(base, self._generation)
         task.signals.finished.connect(self._finished)
         QtCore.QThreadPool.globalInstance().start(task)
 
