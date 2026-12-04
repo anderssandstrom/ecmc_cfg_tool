@@ -33,6 +33,30 @@ class NativePanelTests(unittest.TestCase):
             panel.close()
             panel.deleteLater()
             self.app.processEvents()
+    def test_stop_kill_preserve_write_setting(self):
+        panel=AxisExpertPanel("DEMO:X",1,demo=True)
+        try:
+            panel.show()
+            self.app.processEvents()
+            for interface in (0,1):
+                panel.interface.setCurrentIndex(interface)
+                self.app.processEvents()
+                for checked in (True,False):
+                    panel.arm.setChecked(checked)
+                    for action in (panel._stop_motion,panel._kill_motion,panel.cancel_pending_motion):
+                        action()
+                        self.assertEqual(panel.arm.isChecked(),checked)
+                panel.set_write_protected(True)
+                panel._stop_motion()
+                panel._kill_motion()
+                self.assertFalse(panel.arm.isChecked())
+                panel.set_write_protected(False)
+                self.assertTrue(panel.arm.isChecked())
+        finally:
+            panel.close()
+            panel.deleteLater()
+            self.app.processEvents()
+
     def test_diagnostics(self):
         for kind,obj in (("plugin",0),("state_machine",0),("safety_plugin",0),("thread",None)):
             panel=NativeDiagnosticPanel("DEMO",kind,obj,demo=True)
