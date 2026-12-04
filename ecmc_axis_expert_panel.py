@@ -113,7 +113,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         header.addWidget(title,1)
         self.asyn_group = AsynGroupLabel(self)
         header.addWidget(self.asyn_group)
-        self._asyn_group_target = (ioc_prefix, f"ax{axis_id}") if ioc_prefix and not demo else None
+        self._asyn_group_target = (base + "-",) if not demo else None
         self._asyn_group_requested = False
         self.asyn_group.setVisible(self._asyn_group_target is not None)
         self.interface = QtWidgets.QComboBox()
