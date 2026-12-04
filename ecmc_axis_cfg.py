@@ -20,6 +20,7 @@ from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_settings import UiSettings
 from ecmc_widgets import reset_combo
 from ecmc_command_client import CommandClient, command_transaction
+from ecmc_asyn_group import read_asyn_group
 
 from ecmc_epics import EpicsClient, _join_prefix_pv, _proc_pv_for_readback
 from ecmc_formatting import compact_float_text
@@ -73,7 +74,13 @@ class BulkReadTask:
                 if self.cancelled.is_set():
                     break
                 try:
-                    value = client.query(command)
+                    if command.startswith("PV:"):
+                        value = read_asyn_group(command[3:], client=epics)
+                        if value is None:
+                            raise RuntimeError("Asyn group unavailable")
+                        value = str(value)
+                    else:
+                        value = client.query(command)
                     ok = not query_value_indicates_error(value)
                     message = ("QRY <- " if ok else "QRY ERROR <- ") + self.query_pv + ": " + value
                 except Exception as ex:
@@ -1628,7 +1635,7 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
         copy_one_btn.clicked.connect(lambda _=False, se=set_edit, re=read_edit: se.setText(re.text()))
         poll_checkbox = QtWidgets.QCheckBox("2Hz")
         poll_checkbox.setToolTip("Poll this row every 500 ms while visible")
-        if not (matched and not blocked and pair and pair.get("get")):
+        if node.path == "axis.asynGroup" or not (matched and not blocked and pair and pair.get("get")):
             poll_checkbox.setEnabled(False)
             poll_checkbox.setChecked(False)
             poll_checkbox.setToolTip("No getter available for polling")
@@ -2467,6 +2474,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
             row["status"].setText("virtual axis")
             row["read_edit"].setText("Blocked for virtual axis")
             return None
+        if row.get("path") == "axis.asynGroup" and not self.demo:
+            base = self._resolve_motor_record_name(self._axis_id())
+            value = read_asyn_group(base + "-", client=self.client) if base else None
+            return self._apply_read_result(row, value is not None,
+                f"PV <- {base}-AsynGrpId: {value}" if value is not None else "Asyn group unavailable")
         cmd = fill_axis_command(pair["get"], self._axis_id(), "")
         ok, msg = self.read_raw_command(cmd, quiet=quiet)
         return self._apply_read_result(row, ok, msg)
@@ -2539,7 +2551,11 @@ class AxisYamlConfigWindow(QtWidgets.QMainWindow):
                 row["read_edit"].setText("Blocked for virtual axis")
                 continue
             rows.append(row)
-            commands.append(normalize_float_literals(fill_axis_command(row["pair"]["get"], self._axis_id(), "")))
+            if row.get("path") == "axis.asynGroup":
+                base = self._resolve_motor_record_name(self._axis_id())
+                commands.append("PV:" + base + "-")
+            else:
+                commands.append(normalize_float_literals(fill_axis_command(row["pair"]["get"], self._axis_id(), "")))
         if not rows:
             return False
         task = BulkReadTask(commands, self.cmd_pv.text().strip(),
