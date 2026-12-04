@@ -342,12 +342,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._tweak_dirty = False
         self.tweak_value.textEdited.connect(self._mark_tweak_dirty)
         self.tweak_value.setPlaceholderText("Distance")
-        self.tweak_value.setToolTip(self.base+self.tweak_suffix+" — edit and press Enter or Apply to write the distance")
-        self.tweak_value.returnPressed.connect(self._apply_tweak_value)
-        self.tweak_apply = QtWidgets.QPushButton("Apply")
-        self.tweak_apply.setToolTip("Write tweak distance without moving the axis")
-        self.tweak_apply.clicked.connect(self._apply_tweak_value)
-        self._motion_widgets.extend((self.tweak_value,self.tweak_apply))
+        self.tweak_value.setToolTip(self.base+self.tweak_suffix+" — Enter or leave the field to write the distance without moving")
+        self.tweak_value.editingFinished.connect(self._apply_tweak_value)
+        self._motion_widgets.append(self.tweak_value)
         self._tweak_buttons = []
         self.enable_button=BooleanValue(lambda old,new:self._write("-EnaCmd" if native else ".CNEN",(new,)))
         self.enable_button.setFixedWidth(76)
@@ -388,7 +385,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     tweak_row.addWidget(self.tweak_value)
             else:
                 action_row.addWidget(button)
-        tweak_row.addWidget(self.tweak_apply)
         tweak_row.addStretch()
         tweak_row.addWidget(self.move_button)
         tweak_row.addWidget(QtWidgets.QLabel('Drive'))
@@ -674,7 +670,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._update_controls()
 
     def _apply_tweak_value(self):
-        if not self.tweak_value.isEnabled():
+        if not self._tweak_dirty or not self.tweak_value.isEnabled() or not self.isVisible() or self._write_protected or not self.arm.isChecked() or self._writes or self._closed:
             return
         try:
             value=float(self.tweak_value.text())
@@ -685,7 +681,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             return
         self._tweak_dirty = False
         self._write(self.tweak_suffix,(value,))
-        self.tweak_value.clearFocus()
+        self._update_controls()
 
     def _update_controls(self,*_):
         armed = not self._write_protected and self.arm.isChecked() and self.isVisible() and not self._writes and self._enum_task is None and not self._closed and self._jog_native is None and not self._jog_stops
@@ -693,8 +689,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self.enable_button.set_editable(armed and self.enable_button.value is not None)
         for b in self._action_buttons + self._motion_widgets:
             b.setEnabled(armed)
-        if hasattr(self,"tweak_apply"):
-            self.tweak_apply.setEnabled(armed and self._tweak_dirty)
+        if hasattr(self,"_tweak_buttons"):
             for button in self._tweak_buttons:
                 button.setEnabled(armed and not self._tweak_dirty)
         self.interface.setEnabled(not self._writes and self._jog_native is None and not self._jog_stops)
