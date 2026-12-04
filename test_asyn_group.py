@@ -6,26 +6,22 @@ from ecmc_asyn_group import read_asyn_group, group_caption
 class AsynGroupTests(unittest.TestCase):
     def test_axis_and_slave(self):
         client = Mock()
-        for obj in ("ax1", "ec0.s3", "ec2.s3"):
+        for base in ("TEST:M1-", "TEST:m0s003-", "TEST:m2s003-"):
             for value in (-1, 0, 1000, 2147483647):
-                with self.subTest(obj=obj, value=value):
-                    client.query.return_value = str(value)
-                    self.assertEqual(read_asyn_group("TEST:", obj, client=client), value)
-                    client.query.assert_called_with(f"GetAsynGroup({obj})")
+                with self.subTest(base=base, value=value):
+                    client.get_optional.return_value = str(value)
+                    self.assertEqual(read_asyn_group(base, client=client), value)
+                    client.get_optional.assert_called_with(base + "AsynGrpId", as_string=True)
+        client.query.assert_not_called()
+        client.put.assert_not_called()
 
     def test_older_ioc_and_invalid_response(self):
         client = Mock()
         for response in ("ERROR", "", None, "-2", "2147483648", "1.5", "OK"):
-            client.query.return_value = response
-            self.assertIsNone(read_asyn_group("TEST:", "ax1", client=client))
-        client.query.side_effect = RuntimeError("disconnected")
-        self.assertIsNone(read_asyn_group("TEST:", "ax1", client=client))
-
-    def test_malformed_object_not_sent(self):
-        client = Mock()
-        for obj in ("ax-1", "ax1.pos.act", "ec0.s", "ax1);Cfg.SetAppMode(0"):
-            with self.assertRaises(ValueError):
-                read_asyn_group("TEST:", obj, client=client)
+            client.get_optional.return_value = response
+            self.assertIsNone(read_asyn_group("TEST:M1-", client=client))
+        client.get_optional.side_effect = RuntimeError("disconnected")
+        self.assertIsNone(read_asyn_group("TEST:M1-", client=client))
         client.query.assert_not_called()
 
     def test_caption(self):
