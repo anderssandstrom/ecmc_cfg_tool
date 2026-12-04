@@ -8,7 +8,7 @@ def read_asyn_group(base, timeout=1.0, client=None):
     """Read a static metadata PV, never send an ASCII command."""
     try:
         client = client or EpicsClient(timeout=timeout)
-        result = client.get_optional(base + "AsynGroup", as_string=True)
+        result = client.get_optional(base + "AsynGrpId", as_string=True)
         if not re.fullmatch(r"-?[0-9]+", str(result).strip()):
             return None
         value = int(result)
