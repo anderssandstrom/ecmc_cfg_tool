@@ -48,13 +48,27 @@ class AxisTrendInteractionTests(unittest.TestCase):
                     self.assertEqual(float(panel.tweak_value.text()), 0.1)
                     def rect(w):
                         return QtCore.QRect(w.mapTo(panel, QtCore.QPoint()), w.size())
-                    # Move and tweak intentionally occupy adjacent compact rows.
-                    move, tweak = rect(panel.move_button), rect(panel.tweak_value)
-                    self.assertGreater(tweak.top(), move.bottom())
-                    self.assertLessEqual(tweak.top() - move.bottom(), 12)
-                    for button in panel._tweak_buttons:
+                    # All primary motion actions now share the tweak row.
+                    tweak = rect(panel.tweak_value)
+                    buttons = list(panel._tweak_buttons) + [
+                        panel.move_button, panel.enable_button,
+                        panel.stop_button, panel.kill_button]
+                    for button in buttons:
                         self.assertLess(abs(rect(button).center().y() - tweak.center().y()), 12)
                         self.assertFalse(rect(button).intersects(tweak))
+                    self.assertFalse(hasattr(panel, "tweak_apply"))
+                    writes = []
+                    original_write = panel._write
+                    panel._write = lambda suffix, values: writes.append((suffix, values))
+                    try:
+                        panel.tweak_value.setText("0.5")
+                        panel.tweak_value.textEdited.emit("0.5")
+                        self.assertEqual(writes, [])
+                        panel.tweak_value.editingFinished.emit()
+                        panel.tweak_value.editingFinished.emit()
+                        self.assertEqual(writes, [(suffix, (0.5,))])
+                    finally:
+                        panel._write = original_write
                     before = panel.detail_tabs.height()
                     height = panel._overview.height()
                     panel.resize(panel.width(), panel.height()+220)
