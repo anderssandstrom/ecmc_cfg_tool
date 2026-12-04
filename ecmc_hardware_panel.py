@@ -234,7 +234,7 @@ class HardwarePanel(QtWidgets.QWidget):
         if not slave:
             return
         if not self.demo:
-            self.asyn_group.request(self.prefix, f"ec{slave.get('master', self.master)}.s{slave['id']}")
+            self.asyn_group.request(f"{self.prefix.rstrip(':')}:m{int(slave.get('master', self.master))}s{int(slave['id']):03d}-")
         self._axis_link_generation+=1
         self._identity_cache.clear()
         self._monitor_link_cache.clear()
