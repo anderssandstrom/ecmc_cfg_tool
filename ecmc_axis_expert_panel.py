@@ -5,6 +5,7 @@ from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_axis_diagnostics import position_trend_pvs, axis_signals, NATIVE_EDIT, MOTOR_EDIT, NATIVE_ACTIONS, MOTOR_ACTIONS, BOOL_COMMANDS, BOOL_STATUS, MOTION_ENUMS, format_axis_value, axis_status_value, decode_msta, MSTA_BITS, axis_alarm_summary
 from ecmc_hardware_widgets import SignalValue, BooleanValue, BooleanStatus, AlarmSummary
 from ecmc_axis_write import AxisWriteTask
+from ecmc_asyn_group import AsynGroupLabel
 from ecmc_axis_position import PositionTask, HomeTask, VelocityTask, MotorStopTask, KillTask, EncoderModeTask, SourceModeTask
 from ecmc_axis_overview import CompactAxisPositionBar, AxisStatusIcon, LivePositionTrend
 from ecmc_compact_layout import BoundedTabWidget
@@ -64,7 +65,7 @@ class ControllerDiagram(QtWidgets.QWidget):
 
 
 class AxisExpertPanel(QtWidgets.QWidget):
-    def __init__(self, base, axis_id, demo=False, on_plot=None, actions=(), interface="native"):
+    def __init__(self, base, axis_id, demo=False, on_plot=None, actions=(), interface="native", ioc_prefix=None):
         super().__init__()
         self.base,self.demo,self.on_plot = base,demo,on_plot
         self._axis_trend_action=next((fn for caption,fn in actions if caption in ("Trend & Tuning","Trend")),None)
@@ -110,6 +111,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
         title.setWordWrap(True)
         header=QtWidgets.QHBoxLayout()
         header.addWidget(title,1)
+        self.asyn_group = AsynGroupLabel(self)
+        header.addWidget(self.asyn_group)
+        self._asyn_group_target = (ioc_prefix, f"ax{axis_id}") if ioc_prefix and not demo else None
+        self._asyn_group_requested = False
+        self.asyn_group.setVisible(self._asyn_group_target is not None)
         self.interface = QtWidgets.QComboBox()
         self.interface.addItem("ECMC native interface","native")
         self.interface.addItem("EPICS motor record","motor")
@@ -1217,6 +1223,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
     def _start(self):
         if self._closed or not self.isVisible() or self.timer.isActive():
             return
+        if self._asyn_group_target and not self._asyn_group_requested:
+            self._asyn_group_requested = True
+            self.asyn_group.request(*self._asyn_group_target)
         self.timer.start()
         self._tick()
 
