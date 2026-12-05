@@ -25,3 +25,37 @@ def visible_width(widget):
         right=min(right,x+parent.width())
         parent=parent.parentWidget()
     return max(0,right-left)
+
+
+def configure_compact_signal_table(table):
+    """Keep signal controls readable while leaving vertical space for plots."""
+    font = table.font()
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(max(9., font.pointSizeF() - 1.))
+    elif font.pixelSize() > 0:
+        font.setPixelSize(max(12, font.pixelSize() - 1))
+    table.setFont(font)
+    table.horizontalHeader().setFont(font)
+    table.verticalHeader().setFont(font)
+    header = table.verticalHeader()
+    header.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
+    row_height = max(22, table.fontMetrics().height() + 6)
+    header.setMinimumSectionSize(row_height)
+    header.setDefaultSectionSize(row_height)
+    table.horizontalHeader().setFixedHeight(max(20, table.fontMetrics().height() + 5))
+    table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+    table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+    table.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+
+
+def compact_signal_axis_selector(combo, table):
+    combo.setFont(table.font())
+    combo.setMinimumHeight(0)
+    combo.setMaximumHeight(table.verticalHeader().defaultSectionSize())
+
+
+def resize_compact_signal_table(table, visible_rows=3):
+    """Cap the table at three rows; additional signals remain scrollable."""
+    height = table.horizontalHeader().height()
+    height += sum(table.rowHeight(i) for i in range(min(visible_rows, table.rowCount())))
+    table.setFixedHeight(height + table.frameWidth() * 2 + 4)

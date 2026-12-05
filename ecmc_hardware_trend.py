@@ -6,6 +6,8 @@ from bisect import bisect_right
 from threading import Lock
 from ecmc_acquisition import bounded_series, export_event_csv
 from qt_compat import QtCore, QtGui, QtWidgets
+from ecmc_compact_layout import (configure_compact_signal_table, compact_signal_axis_selector,
+                                 resize_compact_signal_table)
 from ecmc_tuning_qt import Trend
 from ecmc_trend_hold import held_points
 from ecmc_native_motion import numeric_readback
@@ -175,13 +177,13 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.plot_area.setWidget(self.plot_root)
         layout.addWidget(self.plot_area, 1)
         self.curves = QtWidgets.QTableWidget(0, 5)
+        configure_compact_signal_table(self.curves)
         self.curves.setHorizontalHeaderLabels(["Signal (RT = sampler)", "Color", "Value", "Samples/s", "Y-axis"])
         self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.curves.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.curves.horizontalHeader().setStretchLastSection(False)
         self.curves.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         self.curves.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-        self.curves.verticalHeader().setDefaultSectionSize(max(25, self.fontMetrics().height()+9))
         self.curves.itemChanged.connect(self._visibility_changed)
         self.curves.cellDoubleClicked.connect(self._color_clicked)
         layout.addWidget(self.curves)
@@ -436,13 +438,14 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self.curves.setItem(i, 2, QtWidgets.QTableWidgetItem("—"))
             self.curves.setItem(i, 3, QtWidgets.QTableWidgetItem("—"))
             axis = QtWidgets.QComboBox()
+            compact_signal_axis_selector(axis, self.curves)
             axis.addItems(["Left", "Right"])
             axis.setCurrentText(self._axes[name])
             axis.currentTextChanged.connect(lambda side, key=name: self._assign_axis(key, side))
             axis.setEnabled(not self.independent_check.isChecked())
             self.curves.setCellWidget(i, 4, axis)
         self.curves.blockSignals(False)
-        self.curves.setFixedHeight(self.curves.horizontalHeader().height() + sum(self.curves.rowHeight(i) for i in range(min(5, self.curves.rowCount()))) + self.curves.frameWidth()*2 + 4)
+        resize_compact_signal_table(self.curves)
 
     def _visibility_changed(self, item):
         if item.column() == 0 and item.row() < len(self._pvs):

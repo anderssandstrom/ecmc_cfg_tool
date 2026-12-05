@@ -2,6 +2,8 @@
 from threading import Event
 import math
 from qt_compat import QtCore, QtGui, QtWidgets
+from ecmc_compact_layout import (configure_compact_signal_table, compact_signal_axis_selector,
+                                 resize_compact_signal_table)
 from ecmc_fast_sampler import FastSampler, InvalidSamplerSource
 from ecmc_epics import EpicsClient
 from ecmc_tuning_qt import Trend
@@ -189,6 +191,7 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.plot_area.setWidget(root)
         layout.addWidget(self.plot_area,1)
         self.curves=QtWidgets.QTableWidget(0,4)
+        configure_compact_signal_table(self.curves)
         self.curves.setHorizontalHeaderLabels(["Show / Source","Color","Value","Y-axis"])
         self.curves.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
         self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -383,13 +386,14 @@ class FastCapturePanel(QtWidgets.QWidget):
             self.curves.setItem(i,1,item)
             self.curves.setItem(i,2,QtWidgets.QTableWidgetItem("—"))
             combo=QtWidgets.QComboBox()
+            compact_signal_axis_selector(combo, self.curves)
             combo.addItems(["Left","Right","Auto"])
             combo.setToolTip("Auto: individual Y range; shared axis tick labels do not apply.")
             combo.setCurrentText(side)
             combo.currentTextChanged.connect(lambda value,key=key:self._axis(key,value))
             self.curves.setCellWidget(i,3,combo)
         self.curves.blockSignals(False)
-        self.curves.setFixedHeight(self.curves.horizontalHeader().height()+sum(self.curves.rowHeight(i) for i in range(min(5,self.curves.rowCount())))+8)
+        resize_compact_signal_table(self.curves)
 
     def _curve_menu(self,pos):
         item=self.curves.itemAt(pos)

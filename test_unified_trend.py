@@ -11,6 +11,26 @@ class UnifiedTrendTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    def test_signal_tables_cap_visible_rows(self):
+        window=HardwareTrendWindow([])
+        try:
+            panel=window._fast_capture
+            series={f"plcs.plc0.static.counter{i}":[(0.,float(i))]
+                    for i in range(8)}
+            panel._refresh_curves(series)
+            window._pvs=list(series)
+            for key in series:
+                window._visible[key]=True
+                window._colors[key]="#287bc0"
+                window._axes[key]="Left"
+            window._refresh_table()
+            for table in (window.curves,panel.curves):
+                self.assertEqual(table.rowCount(),8)
+                self.assertLess(table.height(),table.horizontalHeader().height()+
+                                4*table.rowHeight(0))
+        finally:
+            window.close()
+
     def test_rt_individual_scaling(self):
         window=HardwareTrendWindow([])
         try:
