@@ -103,6 +103,12 @@ class UnifiedTrendTests(unittest.TestCase):
             window._rt_started("TEST",("ax1.enc.actpos","ax1.traj.setpos"),"live")
             a="RT TEST:ax1.enc.actpos"
             b="RT TEST:ax1.traj.setpos"
+            self.assertNotIn(a,window._pvs)
+            self.assertNotIn(b,window._pvs)
+            self.assertTrue(window._add_rt_to_trend("ax1.enc.actpos"))
+            self.assertTrue(window._add_rt_to_trend("ax1.traj.setpos"))
+            self.assertTrue(window._add_rt_to_trend("ax1.enc.actpos"))
+            self.assertEqual(window._pvs.count(a),1)
             info=dict(rate=1000,sequence=0,dropped=0,missing=0)
             window._rt_data({"ax1.enc.actpos":[(0.,1.),(.001,2.)],
                              "ax1.traj.setpos":[(0.,3.),(.001,4.)]},info)
@@ -125,6 +131,32 @@ class UnifiedTrendTests(unittest.TestCase):
             self.assertEqual(window.trend.samples[a][-2][1],None)
             self.assertTrue(all(x[0]<y[0] for x,y in zip(window.trend.samples[a],list(window.trend.samples[a])[1:])))
             window._rt_finished()
+        finally:
+            window.close()
+
+    def test_rt_opt_in_after_capture_started(self):
+        window=HardwareTrendWindow([])
+        try:
+            panel=window._fast_capture
+            window._pages.setCurrentWidget(panel)
+            window._rt_started("TEST",("ax1.enc.actpos","ax1.traj.setpos"),"live")
+            info=dict(rate=1000,sequence=0,dropped=0,missing=0)
+            series={"ax1.enc.actpos":[(0.,1.),(.001,2.)],
+                    "ax1.traj.setpos":[(0.,3.),(.001,4.)]}
+            panel._live_result(series,info)
+            self.assertEqual(window._pvs,[])
+            self.assertIs(window._pages.currentWidget(),panel)
+            panel.add_to_trend.emit("ax1.enc.actpos")
+            key="RT TEST:ax1.enc.actpos"
+            self.assertEqual(window._pvs,[key])
+            self.assertEqual([v for _,v in window.trend.samples[key]],[1.,2.])
+            self.assertTrue(window._add_rt_to_trend("ax1.enc.actpos"))
+            self.assertEqual(window._pvs,[key])
+            window._rt_finished()
+            panel.add_to_trend.emit("ax1.traj.setpos")
+            other="RT TEST:ax1.traj.setpos"
+            self.assertEqual([t for t,_ in window.trend.samples[key]],
+                             [t for t,_ in window.trend.samples[other]])
         finally:
             window.close()
 

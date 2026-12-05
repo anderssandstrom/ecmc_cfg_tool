@@ -52,6 +52,7 @@ class FastCapturePanel(QtWidgets.QWidget):
     capture_data=Signal(object,object)
     capture_finished=Signal()
     capture_failed=Signal(str)
+    add_to_trend=Signal(str)
     def __init__(self,parent=None):
         super().__init__(parent)
         self.worker=None
@@ -182,6 +183,8 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.curves.itemChanged.connect(self._visibility)
         self.curves.cellDoubleClicked.connect(self._color)
+        self.curves.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.curves.customContextMenuRequested.connect(self._curve_menu)
         layout.addWidget(self.curves)
         self._refresh_curves()
         self.status=QtWidgets.QLabel("Ready — select sources and Start")
@@ -375,6 +378,19 @@ class FastCapturePanel(QtWidgets.QWidget):
             self.curves.setCellWidget(i,3,combo)
         self.curves.blockSignals(False)
         self.curves.setFixedHeight(self.curves.horizontalHeader().height()+sum(self.curves.rowHeight(i) for i in range(min(5,self.curves.rowCount())))+8)
+
+    def _curve_menu(self,pos):
+        item=self.curves.itemAt(pos)
+        if item is None or not self.mixed_live or not self._display_live:
+            return
+        source=self.curves.item(item.row(),0).text()
+        menu=QtWidgets.QMenu(self.curves)
+        action=menu.addAction('Add to Trend')
+        action.triggered.connect(lambda checked=False:self.add_to_trend.emit(source))
+        if hasattr(menu,'exec'):
+            menu.exec(self.curves.viewport().mapToGlobal(pos))
+        else:
+            menu.exec_(self.curves.viewport().mapToGlobal(pos))
 
     def _visibility(self,item):
         if item.column()==0 and item.text() in self._curve_options:

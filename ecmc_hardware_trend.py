@@ -68,6 +68,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._fast_capture.capture_data.connect(self._rt_data)
             self._fast_capture.capture_finished.connect(self._rt_finished)
             self._fast_capture.capture_failed.connect(self._rt_failed)
+            self._fast_capture.add_to_trend.connect(self._add_rt_to_trend)
             if pvs and ":" in pvs[0]:
                 self._fast_capture.prefix.setText(pvs[0].split(":",1)[0])
             self._pages.addTab(self._fast_capture, "RT settings")
@@ -313,14 +314,25 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._rt_status='RT: connecting'
         for source in sources:
             key='RT '+prefix.rstrip(':')+':'+source
-            if key not in self._pvs:
-                self.add_pv(key,rt=True)
             self._rt_session[source]=key
-        self._reset_zoom()
-        self._pages.setCurrentWidget(self._trend_page)
 
-    def _rt_data(self,series,info):
-        if not self._rt_session or not self._rt_active:
+    def _add_rt_to_trend(self,source):
+        # Session mapping is immutable even if the user edits the IOC field later.
+        key=self._rt_session.get(source)
+        if key is None:
+            return False
+        if key in self._rt_keys:
+            return True
+        if not self.add_pv(key,rt=True):
+            return False
+        self._rt_last.pop(source,None)
+        # Backfill the existing RT capture history using the same time origin.
+        if self._rt_origin is not None and self._fast_capture is not None:
+            self._rt_data({source:self._fast_capture.series.get(source,())},{},backfill=True)
+        return True
+
+    def _rt_data(self,series,info,backfill=False):
+        if not self._rt_session or (not self._rt_active and not backfill):
             return
         end=max((rows[-1][0] for rows in series.values() if rows),default=None)
         if end is None:
@@ -339,7 +351,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         if rate>0:
             self._rt_rate=rate
         for source,key in self._rt_session.items():
-            if key not in self._rt_keys:
+            if key not in self._rt_keys or source not in series:
                 continue
             previous=self._rt_last.get(source)
             rows=series.get(source,())
@@ -395,6 +407,9 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                     pass
             self._pvs.remove(name)
             self._rt_keys.discard(name)
+            for source,key in self._rt_session.items():
+                if key==name:
+                    self._rt_last.pop(source,None)
             self.trend.sampled_keys.discard(name)
             self.trend.samples.pop(name, None)
             if self.trend.frozen is not None:
