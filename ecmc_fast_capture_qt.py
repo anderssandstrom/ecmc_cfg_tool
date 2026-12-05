@@ -66,12 +66,24 @@ class FastCapturePanel(QtWidgets.QWidget):
         layout.setSpacing(2)
         note=QtWidgets.QLabel('ECMC internal parameters · synchronous sampling at the RT cycle rate or a selected divisor.')
         note.setWordWrap(True)
-        layout.addWidget(note)
+        # Show IOC context in the existing information line.
+        info=QtWidgets.QHBoxLayout()
+        info.setSpacing(3)
+        info.addWidget(note,1)
+        self.ioc_button=QtWidgets.QToolButton()
+        self.ioc_button.setText('IOC…')
+        self.ioc_button.setToolTip('Select the IOC when no context is available')
+        self.ioc_button.clicked.connect(self._select_ioc)
+        info.addWidget(self.ioc_button)
+        layout.addLayout(info)
+        self._context_note=note
         form=QtWidgets.QGridLayout()
         form.setVerticalSpacing(1)
         form.setColumnStretch(1,1)
         form.setColumnStretch(3,1)
-        self.prefix=QtWidgets.QLineEdit()
+        self.prefix=QtWidgets.QLineEdit(self)
+        self.prefix.hide()
+        self.prefix.textChanged.connect(self._update_ioc_label)
         self.sources=QtWidgets.QPlainTextEdit(self._default_sources(1))
         self.sources.setFixedHeight(2 * self.sources.fontMetrics().lineSpacing() + 8)
         self._source_axis = 1
@@ -94,19 +106,15 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.source_filter.textChanged.connect(self._update_source_results)
         self.source_results.itemClicked.connect(self._add_source)
         self.source_results.itemActivated.connect(self._add_source)
-        self.samples=QtWidgets.QSpinBox(); self.samples.setRange(1,65536); self.samples.setValue(1000)
+        self.samples=QtWidgets.QSpinBox(self); self.samples.setRange(1,65536); self.samples.setValue(1000)
         self.divisor=QtWidgets.QSpinBox(); self.divisor.setRange(1,65536)
         self.publish_rate=QtWidgets.QSpinBox(); self.publish_rate.setRange(1,100); self.publish_rate.setValue(20)
         self.history=QtWidgets.QSpinBox(); self.history.setRange(1,60); self.history.setValue(10)
-        self.samples.setToolTip("Used only for older, finite-capture IOCs")
+        self.samples.hide()
         self.divisor.setToolTip("1 = every RT cycle; 2 = every second cycle")
-        self.mode=QtWidgets.QComboBox()
+        self.mode=QtWidgets.QComboBox(self)
+        self.mode.hide()
         self.mode.addItem("Live streaming","live")
-        self.mode.addItem("Legacy capture","legacy")
-        form.addWidget(QtWidgets.QLabel("IOC"),0,0)
-        form.addWidget(self.prefix,0,1)
-        form.addWidget(QtWidgets.QLabel("Mode"),0,2)
-        form.addWidget(self.mode,0,3)
         form.addWidget(QtWidgets.QLabel("Sources"),1,0)
         form.addWidget(self.sources,1,1)
         source_picker = QtWidgets.QVBoxLayout()
@@ -117,10 +125,11 @@ class FastCapturePanel(QtWidgets.QWidget):
         form.addLayout(source_picker,1,3)
         settings=QtWidgets.QHBoxLayout()
         settings.setSpacing(3)
-        self.sample_label=QtWidgets.QLabel("Samples")
+        self.sample_label=QtWidgets.QLabel("Samples",self)
+        self.sample_label.hide()
         self.rate_label=QtWidgets.QLabel("Publish Hz")
         self.history_label=QtWidgets.QLabel("History s")
-        for widget in (QtWidgets.QLabel("Cycle divisor"),self.divisor,self.rate_label,self.publish_rate,self.history_label,self.history,self.sample_label,self.samples):
+        for widget in (QtWidgets.QLabel("Cycle divisor"),self.divisor,self.rate_label,self.publish_rate,self.history_label,self.history):
             settings.addWidget(widget)
         settings.addStretch(1)
         form.addLayout(settings,2,0,1,4)
@@ -274,15 +283,26 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.freeze.toggled.connect(self._freeze_changed)
         self.clear.clicked.connect(self._clear_plot)
         self._clear_after=None
+        self._update_ioc_label()
 
     def showEvent(self,event):
         super().showEvent(event)
         self._redraw()
 
     def _mode_changed(self,*args):
-        live=self.mode.currentData()=="live"
-        for w in (self.rate_label,self.publish_rate,self.history_label,self.history): w.setVisible(live)
-        for w in (self.sample_label,self.samples): w.setVisible(not live)
+        # The GUI supports live streaming only; retain the legacy worker API.
+        self.samples.hide()
+        self.sample_label.hide()
+
+    def _update_ioc_label(self,*_):
+        prefix=self.prefix.text().strip().rstrip(":")
+        self._context_note.setText(f"ECMC RT parameters · {prefix or 'No IOC selected'} · synchronous sampling")
+        self.ioc_button.setVisible(not bool(prefix))
+
+    def _select_ioc(self):
+        prefix,ok=QtWidgets.QInputDialog.getText(self,"Select IOC","IOC prefix:",text=self.prefix.text())
+        if ok and prefix.strip():
+            self.prefix.setText(prefix.strip().rstrip(":"))
 
     def _freeze_changed(self,checked):
         self.freeze.setText("Resume" if checked else "Freeze")
@@ -357,7 +377,10 @@ class FastCapturePanel(QtWidgets.QWidget):
         if self.worker is not None: return
         prefix=self.prefix.text().strip()
         if not prefix:
-            self.status.setText("Enter the IOC prefix"); return
+            self._select_ioc()
+            prefix=self.prefix.text().strip()
+            if not prefix:
+                self.status.setText("Select an IOC before starting"); return
         sources=[s.strip() for s in self.sources.toPlainText().splitlines() if s.strip()]
         self.series={}
         self._displayed={}
@@ -369,7 +392,7 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.plot.reset_zoom()
         self.export.setEnabled(False); self.analyze.setEnabled(False)
         self.worker=CaptureThread(prefix,sources,self.samples.value(),self.divisor.value(),self,
-            self.publish_rate.value(),self.history.value(),self.mode.currentData())
+            self.publish_rate.value(),self.history.value(),"live")
         self.worker.progress.connect(self.status.setText)
         self.worker.live.connect(self._live_result)
         self.worker.result.connect(self._result)
@@ -381,7 +404,7 @@ class FastCapturePanel(QtWidgets.QWidget):
         for widget in (self.prefix,self.sources,self.source_results,self.source_filter,self.samples,self.divisor,self.publish_rate,self.history,self.mode):
             widget.setEnabled(False)
         self.status.setText("Connecting…")
-        self.capture_started.emit(prefix,tuple(sources),self.mode.currentData())
+        self.capture_started.emit(prefix,tuple(sources),"live")
         self.worker.start()
 
     def _show_source_failure(self, message, source):
