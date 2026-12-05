@@ -441,6 +441,11 @@ class AxisExpertPanel(QtWidgets.QWidget):
             trend.setToolTip('Actual and target position on the same plot')
             trend.clicked.connect(lambda checked=False: self._trend_position())
             trend_row.addWidget(trend)
+        if self._tuning_action is not None:
+            self.motion_button = QtWidgets.QPushButton('Motion…')
+            self.motion_button.setToolTip('Open compact motion controls for tweaks and scans')
+            self.motion_button.clicked.connect(lambda checked=False: self._tuning_action())
+            trend_row.addWidget(self.motion_button)
         if native:
             trend_row.addWidget(selector)
             selector.hide()

@@ -71,9 +71,15 @@ class NavigatorLifecycleTest(unittest.TestCase):
                 self.nav._open_native_axis_expert(dict(axis, axis_type=value))
                 panel = self.nav.tabs.currentWidget()
                 self.assertEqual(panel._tuning_action is not None, value == "1")
+                self.assertEqual(hasattr(panel,"motion_button"),value == "1")
                 panel._trend_position()
                 window = self.nav._hardware_trends[-1]
                 self.assertEqual([window._pages.tabText(i) for i in range(window._pages.count())], expected)
+                if value == "1":
+                    count=len(self.nav._hardware_trends)
+                    panel.motion_button.click()
+                    self.assertEqual(len(self.nav._hardware_trends),count)
+                    self.assertTrue(window._tuning.isVisible())
 
     def test_config_reuse_and_shutdown(self):
         axis = self.nav._snapshot["axes"][0]

@@ -1665,11 +1665,11 @@ class IocNavigator(QtWidgets.QMainWindow):
         key = (prefix, base, axis_id, self._demo)
         for window in getattr(self, "_hardware_trends", []):
             if not window._closed and window._axis_key == key:
-                if expanded and window._tuning is not None:
-                    window.show_motion()
                 window.show()
                 window.raise_()
                 window.activateWindow()
+                if expanded and window._tuning is not None:
+                    window.show_motion()
                 return
         pvs = [base+s for s in ("-PosAct","-PosSet","-TgtPosCmd","-PosErr")]
         demo_value = (lambda name: 0.) if self._demo else None
