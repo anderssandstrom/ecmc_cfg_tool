@@ -61,16 +61,17 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.windows=[]
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8,8,8,8)
-        layout.setSpacing(6)
+        layout.setSpacing(4)
         note=QtWidgets.QLabel('ECMC internal parameters · synchronous sampling at the RT cycle rate or a selected divisor.')
         note.setWordWrap(True)
         layout.addWidget(note)
         form=QtWidgets.QGridLayout()
+        form.setVerticalSpacing(3)
         form.setColumnStretch(1,1)
         form.setColumnStretch(3,1)
         self.prefix=QtWidgets.QLineEdit()
         self.sources=QtWidgets.QPlainTextEdit(self._default_sources(1))
-        self.sources.setMaximumHeight(85)
+        self.sources.setFixedHeight(3 * self.sources.fontMetrics().lineSpacing() + 12)
         self._source_axis = 1
         self._discovery_prefix = ""
         self._discovered_sources = ()
@@ -81,7 +82,7 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.source_results = QtWidgets.QListWidget()
         self.source_results.setAccessibleName("Matching capture sources")
         self.source_results.setUniformItemSizes(True)
-        self.source_results.setMaximumHeight(4 * (self.source_results.fontMetrics().height() + 4))
+        self.source_results.setFixedHeight(2 * (self.source_results.fontMetrics().height() + 4) + 6)
         self.source_results.setToolTip(
             "Click a source to add it. EtherCAT suggestions come from ecmccfg "
             "hardware definitions. Edit the entry or optional zero-based bit to match your IOC."
@@ -107,6 +108,7 @@ class FastCapturePanel(QtWidgets.QWidget):
         form.addWidget(QtWidgets.QLabel("Sources"),1,0)
         form.addWidget(self.sources,1,1)
         source_picker = QtWidgets.QVBoxLayout()
+        source_picker.setSpacing(2)
         source_picker.addWidget(self.source_filter)
         source_picker.addWidget(self.source_results)
         form.addWidget(QtWidgets.QLabel("Add source"),1,2)
@@ -149,10 +151,13 @@ class FastCapturePanel(QtWidgets.QWidget):
         reset.clicked.connect(self._reset_zoom)
         row.insertWidget(row.count()-1,reset)
         self._scale_controls={}
+        scale_row=QtWidgets.QHBoxLayout()
+        scale_row.setSpacing(8)
         for side in ("Left","Right"):
             widget=QtWidgets.QWidget()
             scale=QtWidgets.QHBoxLayout(widget)
             scale.setContentsMargins(0,0,0,0)
+            scale.setSpacing(3)
             scale.addWidget(QtWidgets.QLabel(side+" Y-axis"))
             mode=QtWidgets.QComboBox()
             mode.addItems(["Auto","Include zero","Manual"])
@@ -161,16 +166,19 @@ class FastCapturePanel(QtWidgets.QWidget):
             apply=QtWidgets.QPushButton("Apply")
             for caption,edit in (("Min",lo),("Max",hi)):
                 scale.addWidget(QtWidgets.QLabel(caption))
-                edit.setMaximumWidth(100)
+                edit.setMaximumWidth(75)
+                edit.setMinimumWidth(45)
                 scale.addWidget(edit)
-            scale.addWidget(apply); scale.addStretch()
+            scale.addWidget(apply)
             self._scale_controls[side]=(widget,mode,lo,hi,apply)
             mode.currentIndexChanged.connect(lambda _,side=side:self._scale(side,True))
             apply.clicked.connect(lambda _,side=side:self._scale(side))
             lo.returnPressed.connect(lambda side=side:self._scale(side))
             hi.returnPressed.connect(lambda side=side:self._scale(side))
-            layout.addWidget(widget)
+            scale_row.addWidget(widget)
             self._scale(side)
+        scale_row.addStretch(1)
+        layout.addLayout(scale_row)
         self._scale_controls["Right"][0].hide()
         self.plot_area=QtWidgets.QScrollArea()
         self.plot_area.setWidgetResizable(True)
