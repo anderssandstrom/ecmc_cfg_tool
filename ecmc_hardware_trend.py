@@ -2,6 +2,7 @@
 import time
 import math
 from collections import deque
+from bisect import bisect_right
 from threading import Lock
 from ecmc_acquisition import bounded_series, export_event_csv
 from qt_compat import QtCore, QtGui, QtWidgets
@@ -269,7 +270,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._colors[name] = palette[self._color_index % len(palette)]
         self._color_index += 1
         self._visible[name] = True
-        self._axes[name] = 'Left'
+        self._axes[name] = 'Right' if rt and name.endswith(('.actvel','.setvel')) else 'Left'
         if rt:
             self._rt_keys.add(name)
             self.trend.sampled_keys.add(name)
@@ -315,6 +316,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             if key not in self._pvs:
                 self.add_pv(key,rt=True)
             self._rt_session[source]=key
+        self._reset_zoom()
         self._pages.setCurrentWidget(self._trend_page)
 
     def _rt_data(self,series,info):
@@ -340,9 +342,9 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             if key not in self._rt_keys:
                 continue
             previous=self._rt_last.get(source)
-            for stamp,value in series.get(source,()):
-                if previous is not None and stamp<=previous:
-                    continue
+            rows=series.get(source,())
+            offset=bisect_right(rows,(previous,math.inf)) if previous is not None else 0
+            for stamp,value in rows[offset:]:
                 absolute=self._rt_origin+stamp
                 if absolute<=self._rt_clear_after:
                     previous=stamp
@@ -636,7 +638,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._counts.clear()
             self._rate_at = now
         # Keep the explicitly opened trend recording, but do not redraw hidden views.
-        if not self.isVisible():
+        if not self.isVisible() or not self._trend_page.isVisible():
             return
         self._sync_plots()
         self.curves.blockSignals(True)
@@ -644,6 +646,9 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             value = self._latest.get(key)
             self.curves.item(i, 2).setText("—" if value is None else f"{value:.12g}")
             self.curves.item(i, 3).setText(f"{self._rate.get(key, 0):.0f}")
+            if key in self._subscriptions:
+                snapshot=self._subscriptions[key].snapshot()
+                self.curves.item(i, 2).setToolTip('EPICS connected' if snapshot.get('connected') else 'EPICS disconnected')
         self.curves.blockSignals(False)
         self.status.setText(f"{len(self._pvs)-len(self._rt_keys)} EPICS · {len(self._rt_keys)} RT" +
             (" | "+self._rt_status if self._rt_status else "") +

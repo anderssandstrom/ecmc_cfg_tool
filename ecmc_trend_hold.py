@@ -25,3 +25,32 @@ def held_points(events, start, end):
     if previous is not None:
         points.append((end, previous))
     return points
+
+
+def envelope_points(points, start, end, pixels):
+    """Display-only min/max per pixel, keeping time order and explicit gaps."""
+    if end <= start:
+        return points
+    result=[]
+    bucket=[]
+    index=None
+    def flush():
+        if bucket:
+            selected={0,len(bucket)-1,
+                      min(range(len(bucket)),key=lambda i:bucket[i][1]),
+                      max(range(len(bucket)),key=lambda i:bucket[i][1])}
+            result.extend(bucket[i] for i in sorted(selected))
+            bucket.clear()
+    for stamp,value in points:
+        if value is None:
+            flush()
+            result.append((stamp,None))
+            index=None
+            continue
+        current=int((stamp-start)*pixels/(end-start))
+        if current!=index:
+            flush()
+            index=current
+        bucket.append((stamp,value))
+    flush()
+    return result

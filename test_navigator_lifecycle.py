@@ -65,7 +65,7 @@ class NavigatorLifecycleTest(unittest.TestCase):
 
     def test_axis_tuning_tabs_are_only_shown_for_real_axes(self):
         for axis, value, expected in zip(
-            self.nav._snapshot["axes"], ("1", "2"), (["Trend", "Tuning", "Excitation"], ["Trend"])
+            self.nav._snapshot["axes"], ("1", "2"), (["Trend", "Excitation"], ["Trend"])
         ):
             with self.subTest(axis_type=value):
                 self.nav._open_native_axis_expert(dict(axis, axis_type=value))

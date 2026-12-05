@@ -195,6 +195,10 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.clear.clicked.connect(self._clear_plot)
         self._clear_after=None
 
+    def showEvent(self,event):
+        super().showEvent(event)
+        self._redraw()
+
     def _mode_changed(self,*args):
         live=self.mode.currentData()=="live"
         for w in (self.rate_label,self.publish_rate,self.history_label,self.history): w.setVisible(live)
@@ -328,14 +332,12 @@ class FastCapturePanel(QtWidgets.QWidget):
             widget.setEnabled(True)
     def _live_result(self,series,info):
         self.capture_data.emit(series,info)
-        if not self.mixed_live:
-            self._display(series,live=True)
+        self._display(series,live=True)
         self.status.setText(f"Live · {info['rate']:g} Hz · block {info['sequence']} · IOC dropped {info['dropped']} · missing {info['missing']}")
     def _result(self,series):
         if self.worker and self.worker.streaming:
             self.capture_data.emit(series,{})
-        if not (self.mixed_live and self.worker and self.worker.streaming):
-            self._display(series,live=bool(self.worker and self.worker.streaming))
+        self._display(series,live=bool(self.worker and self.worker.streaming))
     def _display(self,series,live=False):
         if self._clear_after is not None:
             series={key:[(t,v) for t,v in rows if t>self._clear_after] for key,rows in series.items()}
@@ -347,7 +349,8 @@ class FastCapturePanel(QtWidgets.QWidget):
         self._display_live=live
         if set(series)!=set(self._curve_options):
             self._refresh_curves(series)
-        self._redraw()
+        if self.isVisible() or not live:
+            self._redraw()
         if not live: self._reset_zoom()
         self.status.setText(f"{count} samples/channel · {len(series)} channels")
 

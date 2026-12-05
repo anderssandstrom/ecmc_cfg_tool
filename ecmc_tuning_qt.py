@@ -217,7 +217,11 @@ class Trend(QtWidgets.QWidget):
             low, high = (rlo, rhi) if self.dual_axis and key in self.right_keys else (lo, hi)
             path = QtGui.QPainterPath()
             started = False
-            for stamp,v in curves[key]:
+            points=curves[key]
+            if len(points)>max(1000,int(r.width())*4):
+                from ecmc_trend_hold import envelope_points
+                points=envelope_points(points,start,now,max(1,int(r.width())))
+            for stamp,v in points:
                 if v is None:
                     started=False
                     continue
@@ -322,31 +326,32 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.kill_btn.setToolTip('Cancel scan and disable drive. Not a safety-rated emergency stop.')
         self.kill_btn.clicked.connect(self.kill_scan)
         self.mode_label=QtWidgets.QLabel('Mode: unknown')
-        for i,w in enumerate((self.relative,self.snake,self.start_btn,self.stop_btn,self.kill_btn)):
-            controls.addWidget(w,2,i)
-        controls.addWidget(self.mode_label,2,5,1,2)
+        if not compact:
+            for i,w in enumerate((self.relative,self.snake,self.start_btn,self.stop_btn,self.kill_btn)):
+                controls.addWidget(w,2,i)
+            controls.addWidget(self.mode_label,2,5,1,2)
         self.pause_btn=QtWidgets.QPushButton('Pause')
         self.pause_btn.setEnabled(False)
         self.pause_btn.clicked.connect(self.toggle_pause)
-        controls.addWidget(self.pause_btn,3,2)
+        if not compact:
+            controls.addWidget(self.pause_btn,3,2)
         self.enable_btn=QtWidgets.QPushButton('Enable drive')
         self.enable_btn.clicked.connect(self.enable_drive)
-        controls.addWidget(self.enable_btn,3,3,1,2)
+        if not compact:
+            controls.addWidget(self.enable_btn,3,3,1,2)
         self.jerk_label=QtWidgets.QLabel('Jerk [EGU/s³]')
         self.jerk_edit=QtWidgets.QLineEdit('')
         self.jerk_edit.setEnabled(False)
         self.jerk_edit.setToolTip('Ruckig only. Applied before scan start through Cfg.SetAxisJerk; blank retains the IOC setting.')
-        controls.addWidget(self.jerk_label,3,5)
-        controls.addWidget(self.jerk_edit,3,6)
+        if not compact:
+            controls.addWidget(self.jerk_label,3,5)
+            controls.addWidget(self.jerk_edit,3,6)
         if compact:
             # Retain all scan parameters; less frequently changed values expand on demand.
             for i,(key,title) in enumerate((('a','A'),('b','B'),('steps','Steps'),('velo','Vel'),('dwell','Dwell [s]'))):
                 self.inputs[key].setMaximumWidth(58)
                 controls.addWidget(QtWidgets.QLabel(title),2,i)
                 controls.addWidget(self.inputs[key],3,i)
-            # Remove the original control placements before compact re-layout.
-            for w in (self.relative,self.snake,self.start_btn,self.stop_btn,self.kill_btn,self.mode_label,self.pause_btn,self.enable_btn,self.jerk_label,self.jerk_edit):
-                controls.removeWidget(w)
             self.tweak_edit=QtWidgets.QLineEdit('')
             self.tweak_edit.setPlaceholderText('Distance')
             self.tweak_edit.setFixedWidth(66)
@@ -394,7 +399,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 adv.addWidget(edit,1,i)
             advanced.hide()
             self.more.toggled.connect(advanced.setVisible)
-            self.more.toggled.connect(lambda _: QtCore.QTimer.singleShot(0,self.adjustSize))
+            self.more.toggled.connect(lambda _: self.adjustSize())
             controls.addWidget(advanced,5,0,1,5)
             row=QtWidgets.QHBoxLayout()
             for w in (self.start_btn,self.pause_btn,self.stop_btn,self.kill_btn):
@@ -493,7 +498,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         if compact:
             if demo:
                 self.tweak_edit.setText('0.1')
-            self.adjustSize()
+            self.resize(self.sizeHint())
         # Passive monitors start when the dialog becomes visible.
 
     def _history(self,value):

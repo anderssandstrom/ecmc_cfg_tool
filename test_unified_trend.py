@@ -92,12 +92,14 @@ class UnifiedTrendTests(unittest.TestCase):
     def test_mixed_stream_keeps_epics_and_rt_independent(self):
         window=HardwareTrendWindow([])
         try:
-            window.add_pv("TEST:M1-PosAct",rt=True)
-            # Use a synthetic EPICS sample without opening a CA connection.
             epics="TEST:M1-PosAct"
-            window._rt_keys.discard(epics)
-            window.trend.sampled_keys.discard(epics)
-            window.trend.append(epics,1.,42.)
+            with patch("ecmc_pv_subscriptions.shared_subscriptions.acquire") as acquire:
+                window.add_pv(epics)
+                callback=acquire.call_args.kwargs["callback"]
+            callback(value=42.,severity=0)
+            window._tick()
+            epics_before=list(window.trend.samples[epics])
+            self.assertEqual(epics_before[-1][1],42.)
             window._rt_started("TEST",("ax1.enc.actpos","ax1.traj.setpos"),"live")
             a="RT TEST:ax1.enc.actpos"
             b="RT TEST:ax1.traj.setpos"
@@ -115,11 +117,27 @@ class UnifiedTrendTests(unittest.TestCase):
             window._rt_finished()
             window._rt_started("TEST",("ax1.enc.actpos",),"live")
             window._rt_data({"ax1.enc.actpos":[(0.,9.)]},info)
-            self.assertEqual(list(window.trend.samples[epics]),[(1.,42.)])
+            self.assertEqual(list(window.trend.samples[epics]),epics_before)
+            callback(value=43.,severity=0)
+            window._tick()
+            self.assertEqual(window.trend.samples[epics][-1][1],43.)
             self.assertEqual(window.trend.samples[a][-1][1],9.)
             self.assertEqual(window.trend.samples[a][-2][1],None)
             self.assertTrue(all(x[0]<y[0] for x,y in zip(window.trend.samples[a],list(window.trend.samples[a])[1:])))
             window._rt_finished()
+        finally:
+            window.close()
+
+    def test_live_rt_tab_keeps_display_buffer(self):
+        window=HardwareTrendWindow([])
+        try:
+            panel=window._fast_capture
+            window._pages.setCurrentWidget(panel)
+            series={"ax1.enc.actpos":[(0.,1.),(.001,2.)]}
+            panel._live_result(series,dict(rate=1000,sequence=0,dropped=0,missing=0))
+            self.assertEqual(panel.series,series)
+            self.assertEqual(panel._displayed,series)
+            self.assertTrue(panel.export.isEnabled())
         finally:
             window.close()
 
