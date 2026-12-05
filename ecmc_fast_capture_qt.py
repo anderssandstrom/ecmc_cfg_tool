@@ -142,7 +142,13 @@ class FastCapturePanel(QtWidgets.QWidget):
         layout.addLayout(row)
         self.plot=Trend([]); self.plot.include_zero=False; self.plot.sample_hold=False
         self.plot.show_legend=False
+        self.plot2=Trend([]); self.plot2.include_zero=False; self.plot2.sample_hold=False
+        self.plot2.show_legend=False
         self._curve_options={}
+        self._plot_numbers={}
+        self.second_plot=QtWidgets.QCheckBox('Plot 2')
+        row.insertWidget(row.count()-1,self.second_plot)
+        self.second_plot.toggled.connect(self._toggle_plot2)
         self._displayed={}
         self._display_live=False
         self._independent={}
@@ -160,7 +166,7 @@ class FastCapturePanel(QtWidgets.QWidget):
             scale=QtWidgets.QHBoxLayout(widget)
             scale.setContentsMargins(0,0,0,0)
             scale.setSpacing(3)
-            scale.addWidget(QtWidgets.QLabel(side+" Y-axis"))
+            scale.addWidget(QtWidgets.QLabel("P1 "+side.lower()))
             mode=QtWidgets.QComboBox()
             mode.addItems(["Auto","Include zero","Manual"])
             scale.addWidget(mode)
@@ -182,17 +188,56 @@ class FastCapturePanel(QtWidgets.QWidget):
         scale_row.addStretch(1)
         layout.addLayout(scale_row)
         self._scale_controls["Right"][0].hide()
+        self.plot2_controls=QtWidgets.QWidget()
+        scale2_row=QtWidgets.QHBoxLayout(self.plot2_controls)
+        scale2_row.setContentsMargins(0,0,0,0)
+        scale2_row.setSpacing(8)
+        for side in ("Left","Right"):
+            widget=QtWidgets.QWidget()
+            scale=QtWidgets.QHBoxLayout(widget)
+            scale.setContentsMargins(0,0,0,0)
+            scale.setSpacing(3)
+            scale.addWidget(QtWidgets.QLabel("P2 "+side.lower()))
+            mode=QtWidgets.QComboBox()
+            mode.addItems(["Auto","Include zero","Manual"])
+            scale.addWidget(mode)
+            lo,hi=QtWidgets.QLineEdit("0"),QtWidgets.QLineEdit("1")
+            apply=QtWidgets.QPushButton("Apply")
+            for caption,edit in (("Min",lo),("Max",hi)):
+                scale.addWidget(QtWidgets.QLabel(caption))
+                edit.setMaximumWidth(75)
+                edit.setMinimumWidth(45)
+                scale.addWidget(edit)
+            scale.addWidget(apply)
+            key="P2 "+side
+            self._scale_controls[key]=(widget,mode,lo,hi,apply)
+            mode.currentIndexChanged.connect(lambda _,key=key:self._scale(key,True))
+            apply.clicked.connect(lambda _,key=key:self._scale(key))
+            lo.returnPressed.connect(lambda key=key:self._scale(key))
+            hi.returnPressed.connect(lambda key=key:self._scale(key))
+            scale2_row.addWidget(widget)
+            self._scale(key)
+        scale2_row.addStretch(1)
+        layout.addWidget(self.plot2_controls)
+        self.plot2_controls.hide()
         self.plot_area=QtWidgets.QScrollArea()
         self.plot_area.setWidgetResizable(True)
         root=QtWidgets.QWidget()
         self._plots=QtWidgets.QVBoxLayout(root)
         self._plots.setContentsMargins(0,0,0,0)
-        self._plots.addWidget(self.plot,1)
+        self._plot_splitter=QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        self._plot_splitter.setChildrenCollapsible(False)
+        self._plot_splitter.addWidget(self.plot)
+        self._plot_splitter.addWidget(self.plot2)
+        self._plot_splitter.setStretchFactor(0,1)
+        self._plot_splitter.setStretchFactor(1,1)
+        self._plots.addWidget(self._plot_splitter,1)
+        self.plot2.hide()
         self.plot_area.setWidget(root)
         layout.addWidget(self.plot_area,1)
         self.curves=QtWidgets.QTableWidget(0,4)
         configure_compact_signal_table(self.curves)
-        self.curves.setHorizontalHeaderLabels(["Show / Source","Color","Value","Y-axis"])
+        self.curves.setHorizontalHeaderLabels(["Show / Source","Color","Value","Plot / axis"])
         self.curves.horizontalHeader().setSectionResizeMode(0,QtWidgets.QHeaderView.Stretch)
         self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.curves.itemChanged.connect(self._visibility)
@@ -374,6 +419,7 @@ class FastCapturePanel(QtWidgets.QWidget):
     def _refresh_curves(self,keys=()):
         palette=("#287bc0","#d06d22","#26804b","#a64070","#7258bb")
         self._curve_options={key:self._curve_options.get(key,[True,palette[i%len(palette)],"Right" if key.endswith(("actvel","setvel")) else "Left"]) for i,key in enumerate(dict.fromkeys(keys))}
+        self._plot_numbers={key:self._plot_numbers.get(key,1) for key in self._curve_options}
         self.curves.blockSignals(True)
         self.curves.setRowCount(len(self._curve_options))
         for i,(key,(visible,color,side)) in enumerate(self._curve_options.items()):
@@ -387,9 +433,9 @@ class FastCapturePanel(QtWidgets.QWidget):
             self.curves.setItem(i,2,QtWidgets.QTableWidgetItem("—"))
             combo=QtWidgets.QComboBox()
             compact_signal_axis_selector(combo, self.curves)
-            combo.addItems(["Left","Right","Auto"])
+            combo.addItems(["Left","Right","Auto","P2 Left","P2 Right","P2 Auto"])
             combo.setToolTip("Auto: individual Y range; shared axis tick labels do not apply.")
-            combo.setCurrentText(side)
+            combo.setCurrentText(side if self._plot_numbers[key]==1 else 'P2 '+side)
             combo.currentTextChanged.connect(lambda value,key=key:self._axis(key,value))
             self.curves.setCellWidget(i,3,combo)
         self.curves.blockSignals(False)
@@ -414,10 +460,18 @@ class FastCapturePanel(QtWidgets.QWidget):
             self._reset_zoom()
             self._redraw()
 
-    def _axis(self,key,side):
-        self._curve_options[key][2]=side
+    def _toggle_plot2(self,*_):
         self._reset_zoom()
         self._redraw()
+
+    def _axis(self,key,side):
+        self._plot_numbers[key]=2 if side.startswith("P2 ") else 1
+        self._curve_options[key][2]=side.removeprefix("P2 ")
+        if self._plot_numbers[key]==2 and not self.second_plot.isChecked():
+            self.second_plot.setChecked(True)
+        else:
+            self._reset_zoom()
+            self._redraw()
 
     def _color(self,row,column):
         if column!=1: return
@@ -430,12 +484,15 @@ class FastCapturePanel(QtWidgets.QWidget):
 
     def _scale(self,side,initialize=False):
         _,mode,lo,hi,apply=self._scale_controls[side]
+        number=2 if side.startswith('P2 ') else 1
+        side=side.removeprefix('P2 ')
+        plot=self.plot2 if number==2 else self.plot
         manual=mode.currentIndex()==2
         for widget in (lo,hi,apply): widget.setEnabled(manual)
         limits=None
         if manual:
             if initialize:
-                values=[v for key,rows in self._displayed.items() if self._curve_options.get(key,[False,None,None])[0] and self._curve_options[key][2]==side for _,v in rows if v is not None and math.isfinite(v)]
+                values=[v for key,rows in self._displayed.items() if self._curve_options.get(key,[False,None,None])[0] and self._curve_options[key][2]==side and (self._plot_numbers.get(key,1)==number or (number==1 and not self.second_plot.isChecked())) for _,v in rows if v is not None and math.isfinite(v)]
                 if values:
                     low,high=min(values),max(values)
                     pad=(high-low)*.05 or max(abs(high)*1e-6,1e-9)
@@ -447,37 +504,47 @@ class FastCapturePanel(QtWidgets.QWidget):
                 QtWidgets.QMessageBox.warning(self,"Invalid range","Enter finite Min < Max.")
                 return
         if side=="Left":
-            self.plot.fixed_range=limits
-            self.plot.include_zero=mode.currentIndex()==1
+            plot.fixed_range=limits
+            plot.include_zero=mode.currentIndex()==1
         else:
-            self.plot.right_fixed_range=limits
-            self.plot.right_include_zero=mode.currentIndex()==1
-        self.plot.reset_zoom()
+            plot.right_fixed_range=limits
+            plot.right_include_zero=mode.currentIndex()==1
+        plot.reset_zoom()
 
     def _reset_zoom(self):
         self.plot.reset_zoom()
+        self.plot2.reset_zoom()
         for plot in self._independent.values(): plot.reset_zoom()
 
     def _redraw(self,*_):
         series=self._displayed
         visible=[(key,key,options[1]) for key,options in self._curve_options.items() if options[0]]
         separate=self.independent.isChecked()
-        right={key for key,_,_ in visible if self._curve_options[key][2]=="Right"}
-        self.plot.series=visible
-        self.plot.right_keys=right
-        auto={key for key,_,_ in visible if self._curve_options[key][2]=="Auto"}
-        if self.plot.auto_keys != auto:
-            self.plot.reset_zoom()
-        self.plot.auto_keys=auto
-        self.plot.dual_axis=bool(right) and not separate
-        self._scale_controls["Right"][0].setVisible(self.plot.dual_axis)
-        self._scale_controls["Left"][0].setEnabled(not separate and (not auto or any(key not in auto and key not in right for key,_,_ in visible)))
+        two=self.second_plot.isChecked() and not separate
+        self.second_plot.setEnabled(not separate)
+        self.plot2_controls.setVisible(two)
+        self._plot_splitter.setVisible(not separate)
         self.plot.setVisible(not separate)
+        self.plot2.setVisible(two)
         end=max((rows[-1][0] for rows in series.values() if rows),default=0)
         history=float(self.history.value()) if self._display_live else max(.001,end)
-        self.plot.history=history
-        self.plot.frozen=(end,series)
-        self.plot.update()
+        for number,plot in ((1,self.plot),(2,self.plot2)):
+            entries=[entry for entry in visible if (not two and number==1) or (two and self._plot_numbers.get(entry[0],1)==number)]
+            right={key for key,_,_ in entries if self._curve_options[key][2]=="Right"}
+            auto={key for key,_,_ in entries if self._curve_options[key][2]=="Auto"}
+            if plot.auto_keys!=auto or plot.right_keys!=right:
+                plot.reset_zoom()
+            plot.series=entries
+            plot.right_keys=right
+            plot.auto_keys=auto
+            plot.dual_axis=bool(right) and not separate
+            prefix="" if number==1 else "P2 "
+            self._scale_controls[prefix+"Right"][0].setVisible(plot.dual_axis)
+            self._scale_controls[prefix+"Left"][0].setEnabled(not separate and (not auto or any(key not in auto and key not in right for key,_,_ in entries)))
+            plot.history=history
+            plot.frozen=(end,series)
+            if number==1 or two:
+                plot.update()
         desired={key:(key,label,color) for key,label,color in visible} if separate else {}
         for key in list(self._independent):
             if key not in desired:
@@ -497,7 +564,7 @@ class FastCapturePanel(QtWidgets.QWidget):
             self.curves.item(i,2).setText("—" if value is None else format(value,".8g"))
             combo=self.curves.cellWidget(i,3)
             combo.setEnabled(not separate)
-            if key in auto:
+            if self._curve_options[key][2]=="Auto":
                 values=[v for _,v in rows if v is not None and math.isfinite(v)]
                 if values:
                     combo.setToolTip(f"Individual scaling; sample min: {min(values):.8g}, max: {max(values):.8g}. Shared axis labels do not apply.")
