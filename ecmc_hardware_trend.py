@@ -31,6 +31,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._colors = {}
         self._visible = {}
         self._axes = {}
+        self._plot_numbers = {}
         self._color_index = 0
         self._independent = {}
         self._initial_pvs = list(dict.fromkeys(pvs))
@@ -77,10 +78,12 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._pages.tabBar().show()
         layout = QtWidgets.QVBoxLayout(self._trend_page)
         layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(3)
         note = QtWidgets.QLabel('EPICS PV-based trend · RT signals can be added from RT trend.')
         note.setWordWrap(True)
         layout.addWidget(note)
         controls = QtWidgets.QHBoxLayout()
+        controls.setSpacing(3)
         controls.addWidget(QtWidgets.QLabel("History [s]"))
         history = QtWidgets.QSpinBox()
         history.setRange(1, 120)
@@ -116,8 +119,19 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.trend.include_zero = False
         self.trend.axis_precision = 12
         self.trend.show_legend = False
+        self.trend2 = Trend([])
+        self.trend2.samples = self.trend.samples
+        self.trend2.sampled_keys = self.trend.sampled_keys
+        self.trend2.sample_hold = True
+        self.trend2.include_zero = False
+        self.trend2.axis_precision = 12
+        self.trend2.show_legend = False
+        self.second_plot = QtWidgets.QCheckBox('Plot 2')
+        controls.insertWidget(controls.count()-1, self.second_plot)
+        self.second_plot.toggled.connect(self._rebuild_plots)
         scale_row = QtWidgets.QHBoxLayout()
-        scale_row.addWidget(QtWidgets.QLabel("Y-axis"))
+        scale_row.setSpacing(3)
+        scale_row.addWidget(QtWidgets.QLabel("P1 left"))
         self.scale_mode = QtWidgets.QComboBox()
         self.scale_mode.addItems(["Auto", "Include zero", "Manual"])
         scale_row.addWidget(self.scale_mode)
@@ -125,13 +139,12 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.y_max = QtWidgets.QLineEdit("1")
         for label, edit in (("Min", self.y_min), ("Max", self.y_max)):
             scale_row.addWidget(QtWidgets.QLabel(label))
-            edit.setMaximumWidth(130)
+            edit.setMaximumWidth(78)
             edit.setEnabled(False)
             scale_row.addWidget(edit)
         self.apply_scale = QtWidgets.QPushButton("Apply")
         self.apply_scale.setEnabled(False)
         scale_row.addWidget(self.apply_scale)
-        scale_row.addStretch(1)
         layout.addLayout(scale_row)
         self.scale_mode.currentIndexChanged.connect(self._scale_changed)
         self.apply_scale.clicked.connect(self._apply_manual)
@@ -143,7 +156,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.right_controls = QtWidgets.QWidget()
         right_row = QtWidgets.QHBoxLayout(self.right_controls)
         right_row.setContentsMargins(0, 0, 0, 0)
-        right_row.addWidget(QtWidgets.QLabel("Right Y-axis"))
+        right_row.setSpacing(3)
+        right_row.addWidget(QtWidgets.QLabel("P1 right"))
         self.right_mode = QtWidgets.QComboBox()
         self.right_mode.addItems(["Auto", "Include zero", "Manual"])
         right_row.addWidget(self.right_mode)
@@ -151,19 +165,46 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.right_max = QtWidgets.QLineEdit("1")
         for label, edit in (("Min", self.right_min), ("Max", self.right_max)):
             right_row.addWidget(QtWidgets.QLabel(label))
-            edit.setMaximumWidth(130)
+            edit.setMaximumWidth(78)
             edit.setEnabled(False)
             right_row.addWidget(edit)
         self.right_apply = QtWidgets.QPushButton("Apply")
         self.right_apply.setEnabled(False)
         right_row.addWidget(self.right_apply)
-        right_row.addStretch(1)
         self.right_mode.currentIndexChanged.connect(self._right_scale)
         self.right_apply.clicked.connect(self._apply_right)
         self.right_min.returnPressed.connect(self._apply_right)
         self.right_max.returnPressed.connect(self._apply_right)
         self.right_controls.hide()
-        layout.addWidget(self.right_controls)
+        scale_row.addWidget(self.right_controls)
+        scale_row.addStretch(1)
+        self.plot2_controls = QtWidgets.QWidget()
+        plot2_row = QtWidgets.QHBoxLayout(self.plot2_controls)
+        plot2_row.setContentsMargins(0,0,0,0)
+        plot2_row.setSpacing(3)
+        self._plot2_scale = {}
+        for side in ("Left","Right"):
+            plot2_row.addWidget(QtWidgets.QLabel("P2 " + side.lower()))
+            mode = QtWidgets.QComboBox()
+            mode.addItems(["Auto","Include zero","Manual"])
+            lo, hi = QtWidgets.QLineEdit("0"), QtWidgets.QLineEdit("1")
+            apply = QtWidgets.QPushButton("Apply")
+            plot2_row.addWidget(mode)
+            for label, edit in (("Min",lo),("Max",hi)):
+                plot2_row.addWidget(QtWidgets.QLabel(label))
+                edit.setMaximumWidth(78)
+                edit.setEnabled(False)
+                plot2_row.addWidget(edit)
+            apply.setEnabled(False)
+            plot2_row.addWidget(apply)
+            self._plot2_scale[side]=(mode,lo,hi,apply)
+            mode.currentIndexChanged.connect(lambda _,side=side:self._scale_plot2(side,True))
+            apply.clicked.connect(lambda _,side=side:self._scale_plot2(side))
+            lo.returnPressed.connect(lambda side=side:self._scale_plot2(side))
+            hi.returnPressed.connect(lambda side=side:self._scale_plot2(side))
+        plot2_row.addStretch(1)
+        self.plot2_controls.hide()
+        layout.addWidget(self.plot2_controls)
         self.plot_area = QtWidgets.QScrollArea()
         self.plot_area.setWidgetResizable(True)
         self.plot_root = QtWidgets.QWidget()
@@ -174,11 +215,13 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.plot_area.setMinimumHeight(250)
         self.plot_area.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         self.plot_layout.addWidget(self.trend, 1)
+        self.plot_layout.addWidget(self.trend2, 1)
+        self.trend2.hide()
         self.plot_area.setWidget(self.plot_root)
         layout.addWidget(self.plot_area, 1)
         self.curves = QtWidgets.QTableWidget(0, 5)
         configure_compact_signal_table(self.curves)
-        self.curves.setHorizontalHeaderLabels(["Signal (RT = sampler)", "Color", "Value", "Samples/s", "Y-axis"])
+        self.curves.setHorizontalHeaderLabels(["Signal (RT = sampler)", "Color", "Value", "Samples/s", "Plot / axis"])
         self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.curves.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.curves.horizontalHeader().setStretchLastSection(False)
@@ -277,6 +320,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._color_index += 1
         self._visible[name] = True
         self._axes[name] = 'Right' if rt and name.endswith(('.actvel','.setvel')) else 'Left'
+        self._plot_numbers[name] = 1
         if rt:
             self._rt_keys.add(name)
             self.trend.sampled_keys.add(name)
@@ -419,7 +463,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self.trend.samples.pop(name, None)
             if self.trend.frozen is not None:
                 self.trend.frozen[1].pop(name, None)
-            for mapping in (self._providers, self._colors, self._visible, self._axes, self._latest, self._counts, self._rate):
+            for mapping in (self._providers, self._colors, self._visible, self._axes, self._plot_numbers, self._latest, self._counts, self._rate):
                 mapping.pop(name, None)
         self._refresh_table()
         self._rebuild_plots()
@@ -439,8 +483,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self.curves.setItem(i, 3, QtWidgets.QTableWidgetItem("—"))
             axis = QtWidgets.QComboBox()
             compact_signal_axis_selector(axis, self.curves)
-            axis.addItems(["Left", "Right"])
-            axis.setCurrentText(self._axes[name])
+            axis.addItems(["Plot 1 Left", "Plot 1 Right", "Plot 2 Left", "Plot 2 Right"])
+            axis.setCurrentText(f"Plot {self._plot_numbers.get(name,1)} {self._axes[name]}")
             axis.currentTextChanged.connect(lambda side, key=name: self._assign_axis(key, side))
             axis.setEnabled(not self.independent_check.isChecked())
             self.curves.setCellWidget(i, 4, axis)
@@ -463,8 +507,14 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._rebuild_plots()
 
     def _assign_axis(self, key, side):
+        if side.startswith('Plot '):
+            _, number, side = side.split()
+            self._plot_numbers[key] = int(number)
         self._axes[key] = side
-        self._rebuild_plots()
+        if self._plot_numbers.get(key,1)==2 and not self.second_plot.isChecked():
+            self.second_plot.setChecked(True)
+        else:
+            self._rebuild_plots()
 
     def _right_scale(self, index):
         self.trend.reset_zoom()
@@ -474,7 +524,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.trend.right_include_zero = index == 1
         if manual:
             now, source = self.trend.frozen if self.trend.frozen is not None else (time.monotonic(), self.trend.samples)
-            values = [v for key, q in source.items() if self._visible.get(key) and self._axes.get(key) == "Right"
+            values = [v for key, q in source.items() if self._visible.get(key) and (not self.second_plot.isChecked() or self._plot_numbers.get(key,1)==1) and self._axes.get(key) == "Right"
                       for t, v in held_points(q, now-self.trend.history, now) if v is not None]
             if values:
                 lo, hi = min(values), max(values)
@@ -500,6 +550,36 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.trend.right_fixed_range = (lo, hi)
         self.trend.update()
 
+    def _scale_plot2(self, side, initialize=False):
+        mode, lo, hi, apply = self._plot2_scale[side]
+        manual = mode.currentIndex()==2
+        for widget in (lo,hi,apply):
+            widget.setEnabled(manual)
+        limits=None
+        if manual:
+            if initialize:
+                now, source = self.trend.frozen if self.trend.frozen is not None else (time.monotonic(),self.trend.samples)
+                values=[v for key,q in source.items() if self._visible.get(key) and self._plot_numbers.get(key,1)==2 and self._axes.get(key)==side
+                        for _,v in held_points(q,now-self.trend.history,now) if v is not None and math.isfinite(v)]
+                if values:
+                    a,b=min(values),max(values)
+                    pad=(b-a)*.05 or max(abs(b)*1e-6,1e-9)
+                    lo.setText(format(a-pad,'.15g')); hi.setText(format(b+pad,'.15g'))
+            try:
+                limits=(float(lo.text()),float(hi.text()))
+                if not all(math.isfinite(v) for v in limits) or limits[0]>=limits[1] or not math.isfinite(limits[1]-limits[0]):
+                    raise ValueError()
+            except ValueError:
+                QtWidgets.QMessageBox.warning(self,"Invalid Y-axis range","Enter finite values with Min < Max.")
+                return
+        if side=="Left":
+            self.trend2.fixed_range=limits
+            self.trend2.include_zero=mode.currentIndex()==1
+        else:
+            self.trend2.right_fixed_range=limits
+            self.trend2.right_include_zero=mode.currentIndex()==1
+        self._reset_zoom()
+
     def _rebuild_plots(self, *_):
         for plot in self._independent.values():
             self.plot_layout.removeWidget(plot)
@@ -507,12 +587,19 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._independent.clear()
         visible = [(name, name.rsplit(":", 1)[-1], self._colors[name])
                    for name in self._pvs if self._visible[name]]
-        self.trend.series = visible
         separate = self.independent_check.isChecked()
-        dual = not separate and any(self._axes.get(key) == 'Right' for key, _, _ in visible)
-        self.trend.dual_axis = dual
-        self.trend.right_keys = {key for key, side in self._axes.items() if side == "Right"}
-        self.right_controls.setVisible(dual)
+        two = self.second_plot.isChecked() and not separate
+        self.trend.series = [entry for entry in visible if not two or self._plot_numbers.get(entry[0],1)==1]
+        self.trend2.series = [entry for entry in visible if two and self._plot_numbers.get(entry[0],1)==2]
+        for plot in (self.trend,self.trend2):
+            plot.right_keys={key for key,_,_ in plot.series if self._axes.get(key)=="Right"}
+            plot.dual_axis=not separate and bool(plot.right_keys)
+        self.right_controls.setVisible(self.trend.dual_axis)
+        self.trend2.setVisible(two)
+        self.plot2_controls.setVisible(two)
+        self.second_plot.setEnabled(not separate)
+        self.trend.setMinimumHeight(145 if two else 230)
+        self._reset_zoom()
         for i in range(self.curves.rowCount()):
             axis = self.curves.cellWidget(i, 4)
             if axis is not None:
@@ -538,6 +625,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
 
     def _sync_plots(self):
         self.trend.update()
+        self.trend2.history=self.trend.history
+        self.trend2.frozen=self.trend.frozen
+        if self.second_plot.isChecked() and not self.independent_check.isChecked():
+            self.trend2.update()
         for name, plot in self._independent.items():
             plot.history = self.trend.history
             plot.frozen = None if self.trend.frozen is None else (
@@ -546,6 +637,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
 
     def _reset_zoom(self):
         self.trend.reset_zoom()
+        self.trend2.reset_zoom()
         for plot in self._independent.values():
             plot.reset_zoom()
 
@@ -592,7 +684,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.apply_scale.setEnabled(manual)
         if manual:
             now, source = self.trend.frozen if self.trend.frozen is not None else (time.monotonic(), self.trend.samples)
-            values = [v for key, q in source.items() if self._visible.get(key) and (not self.trend.dual_axis or self._axes.get(key) == 'Left') for t, v in held_points(q, now-self.trend.history, now) if v is not None]
+            values = [v for key, q in source.items() if self._visible.get(key) and (not self.second_plot.isChecked() or self._plot_numbers.get(key,1)==1) and (not self.trend.dual_axis or self._axes.get(key) == 'Left') for t, v in held_points(q, now-self.trend.history, now) if v is not None]
             if values:
                 lo, hi = min(values), max(values)
                 pad = (hi - lo) * .05 or max(abs(hi) * 1e-6, 1e-9)
