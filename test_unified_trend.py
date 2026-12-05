@@ -103,6 +103,25 @@ class UnifiedTrendTests(unittest.TestCase):
             self.assertFalse(window.close())
             self.assertFalse(window._closed)
         window.close()
+    def test_motion_close_after_ioc_disconnect(self):
+        panel=TuningWindow(None,None,"TEST:M1",demo=True,compact=True)
+        panel.demo=False
+        panel.stop_pending=True
+        panel.pvs={"Stat":Mock(connected=False)}
+        try:
+            with patch.object(QtWidgets.QMessageBox,"warning",return_value=QtWidgets.QMessageBox.No):
+                self.assertFalse(panel.close())
+                self.assertTrue(panel.stop_pending)
+            with patch.object(QtWidgets.QMessageBox,"warning",return_value=QtWidgets.QMessageBox.Yes):
+                self.assertTrue(panel.close())
+                self.assertFalse(panel.stop_pending)
+                self.assertFalse(panel.active)
+                self.assertFalse(panel.timer.isActive())
+                self.assertFalse(panel.pvs)
+        finally:
+            panel.demo=True
+            panel.close()
+
     def test_compact_snake_scan_defaults(self):
         panel=TuningWindow(None,None,"TEST:M1",demo=True,compact=True)
         try:

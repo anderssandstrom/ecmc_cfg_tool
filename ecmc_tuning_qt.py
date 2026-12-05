@@ -1085,9 +1085,32 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             if self.active or self.tweak_pending:
                 self.stop_scan()
             if self.stop_pending and not self.demo:
-                event.ignore()
-                self.status.setText('Waiting for STOP confirmation before closing')
-                return
+                # Connection loss is not proof that the axis has stopped.
+                # Permit an explicit local close without claiming STOP succeeded.
+                disconnected = any(
+                    self.pvs.get(key) is None or not self.pvs[key].connected
+                    for key in ('Stat', 'Stop', 'Enabled', 'EnableCmd')
+                )
+                if disconnected:
+                    answer = QtWidgets.QMessageBox.warning(
+                        self, 'STOP not confirmed',
+                        f'{self.base}: connection lost. STOP/drive state cannot be confirmed. '
+                        'Closing this window does not stop the axis. Verify the axis locally. '
+                        'Close the motion window anyway?',
+                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                        QtWidgets.QMessageBox.No)
+                    if answer != QtWidgets.QMessageBox.Yes:
+                        event.ignore()
+                        self.status.setText('Disconnected — STOP not confirmed')
+                        return
+                    self.active = self.tweak_pending = self.stop_pending = False
+                    self.paused = self.pause_requested = False
+                    self._unlock()
+                    self.status.setText('Closed without STOP confirmation — verify axis locally')
+                else:
+                    event.ignore()
+                    self.status.setText('Waiting for STOP confirmation before closing')
+                    return
         self.timer.stop()
         self._monitor_generation+=1
         self._monitor_running=False
