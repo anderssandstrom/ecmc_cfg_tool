@@ -312,7 +312,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             controls.setSpacing(3)
         for i,(key,title,default) in enumerate((
             ('a','A',''),('b','B',''),('steps','Steps','1'),
-            ('dwell','Dwell [s]','0.2'),('velo','Velocity',''),('acc','Acc [EGU/s²]',''),('dec','Dec [EGU/s²]',''))):
+            ('dwell','Dwell [s]','0' if compact else '0.2'),('velo','Velocity',''),('acc','Acc [EGU/s²]',''),('dec','Dec [EGU/s²]',''))):
             edit=QtWidgets.QLineEdit(default)
             self.inputs[key]=edit
             if key in ('a', 'b'):
@@ -321,7 +321,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 controls.addWidget(QtWidgets.QLabel(title),0,i)
                 controls.addWidget(edit,1,i)
         self.relative=QtWidgets.QCheckBox('Relative')
-        self.relative.setChecked(True)
+        self.relative.setChecked(not compact)
         self.snake=QtWidgets.QCheckBox('Snake')
         self.snake.setChecked(True)
         self.start_btn=QtWidgets.QPushButton('Start scan')
@@ -495,8 +495,9 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.timer.setInterval(50)
         self.timer.timeout.connect(self._tick)
         if demo:
-            self.inputs['a'].setText('-1')
-            self.inputs['b'].setText('1')
+            if not compact:
+                self.inputs['a'].setText('-1')
+                self.inputs['b'].setText('1')
             self.inputs['velo'].setText('1')
             self.inputs['acc'].setText('5')
             self.inputs['dec'].setText('5')
@@ -506,8 +507,28 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         if compact:
             if demo:
                 self.tweak_edit.setText('0.1')
+                self._initialize_compact_scan()
             self.resize(self.sizeHint())
         # Passive monitors start when the dialog becomes visible.
+
+    def _initialize_compact_scan(self):
+        # Populate only empty endpoints; never overwrite the operator's settings.
+        if not self.compact or self.active or self.stop_pending or self.tweak_pending:
+            return
+        if self.relative.isChecked() or any(self.inputs[key].text().strip() for key in ('a','b')):
+            return
+        # Prefer the current setpoint over a potentially staged target command.
+        a=self._value('PosSet')
+        if a is None:
+            a=self._value('Target')
+        try:
+            tweak=float(self.tweak_edit.text())
+            if a is None or not all(math.isfinite(x) for x in (a,tweak,a+tweak)) or tweak==0 or a+tweak==a:
+                return
+        except (ValueError,TypeError):
+            return
+        self.inputs['a'].setText(format(a,'.15g'))
+        self.inputs['b'].setText(format(a+tweak,'.15g'))
 
     def _history(self,value):
         self.position.history=self.error.history=value
@@ -592,6 +613,8 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.busy_seen_at=stamp
         if self.compact and key=='Tweak' and value is not None and not self.tweak_edit.text().strip():
             self.tweak_edit.setText(f'{value:g}')
+        if self.compact and key in ('PosSet','Target','Tweak'):
+            self._initialize_compact_scan()
         if self.position is not None and key in self.position.samples:
             self.position.append(key,stamp,value)
         if self.error is not None and key in self.error.samples:
@@ -687,6 +710,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             if self._bit(3)!=0 or self._bit(5)!=0:
                 raise RuntimeError('Axis must be stationary before starting')
             self._scan_stage='Validate scan inputs'
+            self._initialize_compact_scan()
             values = {}
             for key, label in (('a', 'Endpoint A'), ('b', 'Endpoint B'),
                                ('dwell', 'Dwell'), ('velo', 'Velocity'),

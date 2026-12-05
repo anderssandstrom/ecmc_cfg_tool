@@ -103,6 +103,28 @@ class UnifiedTrendTests(unittest.TestCase):
             self.assertFalse(window.close())
             self.assertFalse(window._closed)
         window.close()
+    def test_compact_snake_scan_defaults(self):
+        panel=TuningWindow(None,None,"TEST:M1",demo=True,compact=True)
+        try:
+            self.assertFalse(panel.relative.isChecked())
+            self.assertTrue(panel.snake.isChecked())
+            self.assertEqual(float(panel.inputs['dwell'].text()),0.)
+            self.assertEqual(float(panel.inputs['a'].text()),0.)
+            self.assertAlmostEqual(float(panel.inputs['b'].text()),.1)
+            panel.inputs['a'].clear()
+            panel.inputs['b'].clear()
+            panel.sim_pos=3.
+            panel.sim_target=4.
+            panel.tweak_edit.setText("0.25")
+            panel._initialize_compact_scan()
+            self.assertEqual(float(panel.inputs['a'].text()),3.)
+            self.assertEqual(float(panel.inputs['b'].text()),3.25)
+            panel.sim_pos=5.
+            panel._initialize_compact_scan()
+            self.assertEqual(float(panel.inputs['a'].text()),3.)
+        finally:
+            panel.close()
+
     def test_compact_tweak_and_write_protection(self):
         allowed=[False]
         panel=TuningWindow(None,None,"TEST:M1",demo=True,compact=True,
