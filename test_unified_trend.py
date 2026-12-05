@@ -26,6 +26,27 @@ class UnifiedTrendTests(unittest.TestCase):
             self.assertFalse(window._tuning.active)
         finally:
             window.close()
+    def test_fast_capture_shares_motion_panel(self):
+        window=HardwareTrendWindow([])
+        try:
+            panel=window._fast_capture
+            panel.set_axis("TEST",1)
+            self.assertTrue(panel.motion_button.isHidden())
+            factory=Mock(side_effect=lambda parent:TuningWindow(parent,None,"TEST:M1",demo=True,compact=True))
+            window.attach_tuning(factory)
+            window._pages.setCurrentWidget(panel)
+            self.assertFalse(panel.motion_button.isHidden())
+            panel.motion_button.click()
+            self.assertTrue(window._tuning.isVisible())
+            window.motion_button.click()
+            self.assertEqual(factory.call_count,1)
+            panel.prefix.setText("OTHER")
+            self.assertTrue(panel.motion_button.isHidden())
+            panel.prefix.setText("TEST")
+            self.assertFalse(panel.motion_button.isHidden())
+        finally:
+            window.close()
+
     def test_close_refused_until_stop_confirmed(self):
         window=HardwareTrendWindow(["TEST:M1-PosAct"],demo_value=lambda _:0.)
         window.attach_tuning(lambda parent:TuningWindow(parent,None,"TEST:M1",demo=True,compact=True))

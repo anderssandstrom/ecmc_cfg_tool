@@ -194,6 +194,18 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         if self._tuning is None:
             self._tuning = factory(self)
             self.motion_button.show()
+            if self._fast_capture is not None:
+                panel=self._fast_capture
+                panel.motion_button.setToolTip('Open motion controls for '+self._tuning.base)
+                panel.motion_button.clicked.connect(self.show_motion)
+                # Keep the target fixed to the originating axis. Do not allow
+                # this shortcut to imply motion on a different capture IOC.
+                bound_prefix=panel.prefix.text().strip().rstrip(':')
+                def update_motion_shortcut(*_):
+                    panel.motion_button.setVisible(bool(bound_prefix) and
+                        panel.prefix.text().strip().rstrip(':')==bound_prefix)
+                panel.prefix.textChanged.connect(update_motion_shortcut)
+                update_motion_shortcut()
             from ecmc_excitation_preview import ExcitationPreview
             self._excitation = ExcitationPreview(self)
             self._pages.addTab(self._excitation, "Excitation")

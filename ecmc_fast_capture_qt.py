@@ -121,6 +121,10 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.freeze=QtWidgets.QPushButton("Freeze"); self.freeze.setCheckable(True)
         self.clear=QtWidgets.QPushButton("Clear")
         for button in (self.start,self.stop,self.freeze,self.clear,self.export,self.analyze): row.addWidget(button)
+        self.motion_button=QtWidgets.QToolButton(self)
+        self.motion_button.setText('Motion…')
+        self.motion_button.hide()
+        row.addWidget(self.motion_button)
         row.addStretch(1)
         layout.addLayout(row)
         self.plot=Trend([]); self.plot.include_zero=False; self.plot.sample_hold=False
