@@ -383,7 +383,8 @@ class FastCapturePanel(QtWidgets.QWidget):
             self.curves.setItem(i,1,item)
             self.curves.setItem(i,2,QtWidgets.QTableWidgetItem("—"))
             combo=QtWidgets.QComboBox()
-            combo.addItems(["Left","Right"])
+            combo.addItems(["Left","Right","Auto"])
+            combo.setToolTip("Auto: individual Y range; shared axis tick labels do not apply.")
             combo.setCurrentText(side)
             combo.currentTextChanged.connect(lambda value,key=key:self._axis(key,value))
             self.curves.setCellWidget(i,3,combo)
@@ -460,9 +461,13 @@ class FastCapturePanel(QtWidgets.QWidget):
         right={key for key,_,_ in visible if self._curve_options[key][2]=="Right"}
         self.plot.series=visible
         self.plot.right_keys=right
+        auto={key for key,_,_ in visible if self._curve_options[key][2]=="Auto"}
+        if self.plot.auto_keys != auto:
+            self.plot.reset_zoom()
+        self.plot.auto_keys=auto
         self.plot.dual_axis=bool(right) and not separate
         self._scale_controls["Right"][0].setVisible(self.plot.dual_axis)
-        self._scale_controls["Left"][0].setEnabled(not separate)
+        self._scale_controls["Left"][0].setEnabled(not separate and (not auto or any(key not in auto and key not in right for key,_,_ in visible)))
         self.plot.setVisible(not separate)
         end=max((rows[-1][0] for rows in series.values() if rows),default=0)
         history=float(self.history.value()) if self._display_live else max(.001,end)
@@ -486,7 +491,14 @@ class FastCapturePanel(QtWidgets.QWidget):
             rows=series.get(key,[])
             value=rows[-1][1] if rows else None
             self.curves.item(i,2).setText("—" if value is None else format(value,".8g"))
-            self.curves.cellWidget(i,3).setEnabled(not separate)
+            combo=self.curves.cellWidget(i,3)
+            combo.setEnabled(not separate)
+            if key in auto:
+                values=[v for _,v in rows if v is not None and math.isfinite(v)]
+                if values:
+                    combo.setToolTip(f"Individual scaling; sample min: {min(values):.8g}, max: {max(values):.8g}. Shared axis labels do not apply.")
+            else:
+                combo.setToolTip("Left/Right: shared Y axis; Auto: individual scaling.")
 
     def _export(self):
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Export capture","fast_capture.csv","CSV (*.csv)")

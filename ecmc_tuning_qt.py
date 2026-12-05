@@ -40,6 +40,8 @@ class Trend(QtWidgets.QWidget):
         self.show_legend = True
         self.dual_axis = False
         self.right_keys = set()
+        self.auto_keys = set()
+        self.auto_ranges = {}
         self.right_fixed_range = None
         self.right_include_zero = False
         self.limit = None
@@ -123,7 +125,7 @@ class Trend(QtWidgets.QWidget):
                 x0,x1 = (selection.left()-r.left())/r.width(),(selection.right()-r.left())/r.width()
                 y0,y1 = (r.bottom()-selection.bottom())/r.height(),(r.bottom()-selection.top())/r.height()
                 self._set_view(tuple((a+(b-a)*u,a+(b-a)*v) for (a,b),(u,v) in
-                                     zip(ranges,((x0,x1),(y0,y1),(y0,y1)))))
+                                     zip(ranges,((x0,x1),)+((y0,y1),)*(len(ranges)-1))))
         self.update()
         event.accept()
 
@@ -150,6 +152,7 @@ class Trend(QtWidgets.QWidget):
 
     def paintEvent(self,event):
         self._paint_view = None
+        self.auto_ranges = {}
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.fillRect(self.rect(),QtGui.QColor('#f7f9fb'))
@@ -187,13 +190,17 @@ class Trend(QtWidgets.QWidget):
                 lo, hi = min(0, lo), max(0, hi)
             pad = (hi-lo)*.05 or max(abs(hi)*1e-6, 1e-9)
             return lo-pad, hi+pad
-        left = [v for key, seq in data.items() if not self.dual_axis or key not in self.right_keys for _, v in seq]
-        right = [v for key, seq in data.items() if key in self.right_keys for _, v in seq]
+        auto = [key for key, _, _ in self.series if key in self.auto_keys]
+        left = [v for key, seq in data.items() if key not in self.auto_keys and (not self.dual_axis or key not in self.right_keys) for _, v in seq]
+        right = [v for key, seq in data.items() if key in self.right_keys and key not in self.auto_keys for _, v in seq]
         lo, hi = bounds(left, self.include_zero, self.fixed_range)
         rlo, rhi = bounds(right, self.right_include_zero, self.right_fixed_range)
-        if self._view is not None:
-            (lo,hi),(rlo,rhi) = self._view[1:]
-        self._paint_view = (r, ((start,now),(lo,hi),(rlo,rhi)))
+        auto_ranges = [bounds([v for _,v in data[key]], False, None) for key in auto]
+        if self._view is not None and len(self._view) == 3 + len(auto):
+            (lo,hi),(rlo,rhi) = self._view[1:3]
+            auto_ranges = list(self._view[3:])
+        self.auto_ranges = dict(zip(auto, auto_ranges))
+        self._paint_view = (r, ((start,now),(lo,hi),(rlo,rhi),*auto_ranges))
         for i in range(5):
             y = r.top()+r.height()*i/4
             x = r.left()+r.width()*i/4
@@ -201,7 +208,8 @@ class Trend(QtWidgets.QWidget):
             p.drawLine(QtCore.QPointF(r.left(),y),QtCore.QPointF(r.right(),y))
             p.drawLine(QtCore.QPointF(x,r.top()),QtCore.QPointF(x,r.bottom()))
             p.setPen(QtGui.QColor('#465565'))
-            p.drawText(QtCore.QRectF(0,y-9,margin-6,18),QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter,f'{hi-(hi-lo)*i/4:.{self.axis_precision}g}')
+            if not auto or any(key not in self.auto_keys and (not self.dual_axis or key not in self.right_keys) for key,_,_ in self.series):
+                p.drawText(QtCore.QRectF(0,y-9,margin-6,18),QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter,f'{hi-(hi-lo)*i/4:.{self.axis_precision}g}')
             if self.dual_axis:
                 p.drawText(QtCore.QRectF(r.right()+6,y-9,margin-8,18),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,f'{rhi-(rhi-rlo)*i/4:.{self.axis_precision}g}')
             p.drawText(QtCore.QRectF(x-28,r.bottom()+3,56,18),QtCore.Qt.AlignCenter,f'{start-reference+(now-start)*i/4:.4g}s')
@@ -214,7 +222,7 @@ class Trend(QtWidgets.QWidget):
                     y=r.bottom()-(v-lo)/(hi-lo)*r.height()
                     p.drawLine(QtCore.QPointF(r.left(),y),QtCore.QPointF(r.right(),y))
         for key,_,color in self.series:
-            low, high = (rlo, rhi) if self.dual_axis and key in self.right_keys else (lo, hi)
+            low, high = self.auto_ranges.get(key, (rlo, rhi) if self.dual_axis and key in self.right_keys else (lo, hi))
             path = QtGui.QPainterPath()
             started = False
             points=curves[key]

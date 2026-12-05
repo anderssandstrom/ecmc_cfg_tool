@@ -11,6 +11,35 @@ class UnifiedTrendTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    def test_rt_individual_scaling(self):
+        window=HardwareTrendWindow([])
+        try:
+            panel=window._fast_capture
+            panel.resize(900,600)
+            position="ax1.enc.actpos"
+            velocity="ax1.enc.actvel"
+            counter="plcs.plc0.static.counter"
+            series={position:[(0.,1.),(1.,2.)],
+                    velocity:[(0.,0.),(1.,1.)],
+                    counter:[(0.,6000.),(1.,7000.)]}
+            panel._display(series,live=False)
+            panel.curves.cellWidget(2,3).setCurrentText("Auto")
+            self.assertEqual(panel.plot.auto_keys,{counter})
+            self.assertEqual(panel.plot.right_keys,{velocity})
+            panel.plot.resize(700,250)
+            panel.plot.grab()
+            ranges=panel.plot._paint_view[1]
+            self.assertAlmostEqual(ranges[1][0],.95)
+            self.assertAlmostEqual(ranges[1][1],2.05)
+            self.assertEqual(panel.plot.auto_ranges[counter],(5950.,7050.))
+            self.assertEqual(panel._displayed[counter],series[counter])
+            panel.curves.cellWidget(2,3).setCurrentText("Left")
+            self.assertFalse(panel.plot.auto_keys)
+            panel.plot.grab()
+            self.assertGreater(panel.plot._paint_view[1][1][1],7000.)
+        finally:
+            window.close()
+
     def test_attach_and_reuse(self):
         window=HardwareTrendWindow(["TEST:M1-PosAct"],demo_value=lambda _:0.)
         factory=Mock(side_effect=lambda parent:TuningWindow(parent,None,"TEST:M1",demo=True,compact=True))
