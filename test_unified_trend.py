@@ -53,6 +53,21 @@ class UnifiedTrendTests(unittest.TestCase):
         finally:
             panel.close()
 
+    def test_compact_position_readback_keeps_tweak_geometry(self):
+        panel=TuningWindow(None,None,"TEST:M1",demo=True,compact=True)
+        try:
+            panel.show()
+            self.app.processEvents()
+            widgets=(panel.tweak_edit,panel.tweak_minus,panel.tweak_plus,panel.actual_label)
+            geometry=[w.geometry().getRect() for w in widgets]
+            for value in ("0","-0.000999999","123456","-1.23456e+100","—"):
+                panel.actual_label.setText(value)
+                panel.layout().activate()
+                self.app.processEvents()
+                self.assertEqual([w.geometry().getRect() for w in widgets],geometry)
+        finally:
+            panel.close()
+
     def test_axis_context_is_fixed(self):
         client=Mock()
         client.get.return_value="1"

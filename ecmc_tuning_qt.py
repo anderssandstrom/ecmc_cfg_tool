@@ -348,7 +348,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 controls.removeWidget(w)
             self.tweak_edit=QtWidgets.QLineEdit('')
             self.tweak_edit.setPlaceholderText('Distance')
-            self.tweak_edit.setMaximumWidth(66)
+            self.tweak_edit.setFixedWidth(66)
             self.tweak_minus=QtWidgets.QToolButton()
             self.tweak_minus.setArrowType(QtCore.Qt.LeftArrow)
             self.tweak_minus.setToolTip('Tweak backward')
@@ -358,6 +358,12 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.tweak_minus.clicked.connect(lambda: self.tweak_move(-1))
             self.tweak_plus.clicked.connect(lambda: self.tweak_move(1))
             self.actual_label=QtWidgets.QLabel('—')
+            self.actual_label.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
+            self.actual_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            # Reserve space for the longest six-significant-digit scientific notation.
+            # Readback changes must not resize the tweak controls.
+            metrics=self.actual_label.fontMetrics()
+            self.actual_label.setFixedWidth(metrics.horizontalAdvance('-0.000999999')+8)
             top=QtWidgets.QHBoxLayout()
             for button in (self.tweak_minus,self.tweak_plus):
                 button.setFixedSize(30, 26)
