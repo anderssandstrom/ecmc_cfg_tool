@@ -1666,7 +1666,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         for window in getattr(self, "_hardware_trends", []):
             if not window._closed and window._axis_key == key:
                 if expanded and window._tuning is not None:
-                    window._pages.setCurrentWidget(window._tuning)
+                    window.show_motion()
                 window.show()
                 window.raise_()
                 window.activateWindow()
@@ -1688,7 +1688,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             options = (dict(writes_allowed=allowed) if self._demo else
                        AxisTuningContext(client,prefix,axis_id,base,allowed).kwargs())
             window.attach_tuning(lambda parent:TuningWindow(parent,client,base,
-                                 demo=self._demo,**options), expanded)
+                                 demo=self._demo,compact=True,**options), expanded)
         except Exception as ex:
             self.statusBar().showMessage("Tuning unavailable: "+str(ex), 10000)
 

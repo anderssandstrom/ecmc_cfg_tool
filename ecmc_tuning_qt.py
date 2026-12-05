@@ -241,11 +241,16 @@ class Trend(QtWidgets.QWidget):
 class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
     sample = QtCore.Signal(str,float,object,int) if hasattr(QtCore,'Signal') else QtCore.pyqtSignal(str,float,object,int)
 
-    def __init__(self,parent,client,base,demo=False,read_config=None,read_lag=None,read_jerk=None,write_jerk=None,read_auto_enable=None,writes_allowed=None):
+    def __init__(self,parent,client,base,demo=False,read_config=None,read_lag=None,read_jerk=None,write_jerk=None,read_auto_enable=None,writes_allowed=None, compact=False):
         super().__init__(parent)
         self.setWindowTitle('Controller tuning — '+base+(' [DEMO]' if demo else ''))
         self.setModal(False)
-        self.resize(800,570)
+        self.compact=compact
+        if compact:
+            self.setWindowTitle('Motion — '+base+(' [DEMO]' if demo else ''))
+            self.setWindowFlags(QtCore.Qt.Tool | QtCore.Qt.WindowCloseButtonHint)
+        else:
+            self.resize(800,570)
         self.client,self.base,self.demo=client,base,demo
         self.read_config=read_config
         self.read_lag=read_lag
@@ -286,6 +291,12 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         layout=QtWidgets.QVBoxLayout(self)
         controls=QtWidgets.QGridLayout()
         self.inputs={}
+        self.tweak_pending=False
+        self.tweak_deadline=0.
+        if compact:
+            layout.setContentsMargins(5,5,5,5)
+            layout.setSpacing(3)
+            controls.setSpacing(3)
         for i,(key,title,default) in enumerate((
             ('a','A',''),('b','B',''),('steps','Steps','1'),
             ('dwell','Dwell [s]','0.2'),('velo','Velocity',''),('acc','Acc [EGU/s²]',''),('dec','Dec [EGU/s²]',''))):
@@ -293,8 +304,9 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.inputs[key]=edit
             if key in ('a', 'b'):
                 edit.setPlaceholderText('Required')
-            controls.addWidget(QtWidgets.QLabel(title),0,i)
-            controls.addWidget(edit,1,i)
+            if not compact:
+                controls.addWidget(QtWidgets.QLabel(title),0,i)
+                controls.addWidget(edit,1,i)
         self.relative=QtWidgets.QCheckBox('Relative')
         self.relative.setChecked(True)
         self.snake=QtWidgets.QCheckBox('Snake')
@@ -325,75 +337,135 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.jerk_edit.setToolTip('Ruckig only. Applied before scan start through Cfg.SetAxisJerk; blank retains the IOC setting.')
         controls.addWidget(self.jerk_label,3,5)
         controls.addWidget(self.jerk_edit,3,6)
+        if compact:
+            # Retain all scan parameters; less frequently changed values expand on demand.
+            for i,(key,title) in enumerate((('a','A'),('b','B'),('steps','Steps'),('velo','Vel'),('dwell','Dwell [s]'))):
+                self.inputs[key].setMaximumWidth(58)
+                controls.addWidget(QtWidgets.QLabel(title),2,i)
+                controls.addWidget(self.inputs[key],3,i)
+            # Remove the original control placements before compact re-layout.
+            for w in (self.relative,self.snake,self.start_btn,self.stop_btn,self.kill_btn,self.mode_label,self.pause_btn,self.enable_btn,self.jerk_label,self.jerk_edit):
+                controls.removeWidget(w)
+            self.tweak_edit=QtWidgets.QLineEdit('')
+            self.tweak_edit.setPlaceholderText('Distance')
+            self.tweak_edit.setMaximumWidth(66)
+            self.tweak_minus=QtWidgets.QPushButton('−')
+            self.tweak_plus=QtWidgets.QPushButton('+')
+            self.tweak_minus.clicked.connect(lambda: self.tweak_move(-1))
+            self.tweak_plus.clicked.connect(lambda: self.tweak_move(1))
+            self.actual_label=QtWidgets.QLabel('—')
+            top=QtWidgets.QHBoxLayout()
+            for button in (self.tweak_minus,self.tweak_plus):
+                button.setFixedWidth(26)
+                button.setEnabled(False)
+            self.tweak_edit.setEnabled(False)
+            self.actual_label.setToolTip('Actual position in axis engineering units')
+            for w in (QtWidgets.QLabel('Tweak'),self.tweak_edit,self.tweak_minus,self.tweak_plus,self.actual_label,self.enable_btn):
+                top.addWidget(w)
+            layout.addLayout(top)
+            self.enable_btn.setText('Enable')
+            self.start_btn.setText('Start')
+            options=QtWidgets.QHBoxLayout()
+            options.addWidget(self.relative)
+            options.addWidget(self.snake)
+            self.more=QtWidgets.QToolButton()
+            self.more.setText('Acc/Dec…')
+            self.more.setCheckable(True)
+            options.addWidget(self.more)
+            options.addStretch()
+            controls.addLayout(options,4,0,1,5)
+            advanced=QtWidgets.QWidget()
+            adv=QtWidgets.QGridLayout(advanced)
+            adv.setContentsMargins(0,0,0,0)
+            for i,(title,edit) in enumerate((('Acc',self.inputs['acc']),('Dec',self.inputs['dec']),('Jerk',self.jerk_edit))):
+                adv.addWidget(QtWidgets.QLabel(title),0,i)
+                adv.addWidget(edit,1,i)
+            advanced.hide()
+            self.more.toggled.connect(advanced.setVisible)
+            self.more.toggled.connect(lambda _: QtCore.QTimer.singleShot(0,self.adjustSize))
+            controls.addWidget(advanced,5,0,1,5)
+            row=QtWidgets.QHBoxLayout()
+            for w in (self.start_btn,self.pause_btn,self.stop_btn,self.kill_btn):
+                row.addWidget(w)
+            controls.addLayout(row,6,0,1,5)
+            self.mode_label.hide()
+            self.jerk_label.hide()
         layout.addLayout(controls)
-        self.status=QtWidgets.QLabel('Idle — enter scan endpoints explicitly')
+        self.status=QtWidgets.QLabel('Idle' if compact else 'Idle — enter scan endpoints explicitly')
         self.status.setWordWrap(True)
+        if compact:
+            self.status.setMaximumWidth(320)
         layout.addWidget(self.status)
-        self.position=Trend([('PosSet','PosSet','#287bc0'),('PosAct','PosAct','#d06d22')])
-        self.error=Trend([('PosErr','PosErr','#a64070')])
-        layout.addWidget(self.position,1)
-        layout.addWidget(self.error,1)
-        stats=QtWidgets.QHBoxLayout()
-        self.stats_label=QtWidgets.QLabel('RMS: —    Peak: —    P–P: —')
-        stats.addWidget(self.stats_label,1)
-        self.lag_label=QtWidgets.QLabel('Lag: unknown')
-        stats.addWidget(self.lag_label)
-        reset=QtWidgets.QPushButton('Reset stats')
-        reset.clicked.connect(self.reset_stats)
-        stats.addWidget(reset)
-        layout.addLayout(stats)
-        row=QtWidgets.QHBoxLayout()
-        row.addWidget(QtWidgets.QLabel('History [s]'))
-        history=QtWidgets.QSpinBox()
-        history.setRange(2,120)
-        history.setValue(15)
-        history.valueChanged.connect(self._history)
-        row.addWidget(history)
-        clear=QtWidgets.QPushButton('Clear plots')
-        clear.clicked.connect(self.position.clear)
-        clear.clicked.connect(self.error.clear)
-        row.addWidget(clear)
-        freeze=QtWidgets.QCheckBox('Freeze')
-        freeze.toggled.connect(self.position.freeze)
-        freeze.toggled.connect(self.error.freeze)
-        row.addWidget(freeze)
-        fixed=QtWidgets.QCheckBox('Fixed ±error')
-        self.error_range=QtWidgets.QLineEdit('0.01')
-        self.error_range.setMaximumWidth(74)
-        self.error_range.setEnabled(False)
-        def scale():
-            self.error_range.setEnabled(fixed.isChecked())
-            try:
-                v=float(self.error_range.text())
-                if not math.isfinite(v) or v<=0: raise ValueError()
-                self.error.fixed_range=(-v,v) if fixed.isChecked() else None
-                self.error_range.setStyleSheet('')
-            except ValueError:
-                self.error_range.setStyleSheet('background:#ffd7d7')
-                if not fixed.isChecked(): self.error.fixed_range=None
-        fixed.toggled.connect(scale)
-        self.error_range.editingFinished.connect(scale)
-        row.addWidget(fixed)
-        row.addWidget(self.error_range)
-        export=QtWidgets.QPushButton('Export CSV')
-        export.clicked.connect(self.export_csv)
-        row.addWidget(export)
-        analyze=QtWidgets.QPushButton('Analyze in DAQ')
-        analyze.setToolTip('Open buffered position and following-error samples; no new acquisition or motion commands.')
-        analyze.clicked.connect(self.open_daq)
-        row.addWidget(analyze)
-        layout.addLayout(row)
-        readouts=QtWidgets.QGridLayout()
-        self.readouts={}
-        for column,(key,title) in enumerate((
-                ('PosAct','Actual position'), ('Target','Target command'),
-                ('PosSet','Trajectory setpoint'), ('PosErr','Position error'),
-                ('Enabled','Drive state'), ('EnableCmd','Enable request'))):
-            readouts.addWidget(QtWidgets.QLabel(title),0,column)
-            label=QtWidgets.QLabel('—')
-            readouts.addWidget(label,1,column)
-            self.readouts[key]=label
-        layout.addLayout(readouts)
+        if compact:
+            self.position=self.error=None
+            self.readouts={}
+            self.stats_label=self.lag_label=None
+        else:
+            self.position=Trend([('PosSet','PosSet','#287bc0'),('PosAct','PosAct','#d06d22')])
+            self.error=Trend([('PosErr','PosErr','#a64070')])
+            layout.addWidget(self.position,1)
+            layout.addWidget(self.error,1)
+            stats=QtWidgets.QHBoxLayout()
+            self.stats_label=QtWidgets.QLabel('RMS: —    Peak: —    P–P: —')
+            stats.addWidget(self.stats_label,1)
+            self.lag_label=QtWidgets.QLabel('Lag: unknown')
+            stats.addWidget(self.lag_label)
+            reset=QtWidgets.QPushButton('Reset stats')
+            reset.clicked.connect(self.reset_stats)
+            stats.addWidget(reset)
+            layout.addLayout(stats)
+            row=QtWidgets.QHBoxLayout()
+            row.addWidget(QtWidgets.QLabel('History [s]'))
+            history=QtWidgets.QSpinBox()
+            history.setRange(2,120)
+            history.setValue(15)
+            history.valueChanged.connect(self._history)
+            row.addWidget(history)
+            clear=QtWidgets.QPushButton('Clear plots')
+            clear.clicked.connect(self.position.clear)
+            clear.clicked.connect(self.error.clear)
+            row.addWidget(clear)
+            freeze=QtWidgets.QCheckBox('Freeze')
+            freeze.toggled.connect(self.position.freeze)
+            freeze.toggled.connect(self.error.freeze)
+            row.addWidget(freeze)
+            fixed=QtWidgets.QCheckBox('Fixed ±error')
+            self.error_range=QtWidgets.QLineEdit('0.01')
+            self.error_range.setMaximumWidth(74)
+            self.error_range.setEnabled(False)
+            def scale():
+                self.error_range.setEnabled(fixed.isChecked())
+                try:
+                    v=float(self.error_range.text())
+                    if not math.isfinite(v) or v<=0: raise ValueError()
+                    self.error.fixed_range=(-v,v) if fixed.isChecked() else None
+                    self.error_range.setStyleSheet('')
+                except ValueError:
+                    self.error_range.setStyleSheet('background:#ffd7d7')
+                    if not fixed.isChecked(): self.error.fixed_range=None
+            fixed.toggled.connect(scale)
+            self.error_range.editingFinished.connect(scale)
+            row.addWidget(fixed)
+            row.addWidget(self.error_range)
+            export=QtWidgets.QPushButton('Export CSV')
+            export.clicked.connect(self.export_csv)
+            row.addWidget(export)
+            analyze=QtWidgets.QPushButton('Analyze in DAQ')
+            analyze.setToolTip('Open buffered position and following-error samples; no new acquisition or motion commands.')
+            analyze.clicked.connect(self.open_daq)
+            row.addWidget(analyze)
+            layout.addLayout(row)
+            readouts=QtWidgets.QGridLayout()
+            self.readouts={}
+            for column,(key,title) in enumerate((
+                    ('PosAct','Actual position'), ('Target','Target command'),
+                    ('PosSet','Trajectory setpoint'), ('PosErr','Position error'),
+                    ('Enabled','Drive state'), ('EnableCmd','Enable request'))):
+                readouts.addWidget(QtWidgets.QLabel(title),0,column)
+                label=QtWidgets.QLabel('—')
+                readouts.addWidget(label,1,column)
+                self.readouts[key]=label
+            layout.addLayout(readouts)
         self.timer=QtCore.QTimer(self)
         self.timer.setInterval(50)
         self.timer.timeout.connect(self._tick)
@@ -406,6 +478,10 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.traj_type=1
             self.jerk_edit.setText('50')
             self.jerk_edit.setEnabled(True)
+        if compact:
+            if demo:
+                self.tweak_edit.setText('0.1')
+            self.adjustSize()
         # Passive monitors start when the dialog becomes visible.
 
     def _history(self,value):
@@ -423,7 +499,10 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         generation=self._monitor_generation
         self._monitor_running=True
         # Keep all graph samples, not just the most recent value at repaint.
-        for key,suffix in NATIVE_PV_SUFFIXES.items():
+        suffixes=dict(NATIVE_PV_SUFFIXES)
+        if self.compact:
+            suffixes['Tweak']='TwkDstCmd'
+        for key,suffix in suffixes.items():
             def cb(pvname=None,value=None,severity=None,_key=key,**kw):
                 self.sample.emit(_key,time.monotonic(),numeric_readback(value,severity),generation)
             try:
@@ -436,7 +515,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self._sample(key,stamp,value)
 
     def _pause_idle_monitoring(self):
-        if self.active or self.stop_pending:
+        if self.active or self.stop_pending or self.tweak_pending:
             return
         self.timer.stop()
         self._monitor_generation+=1
@@ -454,6 +533,8 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.status.setText('Monitoring paused')
         now=time.monotonic()
         for trend in (self.position,self.error):
+            if trend is None:
+                continue
             for key in trend.samples:
                 trend.append(key,now,None)
 
@@ -484,9 +565,11 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                     QtCore.QTimer.singleShot(0,self._load_jerk)
         if key=='Stat' and value is not None and int(value)&(1<<3):
             self.busy_seen_at=stamp
-        if key in self.position.samples:
+        if self.compact and key=='Tweak' and value is not None and not self.tweak_edit.text().strip():
+            self.tweak_edit.setText(f'{value:g}')
+        if self.position is not None and key in self.position.samples:
             self.position.append(key,stamp,value)
-        if key in self.error.samples:
+        if self.error is not None and key in self.error.samples:
             self.error.append(key,stamp,value)
             if value is not None and stamp>=self.stats_start:
                 self.stats_count+=1
@@ -556,7 +639,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         if not self.writes_allowed():
             self.status.setText("Write protection enabled")
             return
-        if self.active or self.stop_pending:
+        if self.active or self.stop_pending or self.tweak_pending:
             return
         self.scan_failure=''
         self._scan_stage='Read auto-enable configuration'
@@ -672,6 +755,47 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.status.setText(self.scan_failure)
             print(f'Tuning: {self.scan_failure}; Stat={self._value("Stat")}, Auto={self._value("Auto")}, EnaAct={self._value("Enabled")}, EnaCmd-RB={self._value("EnableCmd")}, auto-enable timeout={self.auto_enable_timeout:g}', flush=True)
 
+    def tweak_move(self,direction):
+        """Single relative move with the same native readiness and limits as scans."""
+        if not self.writes_allowed() or self.active or self.stop_pending or self.tweak_pending:
+            return
+        try:
+            distance=float(self.tweak_edit.text())
+            if not math.isfinite(distance) or distance<=0 or direction not in (-1,1):
+                raise ValueError('Enter a positive tweak distance')
+            self.auto_enable_timeout=0.
+            if self.read_auto_enable is not None and not self.demo:
+                timeout=float(self.read_auto_enable())
+                if math.isfinite(timeout) and timeout>0:
+                    self.auto_enable_timeout=timeout
+            if not self.demo:
+                for key in ('ErrId','Enabled','EnableCmd','Stat','Auto','PosAct','VELO','ACC','DEC'):
+                    pv=self.pvs.get(key)
+                    self.latest[key]=numeric_readback(pv.get(use_monitor=False,timeout=0.7),pv.severity) if pv is not None and pv.connected else None
+            self._ready()
+            actual=self._value('PosAct')
+            lo,hi,vmax=self._scan_limits()
+            target=actual+direction*distance
+            mode=self._mode()
+            velo=1. if self.demo else self._value('VELO')
+            acc=1. if self.demo else self._value('ACC')
+            dec=1. if self.demo else self._value('DEC')
+            if any(v is None or v<=0 for v in (velo,acc,dec)) or (vmax is not None and velo>vmax):
+                raise RuntimeError('Invalid native motion parameters')
+            if not self.writes_allowed():
+                raise RuntimeError('Write protection enabled')
+            self.tweak_sent=time.monotonic()
+            self.tweak_deadline=self.tweak_sent+max(10,4*distance/velo+4*velo/min(acc,dec))+self.auto_enable_timeout
+            self.tweak_target=target
+            self.tweak_pending=True
+            self.start_btn.setEnabled(False)
+            self.native_move_absolute(target,mode,(lo,hi))
+            self.status.setText(f'Tweak → {target:g}')
+        except Exception as ex:
+            if self.tweak_pending:
+                self.stop_scan()
+            self.status.setText(str(ex))
+
     def _move(self):
         if not self.writes_allowed():
             raise RuntimeError("Write protection enabled")
@@ -686,6 +810,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.status.setText(f'Step {self.index+1}/{len(self.points)} → {self.target:g}')
 
     def stop_scan(self):
+        self.tweak_pending=False
         self.active=False
         self.paused=self.pause_requested=False
         self.pause_btn.setEnabled(False)
@@ -702,6 +827,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.status.setText(f'STOP failed: {ex}. Retry or use local controls.')
 
     def kill_scan(self):
+        self.tweak_pending=False
         self.active=False
         self.paused=self.pause_requested=False
         self.pause_btn.setEnabled(False)
@@ -782,7 +908,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         if not self.writes_allowed():
             self.status.setText("Write protection enabled")
             return
-        if self.active or self.stop_pending:
+        if self.active or self.stop_pending or self.tweak_pending:
             return
         if not self._can_enable():
             self.status.setText('Cannot enable: axis error, busy, blocked or unavailable')
@@ -805,7 +931,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.start_btn.setEnabled(True)
 
     def _tick(self):
-        if not self.isVisible() and not self.active and not self.stop_pending:
+        if not self.isVisible() and not self.active and not self.stop_pending and not self.tweak_pending:
             self._pause_idle_monitoring()
             return
         now=time.monotonic()
@@ -819,22 +945,30 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             for key,v in (('PosSet',self.sim_pos),('PosAct',self.sim_pos-err),('PosErr',err)):
                 self._sample(key,now,v)
         self.last_tick=now
-        if self.stats_count:
-            rms=math.sqrt(self.stats_sum_sq/self.stats_count)
-            peak=max(abs(self.stats_min),abs(self.stats_max))
-            self.stats_label.setText(f'RMS: {rms:.5g}    Peak: {peak:.5g}    P–P: {self.stats_max-self.stats_min:.5g}    N: {self.stats_count}')
-        else:
-            self.stats_label.setText('RMS: —    Peak: —    P–P: —')
-        lag=self.read_lag() if self.read_lag is not None else (0.01 if self.demo else None)
-        self.error.limit=lag
-        self.lag_label.setText('Lag: '+(f'±{lag:g}' if lag is not None else 'off / unknown'))
-        if self.active and not self.writes_allowed():
+        if not self.compact:
+            if self.stats_count:
+                rms=math.sqrt(self.stats_sum_sq/self.stats_count)
+                peak=max(abs(self.stats_min),abs(self.stats_max))
+                self.stats_label.setText(f'RMS: {rms:.5g}    Peak: {peak:.5g}    P–P: {self.stats_max-self.stats_min:.5g}    N: {self.stats_count}')
+            else:
+                self.stats_label.setText('RMS: —    Peak: —    P–P: —')
+            lag=self.read_lag() if self.read_lag is not None else (0.01 if self.demo else None)
+            self.error.limit=lag
+            self.lag_label.setText('Lag: '+(f'±{lag:g}' if lag is not None else 'off / unknown'))
+        if (self.active or self.tweak_pending) and not self.writes_allowed():
             self.stop_scan()
-        self.enable_btn.setEnabled(self.writes_allowed() and not self.active and not self.stop_pending and self._needs_enable())
-        if not self.active and not self.stop_pending:
+        self.enable_btn.setEnabled(self.writes_allowed() and not self.active and not self.stop_pending and not self.tweak_pending and self._needs_enable())
+        if not self.active and not self.stop_pending and not self.tweak_pending:
             self.start_btn.setEnabled(self.writes_allowed() and (self.demo or bool(self.pvs)))
-        self.position.update()
-        self.error.update()
+        if self.compact:
+            value=self._value('PosAct')
+            self.actual_label.setText('—' if value is None else f'{value:.6g}')
+            allowed=self.writes_allowed() and not (self.active or self.stop_pending or self.tweak_pending) and self._bit(3)==0 and self._bit(5)==0
+            for w in (self.tweak_minus,self.tweak_plus,self.tweak_edit):
+                w.setEnabled(allowed)
+        else:
+            self.position.update()
+            self.error.update()
         for key,label in self.readouts.items():
             value=self._value(key)
             if key in ('Enabled','EnableCmd'):
@@ -847,6 +981,22 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 self.stop_pending=False
                 self._unlock()
                 self.status.setText(self.scan_failure or ('Drive disabled' if self.killing else 'Stopped'))
+            return
+        if self.tweak_pending:
+            try:
+                self._ready()
+            except Exception as ex:
+                self.stop_scan()
+                self.scan_failure=f'Tweak aborted: {ex}'
+                self.status.setText(self.scan_failure)
+                return
+            if now>=self.tweak_sent+0.25 and self._bit(3)==0 and self._bit(5)==0 and self._value('PosSet') is not None and abs(self._value('PosSet')-self.tweak_target)<=max(1e-8,abs(self.tweak_target)*1e-10):
+                self.tweak_pending=False
+                self.status.setText('Tweak complete')
+            elif now>=self.tweak_deadline:
+                self.stop_scan()
+                self.scan_failure='Tweak timed out; STOP requested'
+                self.status.setText(self.scan_failure)
             return
         if not self.active:
             return
@@ -882,8 +1032,8 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             print(f'Tuning: {self.scan_failure}', flush=True)
 
     def closeEvent(self,event):
-        if self.active or self.stop_pending:
-            if self.active:
+        if self.active or self.stop_pending or self.tweak_pending:
+            if self.active or self.tweak_pending:
                 self.stop_scan()
             if self.stop_pending and not self.demo:
                 event.ignore()

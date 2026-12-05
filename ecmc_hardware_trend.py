@@ -81,6 +81,12 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         analyze.clicked.connect(self._analyze_daq)
         controls.addWidget(analyze)
         self._daq_windows=[]
+        self.motion_button = QtWidgets.QToolButton(self)
+        self.motion_button.setText('Motion…')
+        self.motion_button.setToolTip('Open compact axis motion controls')
+        self.motion_button.clicked.connect(self.show_motion)
+        self.motion_button.hide()
+        controls.addWidget(self.motion_button)
         controls.addStretch(1)
         layout.addLayout(controls)
         self.trend = Trend([])
@@ -187,16 +193,20 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         """One modeless window; reuse the established tuning widget and engine."""
         if self._tuning is None:
             self._tuning = factory(self)
-            self._tuning.setWindowFlags(QtCore.Qt.Widget)
-            self._pages.addTab(self._tuning, "Tuning")
+            self.motion_button.show()
             from ecmc_excitation_preview import ExcitationPreview
             self._excitation = ExcitationPreview(self)
             self._pages.addTab(self._excitation, "Excitation")
-            self.resize(max(self.width(),1100),max(self.height(),760))
             self._pages.tabBar().show()
         if expanded:
-            self._pages.setCurrentWidget(self._tuning)
+            self.show_motion()
         self.setWindowTitle("Motion Analysis & Tuning — " + self._tuning.base)
+
+    def show_motion(self):
+        if self._tuning is not None and not self._closed:
+            self._tuning.show()
+            self._tuning.raise_()
+            self._tuning.activateWindow()
 
     def add_pv(self, name, demo_value=None):
         name = str(name).strip()
