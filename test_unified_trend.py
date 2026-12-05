@@ -89,6 +89,40 @@ class UnifiedTrendTests(unittest.TestCase):
         finally:
             panel.close()
 
+    def test_mixed_stream_keeps_epics_and_rt_independent(self):
+        window=HardwareTrendWindow([])
+        try:
+            window.add_pv("TEST:M1-PosAct",rt=True)
+            # Use a synthetic EPICS sample without opening a CA connection.
+            epics="TEST:M1-PosAct"
+            window._rt_keys.discard(epics)
+            window.trend.sampled_keys.discard(epics)
+            window.trend.append(epics,1.,42.)
+            window._rt_started("TEST",("ax1.enc.actpos","ax1.traj.setpos"),"live")
+            a="RT TEST:ax1.enc.actpos"
+            b="RT TEST:ax1.traj.setpos"
+            info=dict(rate=1000,sequence=0,dropped=0,missing=0)
+            window._rt_data({"ax1.enc.actpos":[(0.,1.),(.001,2.)],
+                             "ax1.traj.setpos":[(0.,3.),(.001,4.)]},info)
+            window._rt_data({"ax1.enc.actpos":[(0.,1.),(.001,2.),(.004,5.)],
+                             "ax1.traj.setpos":[(0.,3.),(.001,4.),(.004,6.)]},info)
+            self.assertEqual([v for _,v in window.trend.samples[a]],[1.,2.,None,5.])
+            self.assertEqual([t for t,_ in window.trend.samples[a]],
+                             [t for t,_ in window.trend.samples[b]])
+            self.assertAlmostEqual(window.trend.samples[a][1][0]-window.trend.samples[a][0][0],.001)
+            self.assertIn(a,window.trend.sampled_keys)
+            self.assertNotIn(epics,window.trend.sampled_keys)
+            window._rt_finished()
+            window._rt_started("TEST",("ax1.enc.actpos",),"live")
+            window._rt_data({"ax1.enc.actpos":[(0.,9.)]},info)
+            self.assertEqual(list(window.trend.samples[epics]),[(1.,42.)])
+            self.assertEqual(window.trend.samples[a][-1][1],9.)
+            self.assertEqual(window.trend.samples[a][-2][1],None)
+            self.assertTrue(all(x[0]<y[0] for x,y in zip(window.trend.samples[a],list(window.trend.samples[a])[1:])))
+            window._rt_finished()
+        finally:
+            window.close()
+
     def test_axis_context_is_fixed(self):
         client=Mock()
         client.get.return_value="1"

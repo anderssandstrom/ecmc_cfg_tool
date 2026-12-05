@@ -40,6 +40,15 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._rate_at = time.monotonic()
         self._rate = {}
         self._pvs = []
+        self._rt_keys=set()
+        self._rt_session={}
+        self._rt_origin=None
+        self._rt_last={}
+        self._rt_rate=0.
+        self._rt_active=False
+        self._rt_status=''
+        self._rt_error=''
+        self._rt_clear_after=-math.inf
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(5)
@@ -53,9 +62,14 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         if demo_value is None:
             from ecmc_fast_capture_qt import FastCapturePanel
             self._fast_capture = FastCapturePanel(self)
+            self._fast_capture.mixed_live=True
+            self._fast_capture.capture_started.connect(self._rt_started)
+            self._fast_capture.capture_data.connect(self._rt_data)
+            self._fast_capture.capture_finished.connect(self._rt_finished)
+            self._fast_capture.capture_failed.connect(self._rt_failed)
             if pvs and ":" in pvs[0]:
                 self._fast_capture.prefix.setText(pvs[0].split(":",1)[0])
-            self._pages.addTab(self._fast_capture, "Fast Capture")
+            self._pages.addTab(self._fast_capture, "RT settings")
             self._pages.tabBar().show()
         layout = QtWidgets.QVBoxLayout(self._trend_page)
         layout.setContentsMargins(0,0,0,0)
@@ -156,7 +170,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self.plot_area.setWidget(self.plot_root)
         layout.addWidget(self.plot_area, 1)
         self.curves = QtWidgets.QTableWidget(0, 5)
-        self.curves.setHorizontalHeaderLabels(["Show / PV", "Color", "Value", "Events/s", "Y-axis"])
+        self.curves.setHorizontalHeaderLabels(["Signal (RT = sampler)", "Color", "Value", "Samples/s", "Y-axis"])
         self.curves.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.curves.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.curves.horizontalHeader().setStretchLastSection(False)
@@ -173,6 +187,20 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         remove.clicked.connect(self._remove_selected)
         manage.addWidget(add)
         manage.addWidget(remove)
+        if self._fast_capture is not None:
+            rt_settings=QtWidgets.QPushButton('RT signals…')
+            rt_settings.setToolTip('Configure RT sources and acquisition settings')
+            rt_settings.clicked.connect(lambda: self._pages.setCurrentWidget(self._fast_capture))
+            manage.addWidget(rt_settings)
+            self.rt_start=QtWidgets.QPushButton('Start RT')
+            self.rt_stop=QtWidgets.QPushButton('Stop RT')
+            self.rt_stop.setEnabled(False)
+            self.rt_start.clicked.connect(self._fast_capture._start)
+            self.rt_stop.clicked.connect(self._fast_capture._stop)
+            manage.addWidget(self.rt_start)
+            manage.addWidget(self.rt_stop)
+            self._fast_capture.mode.currentIndexChanged.connect(self._rt_controls)
+            self._rt_controls()
         manage.addStretch(1)
         layout.addLayout(manage)
         self.status = QtWidgets.QLabel("Connecting…")
@@ -220,9 +248,11 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._tuning.raise_()
             self._tuning.activateWindow()
 
-    def add_pv(self, name, demo_value=None):
+    def add_pv(self, name, demo_value=None, rt=False):
         name = str(name).strip()
         if not name or name in self._pvs or self._closed:
+            return False
+        if rt and self._demo_value is not None:
             return False
         if self._demo_value is not None and demo_value is None:
             demo_value = self._demo_value
@@ -240,7 +270,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._color_index += 1
         self._visible[name] = True
         self._axes[name] = 'Left'
-        if demo_value is not None:
+        if rt:
+            self._rt_keys.add(name)
+            self.trend.sampled_keys.add(name)
+        elif demo_value is not None:
             self._providers[name] = demo_value
         else:
             try:
@@ -257,6 +290,89 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._refresh_table()
         self._rebuild_plots()
         return True
+
+    def _rt_controls(self,*_):
+        if self._fast_capture is None:
+            return
+        self.rt_start.setEnabled(not self._rt_active and self._fast_capture.mode.currentData()=='live')
+        self.rt_stop.setEnabled(self._rt_active)
+
+    def _rt_started(self,prefix,sources,mode):
+        self._rt_active=True
+        self._rt_error=''
+        self._rt_session={}
+        self._rt_origin=None
+        self._rt_last={}
+        self._rt_rate=0.
+        self._rt_clear_after=-math.inf
+        self._rt_controls()
+        if mode!='live':
+            self._rt_status='Legacy capture running in RT settings'
+            return
+        self._rt_status='RT: connecting'
+        for source in sources:
+            key='RT '+prefix.rstrip(':')+':'+source
+            if key not in self._pvs:
+                self.add_pv(key,rt=True)
+            self._rt_session[source]=key
+        self._pages.setCurrentWidget(self._trend_page)
+
+    def _rt_data(self,series,info):
+        if not self._rt_session or not self._rt_active:
+            return
+        end=max((rows[-1][0] for rows in series.values() if rows),default=None)
+        if end is None:
+            return
+        if self._rt_origin is None:
+            # Anchor once per session, not on each block. Delivery latency
+            # is unknown; spacing and cross-channel phase remain exact.
+            self._rt_origin=time.monotonic()-end
+            # Prevent a restarted session from overlapping retained history.
+            # The offset is common to every RT signal.
+            latest=max((self.trend.samples[k][-1][0] for k in self._rt_session.values()
+                        if k in self.trend.samples and self.trend.samples[k]),default=-math.inf)
+            first=min(rows[0][0] for rows in series.values() if rows)
+            self._rt_origin=max(self._rt_origin,latest-first+1e-6)
+        rate=info.get('rate',self._rt_rate)
+        if rate>0:
+            self._rt_rate=rate
+        for source,key in self._rt_session.items():
+            if key not in self._rt_keys:
+                continue
+            previous=self._rt_last.get(source)
+            for stamp,value in series.get(source,()):
+                if previous is not None and stamp<=previous:
+                    continue
+                absolute=self._rt_origin+stamp
+                if absolute<=self._rt_clear_after:
+                    previous=stamp
+                    continue
+                if self.trend.samples[key]:
+                    last=self.trend.samples[key][-1][0]
+                    if previous is None or (self._rt_rate>0 and stamp-previous>1.5/self._rt_rate):
+                        self.trend.append(key,(last+absolute)/2,None)
+                self.trend.append(key,absolute,value)
+                previous=stamp
+                self._latest[key]=value
+                self._counts[key]=self._counts.get(key,0)+1
+            if previous is not None:
+                self._rt_last[source]=previous
+        if info:
+            self._rt_status=f"RT {self._rt_rate:g} Hz | dropped {info.get('dropped',0)} | missing {info.get('missing',0)} | approximate EPICS/RT alignment"
+
+    def _rt_failed(self,message):
+        self._rt_error=message
+        self._rt_status='RT error: '+message
+
+    def _rt_finished(self):
+        self._rt_active=False
+        self._rt_controls()
+        if self._rt_error:
+            self._rt_status='RT error: '+self._rt_error
+        elif self._rt_session:
+            self._rt_status='RT stopped | '+self._rt_status
+        else:
+            self._rt_status='Legacy capture finished'
 
     def _add_dialog(self):
         name, ok = QtWidgets.QInputDialog.getText(self, "Add PV", "Full PV name:")
@@ -276,6 +392,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 except Exception:
                     pass
             self._pvs.remove(name)
+            self._rt_keys.discard(name)
+            self.trend.sampled_keys.discard(name)
             self.trend.samples.pop(name, None)
             if self.trend.frozen is not None:
                 self.trend.frozen[1].pop(name, None)
@@ -387,6 +505,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 plot = Trend([entry])
                 plot.include_zero = False
                 plot.sample_hold = self.trend.sample_hold
+                plot.sampled_keys = self.trend.sampled_keys
                 plot.axis_precision = 12
                 plot.history = self.trend.history
                 plot.samples = {name: self.trend.samples[name]}
@@ -493,6 +612,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         with self._lock:
             self._pending.clear()
             self._dropped = 0
+        self._rt_clear_after=time.monotonic()
         self.trend.clear()
         self._reset_zoom()
         self._sync_plots()
@@ -525,7 +645,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self.curves.item(i, 2).setText("—" if value is None else f"{value:.12g}")
             self.curves.item(i, 3).setText(f"{self._rate.get(key, 0):.0f}")
         self.curves.blockSignals(False)
-        self.status.setText(f"{len(self._pvs)} PV(s)" +
+        self.status.setText(f"{len(self._pvs)-len(self._rt_keys)} EPICS · {len(self._rt_keys)} RT" +
+            (" | "+self._rt_status if self._rt_status else "") +
             (f" | Dropped events: {self._dropped}" if self._dropped else ""))
 
     def closeEvent(self, event):
@@ -534,7 +655,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             event.ignore()
             return
         if self._tuning is not None and not self._tuning.close():
-            self._pages.setCurrentWidget(self._tuning)
+            self.show_motion()
             event.ignore()
             return
         with self._lock:

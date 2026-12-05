@@ -48,9 +48,14 @@ class CaptureThread(QtCore.QThread):
         except Exception as ex: self.failure.emit(str(ex))
 
 class FastCapturePanel(QtWidgets.QWidget):
+    capture_started=Signal(str,object,str)
+    capture_data=Signal(object,object)
+    capture_finished=Signal()
+    capture_failed=Signal(str)
     def __init__(self,parent=None):
         super().__init__(parent)
         self.worker=None
+        self.mixed_live=False
         self.series={}
         self.windows=[]
         layout=QtWidgets.QVBoxLayout(self)
@@ -285,16 +290,19 @@ class FastCapturePanel(QtWidgets.QWidget):
         self.worker.live.connect(self._live_result)
         self.worker.result.connect(self._result)
         self.worker.failure.connect(self.status.setText)
+        self.worker.failure.connect(self.capture_failed.emit)
         self.worker.source_failure.connect(self._show_source_failure)
         self.worker.finished.connect(self._finished)
         self.start.setEnabled(False); self.stop.setEnabled(True)
         for widget in (self.prefix,self.sources,self.source_results,self.source_filter,self.samples,self.divisor,self.publish_rate,self.history,self.mode):
             widget.setEnabled(False)
         self.status.setText("Connecting…")
+        self.capture_started.emit(prefix,tuple(sources),self.mode.currentData())
         self.worker.start()
 
     def _show_source_failure(self, message, source):
         self.status.setText(message)
+        self.capture_failed.emit(message)
         block = self.sources.document().firstBlock()
         while block.isValid():
             if block.text().strip() == source:
@@ -314,14 +322,20 @@ class FastCapturePanel(QtWidgets.QWidget):
     def _finished(self):
         worker=self.worker; self.worker=None
         worker.deleteLater()
+        self.capture_finished.emit()
         self.start.setEnabled(True); self.stop.setEnabled(False)
         for widget in (self.prefix,self.sources,self.source_results,self.source_filter,self.samples,self.divisor,self.publish_rate,self.history,self.mode):
             widget.setEnabled(True)
     def _live_result(self,series,info):
-        self._display(series,live=True)
+        self.capture_data.emit(series,info)
+        if not self.mixed_live:
+            self._display(series,live=True)
         self.status.setText(f"Live · {info['rate']:g} Hz · block {info['sequence']} · IOC dropped {info['dropped']} · missing {info['missing']}")
     def _result(self,series):
-        self._display(series,live=bool(self.worker and self.worker.streaming))
+        if self.worker and self.worker.streaming:
+            self.capture_data.emit(series,{})
+        if not (self.mixed_live and self.worker and self.worker.streaming):
+            self._display(series,live=bool(self.worker and self.worker.streaming))
     def _display(self,series,live=False):
         if self._clear_after is not None:
             series={key:[(t,v) for t,v in rows if t>self._clear_after] for key,rows in series.items()}

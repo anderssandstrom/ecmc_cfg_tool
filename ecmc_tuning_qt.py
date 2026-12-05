@@ -44,6 +44,7 @@ class Trend(QtWidgets.QWidget):
         self.right_include_zero = False
         self.limit = None
         self.sample_hold = False
+        self.sampled_keys = set()
         self.setMinimumHeight(145)
         self._view = None
         self._paint_view = None
@@ -161,7 +162,7 @@ class Trend(QtWidgets.QWidget):
         start = now-self.history
         if self._view is not None:
             start,now = self._view[0]
-        curves = {key: held_points(source.get(key, ()), start, now) if self.sample_hold
+        curves = {key: held_points(source.get(key, ()), start, now) if self.sample_hold and key not in self.sampled_keys
                   else [(t,v) for t,v in source.get(key, ()) if start<=t<=now]
                   for key, _, _ in self.series}
         data = {key: [(t,v) for t,v in seq if v is not None] for key,seq in curves.items()}
