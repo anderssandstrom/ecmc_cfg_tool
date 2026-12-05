@@ -1665,15 +1665,20 @@ class IocNavigator(QtWidgets.QMainWindow):
         key = (prefix, base, axis_id, self._demo)
         for window in getattr(self, "_hardware_trends", []):
             if not window._closed and window._axis_key == key:
-                window.show()
-                window.raise_()
-                window.activateWindow()
                 if expanded and window._tuning is not None:
                     window.show_motion()
+                elif not expanded:
+                    if not window._pvs:
+                        for suffix in ('-PosAct','-PosSet','-TgtPosCmd','-PosErr'):
+                            window.add_pv(base+suffix)
+                    window.show()
+                    window.raise_()
+                    window.activateWindow()
                 return
         pvs = [base+s for s in ("-PosAct","-PosSet","-TgtPosCmd","-PosErr")]
         demo_value = (lambda name: 0.) if self._demo else None
-        window = self._open_hardware_trend(pvs, demo_value=demo_value)
+        window = self._open_hardware_trend(pvs if not expanded else [], demo_value=demo_value,
+                                           show=not expanded, allow_empty=expanded)
         if window is None:
             return
         window._axis_key = key
@@ -1687,13 +1692,13 @@ class IocNavigator(QtWidgets.QMainWindow):
             allowed = lambda: not self.widget_protection.isChecked()
             options = (dict(writes_allowed=allowed) if self._demo else
                        AxisTuningContext(client,prefix,axis_id,base,allowed).kwargs())
-            window.attach_tuning(lambda parent:TuningWindow(parent,client,base,
+            window.attach_tuning(lambda parent:TuningWindow(self,client,base,
                                  demo=self._demo,compact=True,**options), expanded)
         except Exception as ex:
             self.statusBar().showMessage("Tuning unavailable: "+str(ex), 10000)
 
-    def _open_hardware_trend(self, pvs, add=False, demo_value=None):
-        if not pvs or (self._demo and demo_value is None):
+    def _open_hardware_trend(self, pvs, add=False, demo_value=None, show=True, allow_empty=False):
+        if (not pvs and not allow_empty) or (self._demo and demo_value is None):
             return
         windows = getattr(self, "_hardware_trends", [])
         windows = [w for w in windows if not w._closed]
@@ -1717,10 +1722,11 @@ class IocNavigator(QtWidgets.QMainWindow):
                                  if window in self._hardware_trends else None)
         if window._fast_capture is not None:
             prefix = self._snapshot.get("prefix", "").rstrip(":")
-            if prefix and pvs[0].startswith(prefix + ":"):
+            if prefix and pvs and pvs[0].startswith(prefix + ":"):
                 window._fast_capture.prefix.setText(prefix)
             self._update_fast_sources(window)
-        window.show()
+        if show:
+            window.show()
         return window
 
     def _open_plc_fast_capture(self, prefix, sources, add=False):

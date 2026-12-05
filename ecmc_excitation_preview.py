@@ -7,6 +7,10 @@ class ExcitationPreview(QtWidgets.QWidget):
     def __init__(self,parent=None):
         super().__init__(parent)
         layout=QtWidgets.QVBoxLayout(self)
+        self.notice=QtWidgets.QLabel('Under construction — not in use. Offline preview only; no motion execution.')
+        self.notice.setWordWrap(True)
+        self.notice.setStyleSheet('font-weight: bold;')
+        layout.addWidget(self.notice)
         self.mode=QtWidgets.QComboBox()
         for label,key in (("Step response","step"),("Single sine","sine"),
                           ("Stepped sine","stepped"),("Chirp","chirp"),("PRBS","prbs")):

@@ -77,9 +77,26 @@ class NavigatorLifecycleTest(unittest.TestCase):
                 self.assertEqual([window._pages.tabText(i) for i in range(window._pages.count())], expected)
                 if value == "1":
                     count=len(self.nav._hardware_trends)
+                    window.hide()
                     panel.motion_button.click()
+                    self.assertFalse(window.isVisible())
                     self.assertEqual(len(self.nav._hardware_trends),count)
                     self.assertTrue(window._tuning.isVisible())
+
+    def test_motion_shortcut_does_not_open_trend(self):
+        axis=dict(self.nav._snapshot["axes"][0],axis_type="1")
+        self.nav._open_native_axis_expert(axis)
+        panel=self.nav.tabs.currentWidget()
+        panel.motion_button.click()
+        window=self.nav._hardware_trends[-1]
+        self.assertFalse(window.isVisible())
+        self.assertTrue(window._tuning.isVisible())
+        self.assertEqual(window._pvs,[])
+        motion=window._tuning
+        panel._trend_position()
+        self.assertTrue(window.isVisible())
+        self.assertEqual(len(window._pvs),4)
+        self.assertIs(window._tuning,motion)
 
     def test_config_reuse_and_shutdown(self):
         axis = self.nav._snapshot["axes"][0]

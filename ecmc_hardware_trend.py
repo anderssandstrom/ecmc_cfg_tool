@@ -71,7 +71,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._fast_capture.add_to_trend.connect(self._add_rt_to_trend)
             if pvs and ":" in pvs[0]:
                 self._fast_capture.prefix.setText(pvs[0].split(":",1)[0])
-            self._pages.addTab(self._fast_capture, "RT settings")
+            self._pages.addTab(self._fast_capture, "RT trend")
             self._pages.tabBar().show()
         layout = QtWidgets.QVBoxLayout(self._trend_page)
         layout.setContentsMargins(0,0,0,0)
@@ -309,7 +309,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         self._rt_clear_after=-math.inf
         self._rt_controls()
         if mode!='live':
-            self._rt_status='Legacy capture running in RT settings'
+            self._rt_status='Legacy capture running in RT trend'
             return
         self._rt_status='RT: connecting'
         for source in sources:
