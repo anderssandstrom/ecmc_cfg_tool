@@ -10,7 +10,7 @@ from ecmc_tuning_qt import Trend
 from ecmc_acquisition import export_event_csv
 
 Signal = getattr(QtCore, 'Signal', None) or QtCore.pyqtSignal
-DEFAULT_AXIS_FIELDS = ("enc.actpos", "traj.setpos", "enc.actvel", "traj.setvel")
+DEFAULT_AXIS_FIELDS = ("enc.actpos", "traj.setpos", "enc.actvel", "traj.setvel", "cntrl.error")
 
 class CaptureThread(QtCore.QThread):
     result=Signal(object)
@@ -330,6 +330,7 @@ class FastCapturePanel(QtWidgets.QWidget):
             (f"ax{axis_id}.traj.setpos", "Position setpoint"),
             (f"ax{axis_id}.enc.actvel", "Encoder velocity"),
             (f"ax{axis_id}.traj.setvel", "Velocity setpoint"),
+            (f"ax{axis_id}.cntrl.error", "Controller position error"),
             (f"ax{axis_id}.traj.targetpos", "Trajectory target"),
             ("ec0.s2.status", "EtherCAT entry"),
             ("ec0.s2.status.3", "EtherCAT entry bit"),
