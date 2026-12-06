@@ -185,3 +185,21 @@ def write_plc_once(prefix, index, scope, name, value, timeout=3.0, command_clien
             raise RuntimeError("Acknowledgement timed out")
         except Exception as exc:
             raise RuntimeError(f"{exc}; verify the PLC value before any further write (no retry)") from exc
+
+
+def fetch_write_enabled(prefix, timeout=0.5, epics_module=None):
+    """Read IOC admission status; unavailable or invalid means unknown."""
+    try:
+        if epics_module is None:
+            import epics as epics_module
+        pv = epics_module.PV(prefix.rstrip(':') + ':MCU-PlcWriteEna-RB',
+                             auto_monitor=False, connection_timeout=timeout)
+        if not pv.wait_for_connection(timeout=timeout):
+            return None
+        data = pv.get_with_metadata(use_monitor=False, timeout=timeout)
+        if not data or data.get('severity') not in (0, 1, 2):
+            return None
+        value = data.get('value')
+        return bool(value) if value in (0, 1) else None
+    except Exception:
+        return None
