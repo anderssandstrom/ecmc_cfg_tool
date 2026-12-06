@@ -21,6 +21,20 @@ def _load_catalog(path):
         for key, signals in extra["panels"].items():
             catalog["panels"][key] = sorted(set(catalog["panels"].get(key, [])) | set(signals))
             catalog.setdefault("overview", {}).setdefault(key, signals)
+    # Older generated snapshots confuse the infoData02 slot with drive 02.
+    # Only normalize the known single-axis legacy servo panels/definitions.
+    # Do not rename genuine second-channel signals in dual-drive hardware.
+    single_axis_temp = {
+        "Ex72x1", "EL7211-0010_ALL", "EL7211-0010_CSP_ALL",
+        "EL7211-9014_ALL", "EL7211-9014_CSP_ALL", "EL7221-9014_ALL",
+        "EP7211-0034_ALL", "EP7211-0034_CSP_ALL", "EP7211-0034_ALL_FB",
+    }
+    for key in single_axis_temp:
+        for section in ("panels", "overview", "generated_database"):
+            signals = catalog.get(section, {}).get(key)
+            if signals is not None and "Drv02-TmpAct" in signals:
+                catalog[section][key] = sorted(
+                    (set(signals) - {"Drv02-TmpAct"}) | {"Drv01-TmpAct"})
     return catalog
 
 def load_catalog():
