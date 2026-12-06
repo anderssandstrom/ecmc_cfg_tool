@@ -1,5 +1,5 @@
 import unittest
-from ecmc_plc_metadata import writable_plc_name, write_plc_once
+from ecmc_plc_metadata import writable_plc_name, write_plc_once, fetch_write_enabled
 
 
 class FakeClient:
@@ -69,6 +69,35 @@ class TestPlcWriteOnce(unittest.TestCase):
             ("TEST:MCU-CmdLong.BOUT", "GetPLCWriteToken()"),
             ("TEST:MCU-CmdLong.BOUT", f"WritePLCVarOnce(3,{name},100000,8)"),
             ("TEST:MCU-CmdLong.BOUT", "GetPLCWriteStatus(8)")])
+
+    def test_write_permission_status(self):
+        class FakeEpics:
+            def __init__(self, connected, data):
+                self.connected, self.data = connected, data
+
+            def PV(self, name, **kwargs):
+                assert name == "TEST:MCU-PlcWriteEna-RB"
+                assert not kwargs["auto_monitor"]
+                return self
+
+            def wait_for_connection(self, **kwargs):
+                return self.connected
+
+            def get_with_metadata(self, **kwargs):
+                assert not kwargs["use_monitor"]
+                return self.data
+
+        for connected, data, expected in (
+            (True, {"value": 1, "severity": 0}, True),
+            (True, {"value": 0, "severity": 0}, False),
+            (True, {"value": 1, "severity": 3}, None),
+            (True, {"value": 2, "severity": 0}, None),
+            (True, None, None),
+            (False, {"value": 1, "severity": 0}, None),
+        ):
+            with self.subTest(connected=connected, data=data):
+                self.assertIs(fetch_write_enabled("TEST:", epics_module=FakeEpics(connected, data)),
+                              expected)
 
     def test_invalid_value(self):
         client = FakeClient([])
