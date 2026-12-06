@@ -4,7 +4,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices, fast_sampler_source, writable_plc_name, write_plc_once
+from ecmc_plc_metadata import fetch_metadata, fetch_values, registered_index_at, watchable_indices, fast_sampler_source, writable_plc_name, write_plc_once, fetch_write_enabled
 from ecmc_plc_demo import demo_program, demo_snapshot
 
 
@@ -29,6 +29,9 @@ class PlcBrowser(QtWidgets.QWidget):
         self.future = None
         self._write_index = None
         self._write_protected = True
+        self._ioc_write_enabled = None
+        self._status_future = None
+        self._next_status = 0.0
         self.variables = []
         self.watchable = set()
         self.values = {}
@@ -47,7 +50,12 @@ class PlcBrowser(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         self.refresh = QtWidgets.QPushButton('Load compiled PLC source')
         self.refresh.clicked.connect(self._load)
-        layout.addWidget(self.refresh)
+        header = QtWidgets.QHBoxLayout()
+        header.addWidget(self.refresh, 1)
+        self.write_status = QtWidgets.QLabel('PLC writes: unknown')
+        self.write_status.setToolTip('IOC-wide online PLC write permission; read-only status')
+        header.addWidget(self.write_status)
+        layout.addLayout(header)
         self.read_values = QtWidgets.QPushButton('Refresh watch list')
         self.read_values.setEnabled(False)
         self.read_values.clicked.connect(self._load_values)
@@ -97,6 +105,11 @@ class PlcBrowser(QtWidgets.QWidget):
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(100)
         self.timer.timeout.connect(self._poll)
+        self.write_status_timer = QtCore.QTimer(self)
+        self.write_status_timer.setInterval(250)
+        self.write_status_timer.timeout.connect(self._poll_write_status)
+        if self.demo:
+            self.write_status.setText('PLC writes: demo (disabled)')
         # A completed worker never calls Qt; destroying a tab cannot deliver into it.
         executor = self.executor
         weakref.finalize(self, executor.shutdown, wait=False, cancel_futures=True)
@@ -286,7 +299,35 @@ class PlcBrowser(QtWidgets.QWidget):
             self.refresh.setEnabled(not self.pending_pages)
             self.read_values.setEnabled(bool(self.watched) and not self.pending_pages)
 
+    def _poll_write_status(self):
+        if self.demo or not self.isVisible():
+            return
+        if self._status_future is not None:
+            if not self._status_future.done():
+                return
+            try:
+                self._ioc_write_enabled = self._status_future.result()
+            except Exception:
+                self._ioc_write_enabled = None
+            self._status_future = None
+            self._next_status = time.monotonic() + 2.0
+            labels = {True: 'enabled', False: 'disabled', None: 'unknown'}
+            self.write_status.setText('PLC writes: ' + labels[self._ioc_write_enabled])
+            self.write_status.setStyleSheet({True: 'color: #26804b;', False: '', None: 'color: #b07820;'}[self._ioc_write_enabled])
+        if self.future is None and self._status_future is None and time.monotonic() >= self._next_status:
+            self._status_future = self.executor.submit(fetch_write_enabled, self.prefix)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.demo:
+            self._next_status = 0.0
+            self.write_status_timer.start()
+
     def hideEvent(self,event):
+        self.write_status_timer.stop()
+        self._ioc_write_enabled = None
+        self.write_status.setText('PLC writes: demo (disabled)' if self.demo else 'PLC writes: unknown')
+        self.write_status.setStyleSheet('')
         self.hover_timer.stop()
         self.hover_index=None
         QtWidgets.QToolTip.hideText()
@@ -388,6 +429,7 @@ class PlcBrowser(QtWidgets.QWidget):
 
     def _can_write(self, index):
         return (not self.demo and not self._write_protected
+                and self._ioc_write_enabled is not False
                 and self.future is None and index in self.watchable
                 and 0 <= index < len(self.variables)
                 and writable_plc_name(*self.variables[index]))
