@@ -190,6 +190,7 @@ class PlcBrowser(QtWidgets.QWidget):
             self._queue_page(index//32)
 
     def _source_menu(self, pos):
+        self.hover_timer.stop()
         index = self._index_at(pos)
         menu = self.source.createStandardContextMenu()
         if index is not None:
@@ -427,12 +428,21 @@ class PlcBrowser(QtWidgets.QWidget):
     def set_write_protected(self, protected):
         self._write_protected = bool(protected)
 
+    def _write_block_reason(self, index):
+        if self.demo:
+            return 'Demo mode'
+        if self._write_protected:
+            return 'GUI write protection is active'
+        if self._ioc_write_enabled is False:
+            return 'IOC PLC writes are disabled'
+        if self.future is not None and not self._fetching_values:
+            return 'Another PLC operation is running'
+        if index not in self.watchable or not 0 <= index < len(self.variables) or not writable_plc_name(*self.variables[index]):
+            return 'Variable is not writable'
+        return ''
+
     def _can_write(self, index):
-        return (not self.demo and not self._write_protected
-                and self._ioc_write_enabled is not False
-                and self.future is None and index in self.watchable
-                and 0 <= index < len(self.variables)
-                and writable_plc_name(*self.variables[index]))
+        return not self._write_block_reason(index)
 
     def _write_action(self, menu, index):
         if self.demo or index not in self.watchable or not 0 <= index < len(self.variables):
@@ -440,7 +450,10 @@ class PlcBrowser(QtWidgets.QWidget):
         if not writable_plc_name(*self.variables[index]):
             return
         action = menu.addAction("Write value once…", lambda: self._write_once(index))
-        action.setEnabled(self._can_write(index))
+        reason = self._write_block_reason(index)
+        action.setEnabled(not reason)
+        if reason:
+            action.setText('Write value once… (' + reason + ')')
 
     def _write_once(self, index):
         import math
@@ -473,6 +486,11 @@ class PlcBrowser(QtWidgets.QWidget):
             return
         self.hover_timer.stop()
         self.pending_pages.clear()
+        # A hover snapshot is read-only. Let it finish before submitting a write.
+        # Never overwrite its future or enqueue a write behind an unconfirmed write.
+        if self.future is not None:
+            self.status.setText('PLC snapshot in progress; retry Write once after it finishes.')
+            return
         self.values.pop(index, None)
         self.page_times.pop(index//32, None)
         self._filter()
