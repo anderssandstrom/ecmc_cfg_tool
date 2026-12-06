@@ -65,6 +65,7 @@ class AxisTroubleshooting(QtWidgets.QWidget):
         self.closed=False
         self.protected=False
         self.pending={}
+        self._task_completions={}
         self.controls={}
         self.drafts={}
         self.tweak_fields={}
@@ -332,20 +333,27 @@ class AxisTroubleshooting(QtWidgets.QWidget):
             self.feedback[base].clear()
             self.feedback[base].setToolTip('')
         task.stop_command=stop
+        # Keep ownership in Python while the worker and queued result exist.
+        task.setAutoDelete(False)
         self.pending.setdefault(base,set()).add(task)
-        def done(error):
-            self.pending.get(base,set()).discard(task)
-            if not self.closed:
-                self._update_controls()
-                if error:
-                    if base in self.feedback:
-                        self.feedback[base].setText(error)
-                        self.feedback[base].setToolTip(error)
-                elif type(task) is PositionTask:
-                    self.drafts.get(base,set()).clear()
-        task.signals.finished.connect(done)
+        self._task_completions[task.signals]=(base,task)
+        task.signals.finished.connect(self._task_finished, QtCore.Qt.QueuedConnection)
         self._update_controls()
         (self.stop_pool if stop else QtCore.QThreadPool.globalInstance()).start(task)
+
+    def _task_finished(self,error):
+        entry=self._task_completions.pop(self.sender(),None)
+        if entry is None:
+            return
+        base,task=entry
+        self.pending.get(base,set()).discard(task)
+        if not self.closed:
+            self._update_controls()
+            if error and base in self.feedback:
+                self.feedback[base].setText(error)
+                self.feedback[base].setToolTip(error)
+            elif not error and type(task) is PositionTask:
+                self.drafts.get(base,set()).clear()
 
     def _move(self,base,target,speed):
         if self.protected or self.pending.get(base) or not self.isVisible():
