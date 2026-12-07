@@ -3,7 +3,7 @@ def domain_signals(prefix,master,count):
     try: n=int(count)
     except (ValueError,TypeError): return ()
     if not 0<=n<=256: return ()
-    return tuple((i,prefix.rstrip(":")+f":m{int(master)}-Dom{i}-"+suffix)
+    return tuple((i,prefix.rstrip(":")+f":m{int(master)}-Dom"+(str(i) if i else "")+"-"+suffix)
                  for i in range(n) for suffix in ("WC","WC-Complete","WC-Incomplete","WC-Zero","FailCntrTot","RedunActive"))
 
 def counter_change(old,new):
