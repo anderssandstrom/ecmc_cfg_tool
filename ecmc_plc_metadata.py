@@ -200,6 +200,15 @@ def fetch_write_enabled(prefix, timeout=0.5, epics_module=None):
         if not data or data.get('severity') not in (0, 1, 2):
             return None
         value = data.get('value')
-        return bool(value) if value in (0, 1) else None
+        if value not in (0, 1):
+            return None
+        if not value:
+            return False
+        command = epics_module.PV(prefix.rstrip(':') + ':MCU-CmdLong.BOUT',
+                                  auto_monitor=False, connection_timeout=timeout)
+        if not command.wait_for_connection(timeout=timeout):
+            return None
+        access = getattr(command, 'write_access', None)
+        return bool(access) if access is not None else None
     except Exception:
         return None
