@@ -1889,7 +1889,9 @@ class IocNavigator(QtWidgets.QMainWindow):
             diagnostics = pane
             pane = QtWidgets.QTabWidget()
             pane.addTab(diagnostics, "Existing PV diagnostics / trends")
-            browser = PlcBrowser(prefix, object_id, demo=self._demo, on_plot=self._open_hardware_trend, on_fast=self._open_plc_fast_capture)
+            browser = PlcBrowser(prefix, object_id, demo=self._demo, on_plot=self._open_hardware_trend,
+                                 on_fast=self._open_plc_fast_capture
+                                 if self._snapshot.get("capabilities", {}).get("rt_trend") is not False else None)
             pane.addTab(browser, "Compiled source / variables")
             pane.set_write_protected = browser.set_write_protected
         pane._native_diagnostic_key=key
