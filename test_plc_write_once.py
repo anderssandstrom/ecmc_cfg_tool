@@ -72,13 +72,17 @@ class TestPlcWriteOnce(unittest.TestCase):
 
     def test_write_permission_status(self):
         class FakeEpics:
-            def __init__(self, connected, data):
+            def __init__(self, connected, data, command_connected, write_access):
                 self.connected, self.data = connected, data
+                self.command_connected = command_connected
+                self.write_access = write_access
 
             def PV(self, name, **kwargs):
-                assert name == "TEST:MCU-PlcWriteEna-RB"
                 assert not kwargs["auto_monitor"]
-                return self
+                if name == "TEST:MCU-PlcWriteEna-RB":
+                    return self
+                assert name == "TEST:MCU-CmdLong.BOUT"
+                return FakeEpics(self.command_connected, None, False, self.write_access)
 
             def wait_for_connection(self, **kwargs):
                 return self.connected
@@ -87,17 +91,21 @@ class TestPlcWriteOnce(unittest.TestCase):
                 assert not kwargs["use_monitor"]
                 return self.data
 
-        for connected, data, expected in (
-            (True, {"value": 1, "severity": 0}, True),
-            (True, {"value": 0, "severity": 0}, False),
-            (True, {"value": 1, "severity": 3}, None),
-            (True, {"value": 2, "severity": 0}, None),
-            (True, None, None),
-            (False, {"value": 1, "severity": 0}, None),
+        for connected, data, command_connected, write_access, expected in (
+            (True, {"value": 1, "severity": 0}, True, True, True),
+            (True, {"value": 1, "severity": 0}, True, False, False),
+            (True, {"value": 1, "severity": 0}, True, None, None),
+            (True, {"value": 1, "severity": 0}, False, True, None),
+            (True, {"value": 0, "severity": 0}, False, None, False),
+            (True, {"value": 1, "severity": 3}, True, True, None),
+            (True, {"value": 2, "severity": 0}, True, True, None),
+            (True, None, True, True, None),
+            (False, {"value": 1, "severity": 0}, True, True, None),
         ):
-            with self.subTest(connected=connected, data=data):
-                self.assertIs(fetch_write_enabled("TEST:", epics_module=FakeEpics(connected, data)),
-                              expected)
+            with self.subTest(connected=connected, data=data,
+                              command_connected=command_connected, write_access=write_access):
+                self.assertIs(fetch_write_enabled("TEST:", epics_module=FakeEpics(
+                    connected, data, command_connected, write_access)), expected)
 
     def test_invalid_value(self):
         client = FakeClient([])
