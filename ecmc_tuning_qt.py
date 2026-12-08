@@ -347,13 +347,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.enable_btn.clicked.connect(self.enable_drive)
         if not compact:
             controls.addWidget(self.enable_btn,3,3,1,2)
-        self.jerk_label=QtWidgets.QLabel('Jerk [EGU/s³]')
-        self.jerk_edit=QtWidgets.QLineEdit('')
-        self.jerk_edit.setEnabled(False)
-        self.jerk_edit.setToolTip('Ruckig only. Applied before scan start through Cfg.SetAxisJerk; blank retains the IOC setting.')
-        if not compact:
-            controls.addWidget(self.jerk_label,3,5)
-            controls.addWidget(self.jerk_edit,3,6)
         if compact:
             # Retain all scan parameters; less frequently changed values expand on demand.
             for i,(key,title) in enumerate((('a','A'),('b','B'),('steps','Steps'),('velo','Vel'),('dwell','Dwell [s]'))):
@@ -402,7 +395,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             advanced=QtWidgets.QWidget()
             adv=QtWidgets.QGridLayout(advanced)
             adv.setContentsMargins(0,0,0,0)
-            for i,(title,edit) in enumerate((('Acc',self.inputs['acc']),('Dec',self.inputs['dec']),('Jerk',self.jerk_edit))):
+            for i,(title,edit) in enumerate((('Acc',self.inputs['acc']),('Dec',self.inputs['dec']))):
                 adv.addWidget(QtWidgets.QLabel(title),0,i)
                 adv.addWidget(edit,1,i)
             advanced.hide()
@@ -414,7 +407,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 row.addWidget(w)
             controls.addLayout(row,6,0,1,5)
             self.mode_label.hide()
-            self.jerk_label.hide()
         layout.addLayout(controls)
         self.status=QtWidgets.QLabel('Idle' if compact else 'Idle — enter scan endpoints explicitly')
         self.status.setWordWrap(True)
@@ -502,8 +494,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.inputs['acc'].setText('5')
             self.inputs['dec'].setText('5')
             self.traj_type=1
-            self.jerk_edit.setText('50')
-            self.jerk_edit.setEnabled(True)
         if compact:
             if demo:
                 self.tweak_edit.setText('0.1')
@@ -601,14 +591,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
     def _sample(self,key,stamp,value):
         self.latest[key]=value
         if key=='TrajType':
-            previous=self.traj_type
             self.traj_type=int(value) if value in (0,1) else None
-            if self.traj_type!=previous and not self.active:
-                self.jerk_edit.clear()
-                self.jerk_edit.setEnabled(self.traj_type==1 and not self.stop_pending)
-                if self.traj_type==1 and self.read_jerk is not None:
-                    # Defer the one-time command read; do not poll the command interface.
-                    QtCore.QTimer.singleShot(0,self._load_jerk)
         if key=='Stat' and value is not None and int(value)&(1<<3):
             self.busy_seen_at=stamp
         if self.compact and key=='Tweak' and value is not None and not self.tweak_edit.text().strip():
@@ -629,15 +612,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             if not edit.text().strip():
                 edit.setText(f'{value:g}')
 
-    def _load_jerk(self):
-        if self.active or self.stop_pending or self.traj_type!=1 or self.jerk_edit.text().strip():
-            return
-        try:
-            value=self.read_jerk()
-            if math.isfinite(value) and value>0:
-                self.jerk_edit.setText(f'{value:.12g}')
-        except Exception as ex:
-            self.jerk_edit.setToolTip(f'Jerk read unavailable: {ex}. Blank keeps current setting.')
 
     def _value(self,key):
         if self.demo:
@@ -741,18 +715,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                 values[key] = value
             a,b,dwell,velo,acc,dec=(values[k] for k in ('a','b','dwell','velo','acc','dec'))
             steps=values['steps']
-            jerk=None
-            if self.traj_type==1 and self.jerk_edit.text().strip():
-                try:
-                    jerk=float(self.jerk_edit.text())
-                except ValueError:
-                    self.jerk_edit.setFocus()
-                    self.jerk_edit.selectAll()
-                    raise ValueError('Jerk: enter a valid number or leave blank') from None
-                if not math.isfinite(jerk) or jerk<=0:
-                    raise ValueError('Ruckig jerk must be finite and positive')
-                if not self.demo and self.write_jerk is None:
-                    raise RuntimeError('Jerk configuration unavailable')
             if self.relative.isChecked():
                 actual=self._value('PosAct')
                 a,b=a+actual,b+actual
@@ -781,13 +743,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self._put('TgtVelCmd',velo)
             self._put('AccCmd',acc)
             self._put('DecCmd',dec)
-            if jerk is not None:
-                if self.traj_type!=1:
-                    raise RuntimeError('Trajectory type changed')
-                if not self.demo:
-                    self.write_jerk(jerk)
             self.active=True
-            self.jerk_edit.setEnabled(False)
             self.paused=False
             self.pause_requested=False
             self.pause_btn.setEnabled(True)
@@ -974,7 +930,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.status.setText(f'Enable failed: {ex}')
 
     def _unlock(self):
-        self.jerk_edit.setEnabled(self.traj_type==1)
         for w in [*self.inputs.values(),self.relative,self.snake]:
             w.setEnabled(True)
         self.start_btn.setEnabled(True)
