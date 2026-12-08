@@ -241,6 +241,28 @@ def discover_ioc(client, prefix: str, ssh_host_pv: str = "") -> dict:
         snapshot["safety_plugins"].append(
             {"id": "0", "name": "SafetyPlugin", "loaded": safety_loaded, "group_count": group_count}
         )
+    # Probe optional interfaces without issuing IOC commands.
+    info = next((item["value"] for group in snapshot["ecmc"]
+                 for item in group["items"] if item["label"] == "Config info"), "")
+    version = re.search(r"\becmc\s+v?(\d+\.\d+\.\d+(?:[_-]RC\d+)?)", info, re.I)
+    snapshot["ecmc_version"] = version.group(1) if version else ""
+    probes = {
+        "fast_sampler": ("MCU-Sampler-State",),
+        "rt_trend": ("MCU-Sampler-State", "MCU-Sampler-FrameMode"),
+        "rt_log": ("MCU-RTLog-Cnt",),
+    }
+    values = {}
+    for suffix in dict.fromkeys(pv for pvs in probes.values() for pv in pvs):
+        values[suffix] = text_value(client, join_pv(prefix, suffix), optional=True)
+    snapshot["capabilities"] = {
+        name: all(values[pv] != "" for pv in pvs) for name, pvs in probes.items()
+    }
+    snapshot["ecmc"].append({"name": "Capabilities", "items": [
+        {"label": "ECMC version", "pv": "", "value": snapshot["ecmc_version"] or "Unknown"},
+        *({"label": name.replace("_", " ").title(), "pv": "",
+           "value": "Available" if available else "Not detected"}
+          for name, available in snapshot["capabilities"].items()),
+    ]})
     update_object_counts(snapshot)
     return snapshot
 
