@@ -985,7 +985,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             return
         now=time.monotonic()
         mode=self._mode()
-        self.mode_label.setText('Mode: '+('auto execute' if mode==1 else 'execute required' if mode==0 else 'unknown'))
+        self.mode_label.setText('Mode: '+('auto execute' if mode==1 else 'execute required' if mode==0 else 'unavailable — native scan disabled'))
         if self.demo:
             diff=self.sim_target-self.sim_pos
             step=min(abs(diff),max(0,now-self.last_tick)*getattr(self,'velo',1.))
@@ -1008,11 +1008,12 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
             self.stop_scan()
         self.enable_btn.setEnabled(self.writes_allowed() and not self.active and not self.stop_pending and not self.tweak_pending and self._needs_enable())
         if not self.active and not self.stop_pending and not self.tweak_pending:
-            self.start_btn.setEnabled(self.writes_allowed() and (self.demo or bool(self.pvs)))
+            self.start_btn.setEnabled(self.writes_allowed() and mode is not None)
+            self.start_btn.setToolTip('' if mode is not None else 'Native execute mode unavailable; use the motor record interface on older IOCs.')
         if self.compact:
             value=self._value('PosAct')
             self.actual_label.setText('—' if value is None else f'{value:.6g}')
-            allowed=self.writes_allowed() and not (self.active or self.stop_pending or self.tweak_pending) and self._bit(3)==0 and self._bit(5)==0
+            allowed=self.writes_allowed() and not (self.active or self.stop_pending or self.tweak_pending) and mode is not None and self._bit(3)==0 and self._bit(5)==0
             for w in (self.tweak_minus,self.tweak_plus,self.tweak_edit):
                 w.setEnabled(allowed)
         else:
