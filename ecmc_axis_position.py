@@ -21,6 +21,8 @@ class PositionTask(QtCore.QRunnable, NativeMotionMixin):
             pv = epics.PV(self.base+suffix,auto_monitor=False)
             self.pvs[key] = pv
             if not pv.wait_for_connection(timeout=.7):
+                if key == "Auto":
+                    raise RuntimeError("Native execute mode not exposed by this IOC. Use the motor record interface for motion on older ECMC versions.")
                 raise RuntimeError(suffix+" unavailable")
         return self.pvs[key]
 
