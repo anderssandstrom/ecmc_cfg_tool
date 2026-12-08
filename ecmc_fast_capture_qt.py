@@ -31,13 +31,14 @@ class CaptureThread(QtCore.QThread):
             prefix,sources,samples,divisor=self.args
             client=FastSampler(EpicsClient(),prefix)
             self.progress.emit("Connecting to IOC…")
-            client.read("State")
+            if not client.available():
+                raise RuntimeError("RT Trend unavailable: sampler State PV not reachable on this IOC")
             self.streaming=self.mode=="live"
-            if self.streaming:
-                try:
-                    client.read("FrameMode")
-                except Exception as ex:
-                    raise RuntimeError("Live streaming unavailable: FrameMode PV not reachable. Check IOC versions or explicitly select Legacy capture.") from ex
+            if self.streaming and not client.streaming_available():
+                raise RuntimeError("RT Trend unavailable: live sampler FrameMode PV not reachable on this IOC")
+            access = client.client.optional_write_access(client.pv("Cmd"))
+            if access is False:
+                raise RuntimeError("RT Trend unavailable: sampler command PV is read-only")
             if self.cancel.is_set(): return
             self.progress.emit("Live: configuring sources…" if self.streaming else "Legacy capture: acquiring finite buffer…")
             if self.streaming:
