@@ -257,6 +257,20 @@ class EpicsClient:
         return [float(v) for v in values]
 
 
+    def optional_write_access(self, pv):
+        """Read CA access rights without writing; None means unknown."""
+        if self._epics is None:
+            return None
+        try:
+            timeout = min(self.timeout, 0.25)
+            channel = self._epics.get_pv(self._validate_pv(pv), connect=False, timeout=timeout)
+            if not channel.wait_for_connection(timeout=timeout):
+                return None
+            access = channel.write_access
+            return bool(access) if access is not None else None
+        except Exception:
+            return None
+
     def get_optional(self, pv, as_string=True):
         """Bounded, quiet discovery probe; absence is expected."""
         pv = self._validate_pv(pv)
