@@ -250,6 +250,8 @@ def discover_ioc(client, prefix: str, ssh_host_pv: str = "") -> dict:
         "fast_sampler": ("MCU-Sampler-State",),
         "rt_trend": ("MCU-Sampler-State", "MCU-Sampler-FrameMode"),
         "rt_log": ("MCU-RTLog-Cnt",),
+        "plc_write": ("MCU-PlcWriteEna-RB",),
+        "asyn_group_diagnostics": ("MCU-AsynDispatchAvg",),
     }
     values = {}
     for suffix in dict.fromkeys(pv for pvs in probes.values() for pv in pvs):
