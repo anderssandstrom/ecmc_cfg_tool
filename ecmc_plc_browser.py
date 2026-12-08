@@ -433,8 +433,10 @@ class PlcBrowser(QtWidgets.QWidget):
             return 'Demo mode'
         if self._write_protected:
             return 'GUI write protection is active'
+        if self._ioc_write_enabled is None:
+            return 'PLC write interface or permission not available'
         if self._ioc_write_enabled is False:
-            return 'IOC PLC writes are disabled'
+            return 'IOC PLC writes disabled or Channel Access read-only'
         if self.future is not None and not self._fetching_values:
             return 'Another PLC operation is running'
         if index not in self.watchable or not 0 <= index < len(self.variables) or not writable_plc_name(*self.variables[index]):
