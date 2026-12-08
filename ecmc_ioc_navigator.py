@@ -1001,6 +1001,11 @@ class IocNavigator(QtWidgets.QMainWindow):
     def _menu_action(self, menu, title, callback):
         action = menu.addAction(title)
         action.triggered.connect(callback)
+        capabilities = self._snapshot.get("capabilities", {})
+        if "rt log" in title.lower() or "rt logger" in title.lower():
+            if capabilities.get("rt_log") is False:
+                action.setEnabled(False)
+                action.setToolTip("RT Logger interface not detected on this IOC")
 
     def _default_action(self, item, _column):
         data = item.data(0, self.DATA_ROLE) or {}
@@ -1451,6 +1456,10 @@ class IocNavigator(QtWidgets.QMainWindow):
 
     def _open_rtlog(self, data=None, separate=False, prefix=None):
         prefix = prefix or self._prefix()
+        if (prefix.rstrip(":") == self._snapshot.get("prefix", "").rstrip(":")
+                and self._snapshot.get("capabilities", {}).get("rt_log") is False):
+            self.statusBar().showMessage("RT Logger interface not detected on this IOC. Refresh to check again.", 6000)
+            return
         axis_id = str((data or {}).get("id", "1"))
         if self.embed_tools_check.isChecked() and not separate:
             window = RtLogWindow(
@@ -1735,6 +1744,10 @@ class IocNavigator(QtWidgets.QMainWindow):
             return
         from ecmc_hardware_trend import HardwareTrendWindow
         prefix = prefix.strip().rstrip(":")
+        if (prefix == self._snapshot.get("prefix", "").rstrip(":")
+                and self._snapshot.get("capabilities", {}).get("rt_trend") is False):
+            self.statusBar().showMessage("RT Trend sampler interface not detected on this IOC. Refresh to check again.", 6000)
+            return
         sources = list(dict.fromkeys(sources))
         if not prefix or not sources or len(sources) > 32:
             return
