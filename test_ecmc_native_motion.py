@@ -19,6 +19,26 @@ class NativeMotionTests(unittest.TestCase):
         axis=Fake(0)
         axis.native_move_absolute(2,0,(-3,3))
         self.assertEqual(axis.writes,[('MtnCmd',3),('MtnCmdData',0),('TgtPosCmd',2),('ExeCmd',0),('ExeCmd',1)])
+    def test_legacy_missing_auto_pv(self):
+        axis=Fake(0)
+        axis.overrides['Auto']=None
+        self.assertEqual(axis._mode(),0)
+        axis.native_move_absolute(2,0,(-3,3))
+        self.assertEqual(axis.writes,[('MtnCmd',3),('MtnCmdData',0),('TgtPosCmd',2),('ExeCmd',0),('ExeCmd',1)])
+
+    def test_connected_invalid_auto_pv_blocks(self):
+        from types import SimpleNamespace
+        axis=Fake(0)
+        axis.pvs={'Auto':SimpleNamespace(connected=True)}
+        axis.overrides['Auto']=None
+        self.assertIsNone(axis._mode())
+
+    def test_previously_seen_auto_pv_disconnect_blocks(self):
+        axis=Fake(0)
+        self.assertEqual(axis._mode(),0)
+        axis.overrides['Auto']=None
+        self.assertIsNone(axis._mode())
+
     def test_auto(self):
         axis=Fake(1)
         axis.native_move_absolute(2,1,(-3,3))
