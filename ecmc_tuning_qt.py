@@ -964,7 +964,7 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
         self.enable_btn.setEnabled(self.writes_allowed() and not self.active and not self.stop_pending and not self.tweak_pending and self._needs_enable())
         if not self.active and not self.stop_pending and not self.tweak_pending:
             self.start_btn.setEnabled(self.writes_allowed() and mode is not None)
-            self.start_btn.setToolTip('' if mode is not None else 'Native execute mode unavailable; use the motor record interface on older IOCs.')
+            self.start_btn.setToolTip('' if mode is not None else 'Native execute mode invalid or unavailable; check IOC connection and status.')
         if self.compact:
             value=self._value('PosAct')
             self.actual_label.setText('—' if value is None else f'{value:.6g}')
