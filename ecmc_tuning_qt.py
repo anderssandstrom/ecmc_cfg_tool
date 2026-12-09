@@ -642,7 +642,6 @@ class TuningWindow(NativeMotionMixin,QtWidgets.QDialog):
                     self.sim_target=self.sim_pos
             return
         self._scan_stage=f'Write {self.base}-{field} = {value:g}'
-        print(f'Tuning: {self._scan_stage}', flush=True)
         return super()._put(field,value)
 
     def _scan_limits(self):
