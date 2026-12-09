@@ -1,7 +1,7 @@
 """Shared native ECMC motion command contract (no Qt dependencies).
 
 Subclasses supply _value(key) and a mapping of connected pyepics PVs.
-Writes are ordered and fail closed when the execute mode is unknown.
+Writes are ordered; legacy IOCs use explicit execute when the optional mode PV is absent.
 """
 import math
 
@@ -33,7 +33,15 @@ class NativeMotionMixin:
         # Do not interpret a reserved bit on older firmware as explicit mode.
         auto=self._value('Auto')
         bit=self._bit(24)
-        return int(auto) if auto in (0,1) and bit==auto else None
+        pv=getattr(self, 'pvs', {}).get('Auto')
+        if auto is not None or (pv is not None and pv.connected):
+            self._auto_mode_seen=True
+            return int(auto) if auto in (0,1) and bit==auto else None
+        # Older IOCs lack the optional mode PV. Only fall back if the
+        # auto-execute status bit is clear and the PV has never been seen.
+        if bit==0 and not getattr(self, '_auto_mode_seen', False):
+            return 0
+        return None
 
     def _put(self,field,value):
         # Wait for each write so command/data/target/execute are ordered.
