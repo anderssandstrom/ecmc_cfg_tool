@@ -866,6 +866,7 @@ class IocNavigator(QtWidgets.QMainWindow):
         if kind == "axis":
             selected = [i.data(0,self.DATA_ROLE) or {} for i in self.tree.selectedItems()]
             selected = [a for a in selected if a.get("kind")=="axis"] if item.isSelected() else [data]
+            self._menu_action(menu,"Compact axes overview",lambda:self._open_compact_overview(selected,True))
             self._menu_action(menu,"Troubleshoot selected axes…",lambda:self._open_axis_troubleshooting(selected))
             self._menu_action(menu,"Native Axis Expert (ECMC)",lambda:self._open_native_axis_expert(data))
             self._menu_action(menu,"Native Axis Expert (Motor Record)",lambda:self._open_native_axis_expert(data,"motor"))
@@ -883,6 +884,8 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._menu_action(classic,"Axis expert",lambda:self._open_axis_panel(data,"ecmcAxisExpert.ui"))
             self._menu_action(classic,"Motor record",lambda:self._open_motor_record_panel(data))
         elif kind == "hardware":
+            selected = [i.data(0,self.DATA_ROLE) or {} for i in self.tree.selectedItems()] if item.isSelected() else [data]
+            self._menu_action(menu,"Compact hardware overview",lambda:self._open_compact_overview([a for a in selected if a.get("kind")=="hardware"],False))
             self._menu_action(menu, "Open EtherCAT Tool", lambda: self._open_ethercat_tool(data))
             self._menu_action(menu, "Open Remote SDO Browser", lambda: self._open_sdo(data))
             menu.addSeparator()
@@ -950,10 +953,12 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._menu_action(menu, "Native PLC Diagnostics", lambda: self._open_native_diagnostic("plc",data))
             self._menu_action(menu.addMenu("caQtDM"), "PLC panel", lambda: self._open_object_panel("ecmcPLCxx.ui", data))
         elif kind == "axis_group":
+            self._menu_action(menu,"Compact axes overview",lambda:self._open_compact_group(data))
             self._menu_action(menu, "Open Axis Group Overview", lambda: self._open_axes_for_group(data))
             menu.addSeparator()
             self._menu_action(menu.addMenu("caQtDM"), "Axis group panel", lambda: self._open_axis_group_panel(data))
         elif kind == "motion_group":
+            self._menu_action(menu,"Compact axes overview",lambda:self._open_compact_overview(self._snapshot.get("axes",[]),True))
             self._menu_action(menu, "Troubleshoot axes…", self._open_axis_troubleshooting)
             self._menu_action(menu, "Native motion overview", lambda:self._open_native_group("axes"))
             self._menu_action(menu.addMenu("caQtDM"), "Motion axes overview", self._open_motion_overview)
@@ -986,6 +991,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._menu_action(menu,"Native safety plugin diagnostics",lambda:self._open_native_diagnostic("safety_plugin",data))
             self._menu_action(menu.addMenu("caQtDM"), "Safety plugin panel", self._open_safety_plugin)
         elif kind == "hardware_group":
+            self._menu_action(menu,"Compact hardware overview",lambda:self._open_compact_overview(self._snapshot.get("hardware",[]),False))
             self._menu_action(menu, "Open EtherCAT Master Diagnostics", self._open_master_diagnostics)
             self._menu_action(menu, "Open Hardware Overview", self._open_hardware_overview)
             self._menu_action(menu,"Domain working counters",self._open_domain_monitor)
@@ -1937,6 +1943,26 @@ class IocNavigator(QtWidgets.QMainWindow):
 
     def _open_state_machines_overview(self):
         self._open_overview("ecmc_start_sm_overview.py")
+
+    def _open_compact_group(self,data):
+        from ecmc_axis_group_panel import group_members
+        members=group_members(data.get("axes",""),self._snapshot.get("axes",[]))
+        self._open_compact_overview([axis for _,axis in members if axis],True)
+
+    def _open_compact_overview(self,objects,axis):
+        from ecmc_compact_overviews import CompactOverview
+        prefix=self._snapshot.get("prefix") or self._prefix()
+        master=self._snapshot.get("master","0")
+        if not objects: return
+        def expert(obj):
+            if axis:
+                self._open_native_axis_expert(obj,prefix=prefix,master=master)
+            elif self._snapshot.get("prefix")==prefix:
+                self._open_hardware_panel(obj)
+            else:
+                self.statusBar().showMessage("Select the overview IOC before opening hardware",5000)
+        pane=CompactOverview(objects,prefix,master,expert,axis=axis,demo=self._demo)
+        self._add_tool_tab(pane,("Compact axes" if axis else "Compact hardware")+" — "+prefix)
 
     def _open_axes_for_group(self, data):
         from ecmc_axis_group_panel import AxisGroupPanel
