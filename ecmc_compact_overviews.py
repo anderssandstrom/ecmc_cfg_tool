@@ -3,17 +3,18 @@ from qt_compat import QtCore, QtWidgets
 from ecmc_pv_subscriptions import shared_subscriptions
 from ecmc_axis_diagnostics import axis_status_value, format_axis_value
 from ecmc_axis_write import AxisWriteTask
-from ecmc_axis_position import PositionTask, TweakTask, HomeTask, KillTask
-from ecmc_hardware_catalog import hardware_views, GENERIC
+from ecmc_axis_position import KillTask
+from ecmc_hardware_catalog import hardware_views
 from collections import deque
 from qt_compat import QtGui
 import math
+import re
 
 class MiniTrend(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.history=deque(maxlen=100)
-        self.setFixedHeight(76)
+        self.setFixedHeight(64)
     def append(self,value):
         try:
             value=float(value)
@@ -53,15 +54,20 @@ class Card(QtWidgets.QFrame):
         self.labels={}
         self.flags={}
         self.values={}
-        head=QtWidgets.QPushButton(title)
-        head.setToolTip(title+" — open expert")
-        head.clicked.connect(lambda checked=False:expert())
+        head=QtWidgets.QLabel(title)
+        head.setToolTip(title)
+        head.setAlignment(QtCore.Qt.AlignCenter)
+        head.setStyleSheet("font-weight:bold")
+        head.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
         self.layout_.addWidget(head)
+        self.expert=QtWidgets.QPushButton("Expert")
+        self.expert.clicked.connect(lambda checked=False:expert())
     def field(self,key,caption,flag=False):
         row=QtWidgets.QHBoxLayout()
         row.setSpacing(2)
         label=QtWidgets.QLabel(caption)
         label.setToolTip(key)
+        label.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
         value=QtWidgets.QLabel("—")
         value.setAlignment(QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter)
         row.addWidget(label,1)
@@ -79,13 +85,13 @@ class Card(QtWidgets.QFrame):
                 label.setText("?" if value not in (0,1) else "●" if value else "○")
                 label.setStyleSheet("color:"+color)
             else:
-                label.setText(format_axis_value(value))
+                label.setText(str(value) if isinstance(value,int) else format_axis_value(value,6))
             label.setToolTip(key+": "+str(value))
 
 class AxisCard(Card):
     def __init__(self,axis,expert,demo):
         self.base=axis["motor"]
-        super().__init__(axis.get("name") or self.base,260,expert)
+        super().__init__(axis.get("name") or self.base,200,expert)
         self.demo=demo
         self.protected=True
         self.tasks=set()
@@ -100,23 +106,17 @@ class AxisCard(Card):
         self.layout_.addWidget(self.selector)
         self.layout_.addWidget(self.plot)
         for key,caption in (("-PosAct","Actual pos"),("-TgtPosCmd","Target pos"),("-VelAct","Actual vel"),("-TgtVelCmd","Target vel")): self.field(key,caption)
-        self.target=QtWidgets.QLineEdit()
-        self.target.setPlaceholderText("Target")
-        self.speed=QtWidgets.QLineEdit()
-        self.speed.setPlaceholderText("Velocity")
-        self.tweak=QtWidgets.QLineEdit()
-        self.tweak.setPlaceholderText("Tweak")
-        self.row(self.target,self.speed,self.button("Move",self.move))
-        self.row(self.button("−",lambda:self.do_tweak(-1)),self.tweak,self.button("+",lambda:self.do_tweak(1)))
-        self.row(self.button("Enable",lambda:self.write("-EnaCmd",(1,))),self.button("Disable",lambda:self.write("-EnaCmd",(0,))),self.button("Home",lambda:self.launch(HomeTask(self.base))))
-        for key,caption,flag in (("-EnaAct","Enabled",True),("-Busy","Busy",True),("-Moving","Moving",True),("-AtTarget","At target",True),("-Homed","Homed",True),("-LimFwd","Fwd limit","bad"),("-LimBwd","Bwd limit","bad"),("-SumIlockFwd","Fwd interlock","bad"),("-SumIlockBwd","Bwd interlock","bad")): self.field(key,caption,flag)
+        for key,caption,flag in (("-EnaAct","Enabled",True),("-Busy","Busy",True),("-Homed","Homed",True),("-LimFwd","Fwd limit","bad"),("-LimBwd","Bwd limit","bad"),("-SumIlockFwd","Fwd interlock","bad"),("-SumIlockBwd","Bwd interlock","bad")):
+            self.field(key,caption,flag)
         self.field("-ErrId","Error ID")
         self.message=QtWidgets.QLabel("")
         self.message.setWordWrap(True)
-        self.message.setFixedHeight(26)
+        self.message.setMaximumHeight(26)
+        self.message.hide()
         self.layout_.addWidget(self.message)
-        self.row(self.button("Reset",lambda:self.write("-ErrRst",(1,0))),self.button("STOP",self.stop,True),self.button("KILL",self.kill,True))
-        self.keys=set(self.labels)|{"-PosErr","-MsgTxt","-TwkDstCmd"}
+        self.row(self.button("STOP",self.stop,True),self.button("KILL",self.kill,True))
+        self.layout_.addWidget(self.expert)
+        self.keys=set(self.labels)|{"-PosErr","-MsgTxt"}
     def row(self,*widgets):
         row=QtWidgets.QHBoxLayout()
         row.setSpacing(2)
@@ -139,7 +139,8 @@ class AxisCard(Card):
             try: self.labels["-ErrId"].setText(hex(int(err)))
             except (ValueError,TypeError,OverflowError): pass
         if not self.tasks:
-            self.message.setText(str(values.get("-MsgTxt") or ""))
+            self.message.setText(str(values.get("-MsgTxt") or "") if err else "")
+            self.message.setVisible(bool(self.message.text()))
         self.update_controls()
     def cancel(self):
         if self.pending is not None: self.pending.cancelled.set()
@@ -153,25 +154,45 @@ class AxisCard(Card):
             if error:
                 self.message.setText(error)
                 self.message.setToolTip(error)
+                self.message.show()
                 if stop: QtWidgets.QMessageBox.warning(self,"Stop not confirmed",error)
             self.update_controls()
         task.signals.finished.connect(done)
         self.update_controls()
         (self.stop_pool if stop else QtCore.QThreadPool.globalInstance()).start(task)
-    def write(self,key,values):
-        self.launch(AxisWriteTask(self.base+key,values))
-    def move(self):
-        try: self.launch(PositionTask(self.base,True,False,float(self.target.text()),float(self.speed.text())))
-        except ValueError: self.message.setText("Enter target and velocity")
-    def do_tweak(self,direction):
-        try: self.launch(TweakTask(self.base,direction,float(self.tweak.text())))
-        except ValueError: self.message.setText("Enter tweak distance")
     def stop(self):
         self.cancel()
         self.launch(AxisWriteTask(self.base+"-StpCmd",(1,)),True)
     def kill(self):
         self.cancel()
         self.launch(KillTask(self.base,True),True)
+
+def compact_hardware_signals(overview):
+    """Explicit operational readback allowlist; never expose configuration or tuning."""
+    names=dict(overview)
+    selected=[]
+    for key in ("Online","Operational"):
+        if key in names: selected.append((key,names[key],"OP" if key=="Operational" else key,"good"))
+    for key,pv in overview:
+        if key in ("Online","Operational"): continue
+        match=re.fullmatch(r"(BI|BO)(\\d+)(-RB)?",key)
+        if match:
+            kind,num,rb=match.groups()
+            if kind=="BO" and not rb and key+"-RB" in names: continue
+            selected.append((key,pv,kind+num,"good"))
+            continue
+        channel,sep,tail=key.partition("-")
+        signal=tail if sep else channel
+        if not re.fullmatch(r"(?:Drv|Enc|AI|AO|Ch|Chan)\\d+",channel,re.I) and sep:
+            continue
+        captions={"PosAct":"Pos","PosAct02":"Pos2","VelAct":"Vel","Spd-RB":"Vel","TrqAct":"Trq","CurAct":"I","VoltAct":"U","TmpAct":"Temp","Value":"Val","RB":"RB","ErrAlrm":"Err","WrnAlrm":"Warn","SyncErrAlrm":"Sync","RdyStat":"Rdy","Rdy":"Rdy","RdyToEna":"RdyEna","DS402State":"State","TrqRed":"TrqRed","BI01":"BI1","BI02":"BI2","Overrange":"Over","Underrange":"Under"}
+        if signal not in captions: continue
+        if signal=="Spd-RB" and channel+"-VelAct" in names: continue
+        if signal=="Rdy" and channel+"-RdyStat" in names: continue
+        short=channel.replace("Drv","D").replace("Enc","E") if sep else ""
+        flag="bad" if signal.endswith("Alrm") or signal in ("Overrange","Underrange") else "good" if signal in ("Rdy","RdyStat","RdyToEna","TrqRed","BI01","BI02") else False
+        selected.append((key,pv,(short+" "+captions[signal]).strip(),flag))
+    return selected
 
 class CompactOverview(QtWidgets.QWidget):
     def __init__(self,objects,prefix,master,expert,axis=False,demo=False):
@@ -180,7 +201,7 @@ class CompactOverview(QtWidgets.QWidget):
         self.axis=axis
         self.cards=[]
         self.leases={}
-        self.setStyleSheet("QLabel,QPushButton,QLineEdit,QComboBox {font-size:10px;} QPushButton,QLineEdit,QComboBox {padding:1px;min-width:0px;min-height:15px;}")
+        self.setStyleSheet("QLabel,QPushButton,QLineEdit,QComboBox {font-size:10px;} QPushButton,QLineEdit,QComboBox {padding:2px;min-height:18px;}")
         outer=QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(2,2,2,2)
         self.scroll=QtWidgets.QScrollArea()
@@ -203,10 +224,10 @@ class CompactOverview(QtWidgets.QWidget):
                 overview,_=hardware_views(prefix,m,obj["id"],candidates)
                 card=Card("s"+str(obj["id"])+" "+str(obj.get("name","")),126,lambda o=obj:expert(o))
                 pairs={}
-                for key,pv in overview:
-                    if key in GENERIC and key not in ("Online","Operational"): continue
-                    card.field(key,key.replace("Operational","OP"),False)
+                for key,pv,caption,flag in compact_hardware_signals(overview):
+                    card.field(key,caption,flag)
                     pairs[key]=pv
+                card.layout_.addWidget(card.expert)
             self.cards.append((obj,card,pairs,None))
         self.timer=QtCore.QTimer(self)
         self.timer.setInterval(200)
@@ -215,7 +236,7 @@ class CompactOverview(QtWidgets.QWidget):
         self.scroll.viewport().installEventFilter(self)
         self.reflow()
     def reflow(self):
-        columns=max(1,self.scroll.viewport().width()//(263 if self.axis else 129))
+        columns=max(1,self.scroll.viewport().width()//(203 if self.axis else 129))
         if columns==self.columns:return
         self.columns=columns
         for i,(_,card,_,_) in enumerate(self.cards): self.grid.addWidget(card,i//columns,i%columns,QtCore.Qt.AlignTop)
