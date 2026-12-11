@@ -21,8 +21,33 @@ THREAD = (
     ("Average frequency","ThdFrqAvg","hz"),("Period minimum","ThdPrdMin","ns"),
     ("Period maximum","ThdPrdMax","ns"),("Latency minimum","ThdLatMin","ns"),
     ("Latency maximum","ThdLatMax","ns"),("Execution minimum","ThdExeMin","ns"),
-    ("Execution maximum","ThdExeMax","ns"),("Send minimum","ThdSndMin","ns"),
+    ("Execution maximum","ThdExeMax","ns"),("Execution average","ThdExeAvg","ns"),("Send minimum","ThdSndMin","ns"),
     ("Send maximum","ThdSndMax","ns"),
+)
+
+# Profiling records are optional on older IOCs and when asyn profiling is off.
+ASYN_PROFILE = (
+    ("Profiling active","AsynProfile","bool"),
+    ("Dispatch average","AsynDispatchAvg","ns"), ("Dispatch maximum","AsynDispatchMax","ns"),
+    ("Dispatch count","AsynDispatchCnt","number"),
+    ("Scalars average","AsynScalarAvg","number"), ("Scalars maximum","AsynScalarMax","number"),
+) + tuple(
+    (f"{label} {metric}", stem+suffix, mode)
+    for label,stem in (("Empty cycle","AsynEmpty"),("Busy cycle","AsynBusy"),
+                       ("With dispatch","ThdExeCb"),("Without dispatch","ThdExeNoCb"))
+    for metric,suffix,mode in (("average","Avg","ns"),("maximum","Max","ns"),("count","Cnt","number"))
+) + tuple(
+    (f"{bucket} {label}", f"AsynW{bucket}-{suffix}", mode)
+    for bucket in ("0to9","10to19","20to49","50to79","80plus")
+    for label,suffix,mode in (("cycles","Cnt","number"),("execution avg","ExeAvg","ns"),
+        ("execution max","ExeMax","ns"),("dispatch avg","DispAvg","ns"),
+        ("dispatch max","DispMax","ns"),("dispatch count","DispCnt","number"))
+)
+PLC_PROFILE = (("Profiling enabled","ProfileEnable","switch"),
+               ("Measured scans","ProfileCount","number")) + tuple(
+    (f"{phase} {metric}", f"Profile{phase}{suffix}", "us")
+    for phase in ("Read","Eval","Write","Diag","Total")
+    for metric,suffix in (("average","Avg"),("maximum","Max"))
 )
 
 STORAGE = (("Description","Desc","text"),("Write index","DataIdAct","number"),
@@ -44,8 +69,12 @@ def diagnostic_rows(prefix,kind,object_id=None):
     prefix = str(prefix).strip().rstrip(":")
     if not prefix:
         raise ValueError("IOC prefix required")
-    if kind == "thread":
-        base,rows = prefix+":MCU-",THREAD
+    if kind in ("thread","asyn_profile"):
+        base,rows = prefix+":MCU-",THREAD if kind=="thread" else ASYN_PROFILE
+    elif kind=="plc_profile":
+        index=int(object_id)
+        if index<0: raise ValueError("Invalid object ID")
+        base,rows=prefix+f":PLC{index:02d}-",PLC_PROFILE
     elif kind in ("plc","state_machine"):
         index=int(object_id)
         if index<0:
