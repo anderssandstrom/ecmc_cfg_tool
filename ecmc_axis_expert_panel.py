@@ -212,7 +212,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         layout.addWidget(self.body,1)
         if actions:self.extra_menu.addSeparator()
         for caption,action in actions:
-            item=self.extra_menu.addAction(caption)
+            item=self.extra_menu.addAction("Scan" if caption=="Tuning" else caption)
             item.triggered.connect(lambda checked=False, action=action: action())
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(200)
@@ -510,11 +510,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
             trend.setToolTip('Actual and target position on the same plot')
             trend.clicked.connect(lambda checked=False: self._trend_position())
             trend_row.addWidget(trend)
-        if self._tuning_action is not None:
-            self.motion_button = QtWidgets.QPushButton('Motion…')
-            self.motion_button.setToolTip('Open compact motion controls for tweaks and scans')
-            self.motion_button.clicked.connect(lambda checked=False: self._tuning_action())
-            trend_row.addWidget(self.motion_button)
         if native:
             trend_row.addWidget(selector)
             selector.hide()
