@@ -1903,7 +1903,19 @@ class IocNavigator(QtWidgets.QMainWindow):
                                  on_fast=self._open_plc_fast_capture
                                  if self._snapshot.get("capabilities", {}).get("rt_trend") is not False else None)
             pane.addTab(browser, "Compiled source / variables")
-            pane.set_write_protected = browser.set_write_protected
+            profile=NativeDiagnosticPanel(prefix,"plc_profile",object_id,demo=self._demo,
+                                          on_plot=self._open_hardware_trend,timeout=self.timeout)
+            pane.addTab(profile,"PLC profiling")
+            def protect(protected):
+                browser.set_write_protected(protected)
+                profile.set_write_protected(protected)
+            pane.set_write_protected = protect
+        elif kind == "thread":
+            diagnostics=pane
+            pane=QtWidgets.QTabWidget()
+            pane.addTab(diagnostics,"RT timing")
+            pane.addTab(NativeDiagnosticPanel(prefix,"asyn_profile",demo=self._demo,
+                       on_plot=self._open_hardware_trend,timeout=self.timeout),"Asyn profiling")
         pane._native_diagnostic_key=key
         self._add_tool_tab(pane,kind.replace("_"," ").title()+(" "+str(object_id) if object_id is not None else ""))
 
