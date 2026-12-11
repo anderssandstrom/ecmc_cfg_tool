@@ -12,6 +12,9 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         super().__init__()
         self.demo,self.on_plot,self.timeout=demo,on_plot,timeout
         self.kind=kind
+        self._optional=kind in ("asyn_profile","plc_profile")
+        self._protected=kind=="plc_profile"
+        self._names={}
         self.rows=diagnostic_rows(prefix,kind,object_id)
         self._pvs={}
         self._values={}
@@ -33,9 +36,11 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         self.arm.setVisible(any(mode in ("switch","enum") for _,_,mode in self.rows))
         self.arm.toggled.connect(self._controls)
         top.addWidget(self.arm)
-        if on_plot and kind=="thread":
+        if on_plot and kind in ("thread","asyn_profile","plc_profile"):
             trend=QtWidgets.QPushButton("Trend timing")
-            trend.clicked.connect(lambda: on_plot([pv for _,pv,mode in self.rows if mode=="ns"],
+            self.trend_button=trend
+            trend.setEnabled(False)
+            trend.clicked.connect(lambda: on_plot([pv for _,pv,mode in self.rows if mode in ("ns","us") and self._values.get(pv) is not None],
                                                   demo_value=self._demo_value if demo else None))
             top.addWidget(trend)
         layout.addLayout(top)
@@ -63,9 +68,21 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             grid.addWidget(name,i//2,(i%2)*2)
             grid.addWidget(w,i//2,(i%2)*2+1)
             self._widgets[pv]=(w,mode)
+            self._names[pv]=name
+            if self._optional:
+                name.hide()
+                w.hide()
         grid.setColumnStretch(1,1)
         grid.setColumnStretch(3,1)
-        layout.addLayout(grid)
+        if self._optional:
+            scroll=QtWidgets.QScrollArea()
+            scroll.setWidgetResizable(True)
+            body=QtWidgets.QWidget()
+            body.setLayout(grid)
+            scroll.setWidget(body)
+            layout.addWidget(scroll,1)
+        else:
+            layout.addLayout(grid)
         if kind=="plugin":
             from ecmc_plugin_monitor import PluginMonitor
             layout.addWidget(PluginMonitor(prefix,demo=demo,on_plot=on_plot),1)
@@ -77,8 +94,15 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         self.timer.setInterval(500)
         self.timer.timeout.connect(self._tick)
 
+    def set_write_protected(self,protected):
+        self._protected=protected
+        if protected:
+            self.arm.setChecked(False)
+        self.arm.setEnabled(not protected)
+        self._controls()
+
     def _controls(self,*_):
-        armed=self.arm.isChecked() and self.isVisible() and not self._tasks and not self._closed
+        armed=not self._protected and self.arm.isChecked() and self.isVisible() and not self._tasks and not self._closed
         for pv,(w,mode) in self._widgets.items():
             if mode in ("switch","enum"):
                 w.set_editable(armed and self._values.get(pv) is not None)
@@ -102,6 +126,8 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             try:
                 from ecmc_pv_subscriptions import shared_subscriptions
                 for _,pv,_ in self.rows:
+                    if self._optional and pv != self.rows[0][1]:
+                        continue
                     if pv not in self._pvs:
                         self._pvs[pv]=shared_subscriptions.acquire(pv)
             except Exception:
@@ -128,6 +154,19 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         if not self.isVisible():
             self._stop()
             return
+        if self._optional and not self.demo:
+            sentinel=self._pvs.get(self.rows[0][1])
+            available=bool(sentinel and sentinel.snapshot().get("connected"))
+            if available:
+                from ecmc_pv_subscriptions import shared_subscriptions
+                for _,pv,_ in self.rows[1:]:
+                    if pv not in self._pvs:
+                        try: self._pvs[pv]=shared_subscriptions.acquire(pv)
+                        except Exception: pass
+            else:
+                for pv in list(self._pvs):
+                    if pv != self.rows[0][1]:
+                        self._pvs.pop(pv).disconnect()
         count=0
         for name,(w,mode) in self._widgets.items():
             value=None
@@ -141,6 +180,9 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                         if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
                             value=snap.get("value")
                 except Exception: pass
+            if self._optional:
+                self._names[name].setVisible(value is not None)
+                w.setVisible(value is not None)
             self._values[name]=value
             count+=value is not None
             if isinstance(w,(BooleanValue,BooleanStatus)):
@@ -150,6 +192,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                 if value is not None:
                     try:
                         if mode=="ns": text=f"{float(value)/1000:.3f} µs"
+                        elif mode=="us": text=f"{float(value):.3f} µs"
                         elif mode=="seconds": text=f"{float(value)*1000:.3f} ms"
                         elif mode=="ms": text=f"{float(value):.6g} ms"
                         elif mode=="hz": text=f"{float(value):.2f} Hz"
@@ -164,10 +207,14 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                     w.setStyleSheet("color: #c43c3c;" if value not in (None,0) else "")
         if self.graphic is not None: self.graphic.set_values({k.rsplit("-",1)[-1]:v for k,v in self._values.items()})
         self.status.setText(f"{'DEMO · ' if self.demo else ''}{count}/{len(self.rows)} connected")
+        if self._optional and not count:
+            self.status.setText("Profiling PVs not connected (disabled, unsupported or IOC offline)")
+        if hasattr(self,"trend_button"):
+            self.trend_button.setEnabled(any(mode in ("ns","us") and self._values.get(pv) is not None for _,pv,mode in self.rows))
         self._controls()
 
     def _write(self,pv,value,mode,expected=None):
-        if self._closed or not self.isVisible() or not self.arm.isChecked() or self._tasks:
+        if self._protected or self._closed or not self.isVisible() or not self.arm.isChecked() or self._tasks:
             return
         if pv not in self._widgets or self._widgets[pv][1] not in ("switch","enum"):
             return
@@ -220,9 +267,11 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         menu=QtWidgets.QMenu(self)
         copy=menu.addAction("Copy PV name")
         copy.triggered.connect(lambda: QtWidgets.QApplication.clipboard().setText(pv))
-        if self.on_plot and self._widgets[pv][1]!="text":
+        if self.on_plot and self._widgets[pv][1]!="text" and self._values.get(pv) is not None:
             trend=menu.addAction("Trend")
             trend.triggered.connect(lambda: self.on_plot([pv],demo_value=self._demo_value if self.demo else None))
+            add=menu.addAction("Add to existing trend…")
+            add.triggered.connect(lambda: self.on_plot([pv],add=True,demo_value=self._demo_value if self.demo else None))
         if hasattr(menu,"exec"): menu.exec(w.mapToGlobal(pos))
         else: menu.exec_(w.mapToGlobal(pos))
 
