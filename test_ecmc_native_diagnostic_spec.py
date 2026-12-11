@@ -17,6 +17,18 @@ class NativeDiagnosticSpecTest(unittest.TestCase):
         self.assertIn(("Latency maximum","IOC:MCU-ThdLatMax","ns"),rows)
         self.assertFalse(any(mode in ("switch","enum") for _,_,mode in rows))
 
+    def test_optional_profiles(self):
+        rows=diagnostic_rows("IOC", "asyn_profile")
+        self.assertEqual(len(rows),48)
+        self.assertEqual(len({pv for _,pv,_ in rows}),48)
+        self.assertIn(("Dispatch maximum","IOC:MCU-AsynDispatchMax","ns"),rows)
+        self.assertIn(("80plus dispatch count","IOC:MCU-AsynW80plus-DispCnt","number"),rows)
+        plc=diagnostic_rows("IOC","plc_profile",3)
+        self.assertEqual(len(plc),12)
+        self.assertIn(("Eval maximum","IOC:PLC03-ProfileEvalMax","us"),plc)
+        self.assertIn(("Profiling enabled","IOC:PLC03-ProfileEnable","switch"),plc)
+        self.assertIn(("Execution average","IOC:MCU-ThdExeAvg","ns"),diagnostic_rows("IOC","thread"))
+
     def test_invalid(self):
         for args in (("", "thread"),("IOC","other"),("IOC","plc",-1)):
             with self.assertRaises(ValueError):
