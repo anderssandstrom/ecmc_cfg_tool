@@ -20,7 +20,7 @@ class NativePanelTests(unittest.TestCase):
             panel.show()
             self.app.processEvents()
             panel.arm.setChecked(True)
-            panel.jog_speed.setText("1")
+            panel.move_velocity.setText("1")
             panel._press_jog(1,panel._jog_buttons[1])
             self.assertTrue(panel._demo_motion[True].active)
             panel._release_jog()
