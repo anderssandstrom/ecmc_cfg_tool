@@ -50,7 +50,8 @@ class EngineeringToolsTests(unittest.TestCase):
         for kind in ('dashboard','axis_compare','topology'):w._open_engineering_tool(kind)
         w._open_native_diagnostic('plc',dict(id='0'))
         pane=w.tabs.currentWidget()
-        self.assertEqual(pane.count(),2)
+        self.assertEqual(pane.count(),3)
+        self.assertEqual(pane.tabText(2),"PLC profiling")
         self.assertIsInstance(pane.widget(1),PlcBrowser)
         w.close();w.deleteLater()
     def test_plc_search(self):
