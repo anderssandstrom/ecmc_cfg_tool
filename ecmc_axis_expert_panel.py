@@ -418,12 +418,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_velocity.setToolTip("Target velocity; jogging uses its magnitude and the selected jog direction.")
         self.move_target.setAccessibleName("Target position or distance")
         self.move_velocity.setAccessibleName("Target velocity")
-        advanced=QtWidgets.QWidget()
-        advanced_layout=QtWidgets.QVBoxLayout(advanced)
-        advanced_layout.setContentsMargins(0,0,0,0)
-        advanced_layout.setSpacing(2)
-        action_row = QtWidgets.QHBoxLayout()
-        action_row.setSpacing(4)
         tweak_row = QtWidgets.QHBoxLayout()
         tweak_row.setSpacing(2)
         self.tweak_suffix = "-TwkDstCmd" if native else ".TWV"
@@ -442,28 +436,17 @@ class AxisExpertPanel(QtWidgets.QWidget):
         available = {caption:(suffix,values) for caption,suffix,values in
                      (NATIVE_ACTIONS if native else MOTOR_ACTIONS)}
         for caption,short in (("Tweak −","◀ Tweak"),("Tweak +","Tweak ▶"),
-                              ("Home reverse","Home −"),("Home forward","Home +"),
                               ("Reset error","↻ Reset")):
-            if caption not in available and not (native and caption=="Home reverse"):
+            if caption not in available:
                 continue
             button = QtWidgets.QPushButton(short)
             button.setStyleSheet("QPushButton:pressed { background-color: #26804b; color: white; }")
             button.setAccessibleName(caption)
             button.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Fixed)
             button.setToolTip(caption)
-            if native and caption == "Home reverse":
-                button.setText("Home")
-                button.setAccessibleName("Home configured procedure")
-                button.setToolTip("Home using configured ECMC procedure")
-                button.clicked.connect(self._home)
-                self._action_buttons.append(button)
-            elif caption in available:
-                suffix,values = available[caption]
-                button.clicked.connect(lambda checked=False,suffix=suffix,values=values: self._write(suffix,values))
-                self._action_buttons.append(button)
-            else:
-                button.setEnabled(False)
-                button.setToolTip(caption+" unavailable in this interface")
+            suffix,values = available[caption]
+            button.clicked.connect(lambda checked=False,suffix=suffix,values=values: self._write(suffix,values))
+            self._action_buttons.append(button)
             if caption=="Reset error":
                 reset_button=button
             elif caption.startswith("Tweak"):
@@ -473,8 +456,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 tweak_row.addWidget(button)
                 if caption=="Tweak −":
                     tweak_row.addWidget(self.tweak_value)
-            else:
-                action_row.addWidget(button)
         command_grid.addLayout(tweak_row,1,3)
         command_grid.addWidget(self.enable_button,1,4)
         command_grid.addWidget(self.move_button,1,5)
@@ -486,8 +467,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         controls_grid.addWidget(self.kill_button,0,1)
         if native:controls_grid.addWidget(reset_button,1,0,1,2)
         side_layout.addWidget(controls_box)
-        action_row.addStretch()
-        advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
         jog_row.setSpacing(2)
         jog_caption=QtWidgets.QLabel("Jog (hold)")
@@ -507,18 +486,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._jog_buttons.append(button)
             jog_row.addWidget(button)
         command_grid.addLayout(jog_row,1,6)
-        more=QtWidgets.QToolButton()
-        more.setText("Home")
-        more.setCheckable(True)
-        more.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        more.setArrowType(QtCore.Qt.RightArrow)
-        def show_advanced(on):
-            advanced.setVisible(on)
-            more.setArrowType(QtCore.Qt.DownArrow if on else QtCore.Qt.RightArrow)
-        more.toggled.connect(show_advanced)
-        more_row=QtWidgets.QHBoxLayout()
-        more_row.addWidget(more)
-        more_row.addStretch()
         trend_toggle=QtWidgets.QToolButton()
         trend_toggle.setText("Mini trend")
         trend_toggle.setCheckable(True)
@@ -543,18 +510,15 @@ class AxisExpertPanel(QtWidgets.QWidget):
         overview_layout.addLayout(trend_row)
         overview_layout.addWidget(self._live_trend)
         overview_layout.addWidget(command)
-        overview_layout.addLayout(more_row)
-        overview_layout.addWidget(advanced)
         overview_layout.addWidget(self.motion_feedback)
         show_trend(True)
-        advanced.hide()
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
         self.detail_tabs.setMinimumHeight(160)
         self.detail_tabs.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         layout.addWidget(self.detail_tabs,1)
         pages={}
-        for title in (("Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Limits","Diagnostics")):
+        for title in (("Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Homing","Limits","Diagnostics")):
             page=QtWidgets.QWidget()
             page_layout=QtWidgets.QVBoxLayout(page)
             page_layout.setContentsMargins(2,2,2,2)
@@ -565,6 +529,15 @@ class AxisExpertPanel(QtWidgets.QWidget):
             page_scroll.setWidgetResizable(True)
             page_scroll.setWidget(page)
             self.detail_tabs.addTab(page_scroll,title)
+        if not native:
+            motor_home_row=QtWidgets.QHBoxLayout()
+            for caption,suffix in (("Home −",".HOMR"),("Home +",".HOMF")):
+                button=QtWidgets.QPushButton(caption)
+                button.clicked.connect(lambda checked=False,pv=suffix:self._write(pv,(1,)))
+                self._action_buttons.append(button)
+                motor_home_row.addWidget(button)
+            motor_home_row.addStretch()
+            pages["Homing"].addLayout(motor_home_row)
         from ecmc_axis_readiness_panel import AxisReadiness
         self._readiness=AxisReadiness(self.base,native,None if self.demo else self.on_plot)
         self.detail_tabs.addTab(self._readiness,"Readiness")
