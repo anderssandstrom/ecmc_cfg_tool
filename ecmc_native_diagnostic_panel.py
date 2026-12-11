@@ -4,7 +4,7 @@ from qt_compat import QtCore, QtWidgets
 from ecmc_native_diagnostic_spec import diagnostic_rows
 from ecmc_hardware_widgets import BooleanValue, BooleanStatus, SignalValue
 from ecmc_hardware_write import WriteTask, EnumTask
-from ecmc_diagnostic_graphics import DiagnosticGraphic
+from ecmc_diagnostic_graphics import DiagnosticGraphic, AsynHistogram
 from ecmc_storage_waveform import StorageWaveformPanel
 
 class NativeDiagnosticPanel(QtWidgets.QWidget):
@@ -44,7 +44,8 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                                                   demo_value=self._demo_value if demo else None))
             top.addWidget(trend)
         layout.addLayout(top)
-        self.graphic=DiagnosticGraphic(kind) if kind in ("thread","state_machine") else None
+        self.graphic=(AsynHistogram() if kind=="asyn_profile" else
+                      DiagnosticGraphic(kind) if kind in ("thread","state_machine") else None)
         if self.graphic is not None: layout.addWidget(self.graphic)
         if kind=="plugin":
             note=QtWidgets.QLabel("ECMCCFG exposes linked-list IDs only. Add plugin-specific PVs below for read-only monitoring and trends.")
@@ -116,6 +117,15 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
     def _demo_value(self,pv):
         if pv in self._overrides:
             return self._overrides[pv]
+        if self.kind=="asyn_profile":
+            key=pv.split(":MCU-",1)[-1]
+            if key=="AsynProfile": return 1
+            if key.startswith("AsynW"):
+                bucket,metric=key[5:].split("-",1)
+                index=("0to9","10to19","20to49","50to79","80plus").index(bucket)
+                return {"Cnt":(36,28,20,12,4)[index],"ExeAvg":20000+index*12000,
+                        "ExeMax":30000+index*16000,"DispAvg":2000+index*5000,
+                        "DispMax":4000+index*7000,"DispCnt":(4,20,20,12,4)[index]}.get(metric,0)
         suffix=pv.rsplit("-",1)[-1]
         return {"Desc":"Main PLC","Nam":"Master/slave","SlvGrpNam":"Slaves","MstGrpNam":"Masters",
                 "StatTxt":"IDLE","StatPrvStateTxt":"IDLE","StatTrRsnTxt":"NONE",
@@ -236,7 +246,11 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                 w.setText(text)
                 if mode=="error":
                     w.setStyleSheet("color: #c43c3c;" if value not in (None,0) else "")
-        if self.graphic is not None: self.graphic.set_values({k.rsplit("-",1)[-1]:v for k,v in self._values.items()})
+        if self.graphic is not None:
+            if self.kind=="asyn_profile":
+                self.graphic.set_values({k.split(":MCU-",1)[-1]:v for k,v in self._values.items()})
+            else:
+                self.graphic.set_values({k.rsplit("-",1)[-1]:v for k,v in self._values.items()})
         self.status.setText(f"{'DEMO · ' if self.demo else ''}{count}/{len(self.rows)} connected")
         if self._optional and not count:
             self.status.setText("Profiling PVs not connected (disabled, unsupported or IOC offline)")
