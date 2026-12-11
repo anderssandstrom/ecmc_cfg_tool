@@ -173,6 +173,20 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                 for pv in list(self._pvs):
                     if pv != self.rows[0][1]:
                         self._pvs.pop(pv).disconnect()
+        plc_unit=None
+        if self.kind=="plc_profile":
+            if self.demo:
+                plc_unit="ns"
+            elif available:
+                unit_pv=self.rows[2][1]+".EGU"
+                if unit_pv not in self._pvs:
+                    try: self._pvs[unit_pv]=shared_subscriptions.acquire(unit_pv)
+                    except Exception: pass
+                unit_sub=self._pvs.get(unit_pv)
+                if unit_sub:
+                    unit_snapshot=unit_sub.snapshot()
+                    if unit_snapshot.get("connected") and unit_snapshot.get("severity")!=3:
+                        plc_unit=str(unit_snapshot.get("value") or "").strip().lower()
         count=0
         for name,(w,mode) in self._widgets.items():
             value=None
@@ -189,6 +203,13 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             if self._optional:
                 self._names[name].setVisible(value is not None)
                 w.setVisible(value is not None)
+            if self.kind=="cpp_logic" and (mode=="cpp_ms" or mode=="ns"):
+                if mode=="cpp_ms":
+                    preferred=self._pvs.get(name.replace("MsAct","NsAct"))
+                    if self.demo or (preferred and preferred.snapshot().get("connected") and preferred.snapshot().get("received") is not None and preferred.snapshot().get("severity")!=3):
+                        value=None
+                self._names[name].setVisible(value is not None)
+                w.setVisible(value is not None)
             self._values[name]=value
             count+=value is not None
             if isinstance(w,(BooleanValue,BooleanStatus)):
@@ -198,7 +219,11 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                 if value is not None:
                     try:
                         if mode=="ns": text=f"{float(value)/1000:.3f} µs"
-                        elif mode=="us": text=f"{float(value):.3f} µs"
+                        elif mode=="us":
+                            if plc_unit in ("ns","us","µs"):
+                                text=f"{float(value)/(1000 if plc_unit=='ns' else 1):.3f} µs"
+                            else: text=f"{float(value):.6g} (unit unknown)"
+                        elif mode=="cpp_ms": text=f"{float(value)*1000:.3f} µs"
                         elif mode=="seconds": text=f"{float(value)*1000:.3f} ms"
                         elif mode=="ms": text=f"{float(value):.6g} ms"
                         elif mode=="hz": text=f"{float(value):.2f} Hz"
