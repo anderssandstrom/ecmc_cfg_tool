@@ -1527,6 +1527,15 @@ class IocNavigator(QtWidgets.QMainWindow):
                             ("Axis config",lambda: self._open_axis_config(data,prefix=prefix))])
         panel = AxisExpertPanel(base,data["id"],demo=self._demo,on_plot=self._open_hardware_trend,
                                 actions=actions,interface=interface,ioc_prefix=prefix)
+        # Capture only discovery for the same IOC; never borrow groups from another IOC.
+        import copy
+        snapshot=copy.deepcopy(self._snapshot) if self._snapshot.get("prefix")==prefix else {}
+        timeout=min(self.timeout,0.35)
+        if not self._demo:
+            def load_diagnosis_context():
+                from ecmc_motion_diagnosis_context import resolve_context
+                return resolve_context(EpicsClient(timeout=timeout),prefix,base,master,snapshot)
+            panel.diagnosis_context_loader=load_diagnosis_context
         panel._axis_expert_key = key
         self._add_tool_tab(panel,f"Axis {data['id']} Expert")
 
