@@ -1,10 +1,11 @@
 """Visibility-scoped native PLC, state-machine and RT thread panels."""
 import math
+import time
 from qt_compat import QtCore, QtWidgets
 from ecmc_native_diagnostic_spec import diagnostic_rows
 from ecmc_hardware_widgets import BooleanValue, BooleanStatus, SignalValue
 from ecmc_hardware_write import WriteTask, EnumTask
-from ecmc_diagnostic_graphics import DiagnosticGraphic, AsynHistogram
+from ecmc_diagnostic_graphics import DiagnosticGraphic, AsynHistogram, BufferedTimingHistogram
 from ecmc_storage_waveform import StorageWaveformPanel
 
 class NativeDiagnosticPanel(QtWidgets.QWidget):
@@ -53,6 +54,13 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             layout.addWidget(note)
         grid=QtWidgets.QGridLayout()
         grid.setSpacing(4)
+        if kind=="plc_profile":
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(2)
+            for col,text in enumerate(("Phase","Avg (µs)","Max (µs)")):
+                header=QtWidgets.QLabel(text)
+                header.setAlignment(QtCore.Qt.AlignLeft if col==0 else QtCore.Qt.AlignRight)
+                grid.addWidget(header,2,col)
         for i,(label,pv,mode) in enumerate(self.rows):
             name=QtWidgets.QLabel(label)
             if mode=="switch":
@@ -66,24 +74,47 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             w.setToolTip(pv)
             w.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
             w.customContextMenuRequested.connect(lambda pos,pv=pv,w=w:self._menu(pv,w,pos))
-            grid.addWidget(name,i//2,(i%2)*2)
-            grid.addWidget(w,i//2,(i%2)*2+1)
+            if kind=="plc_profile":
+                if i<2:
+                    grid.addWidget(name,i,0)
+                    grid.addWidget(w,i,1,1,2)
+                else:
+                    row=3+(i-2)//2
+                    col=1+(i-2)%2
+                    if col==1:
+                        name.setText(label.split()[0])
+                        grid.addWidget(name,row,0)
+                    w.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+                    w.setMinimumWidth(75)
+                    grid.addWidget(w,row,col)
+            else:
+                grid.addWidget(name,i//2,(i%2)*2)
+                grid.addWidget(w,i//2,(i%2)*2+1)
             self._widgets[pv]=(w,mode)
             self._names[pv]=name
-            if self._optional:
+            if self._optional and kind!="plc_profile":
                 name.hide()
                 w.hide()
-        grid.setColumnStretch(1,1)
-        grid.setColumnStretch(3,1)
-        if self._optional:
+        if kind=="plc_profile":
+            compact=QtWidgets.QHBoxLayout()
+            compact.addLayout(grid)
+            compact.addStretch(1)
+            layout.addLayout(compact)
+        else:
+            grid.setColumnStretch(1,1)
+            grid.setColumnStretch(3,1)
+        if self._optional and kind!="plc_profile":
             scroll=QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True)
             body=QtWidgets.QWidget()
             body.setLayout(grid)
             scroll.setWidget(body)
             layout.addWidget(scroll,1)
-        else:
+        elif kind!="plc_profile":
             layout.addLayout(grid)
+        self.timing_histogram=BufferedTimingHistogram(kind) if kind in ("plc_profile","thread","cpp_logic") else None
+        if self.timing_histogram is not None:
+            layout.addWidget(self.timing_histogram)
         if kind=="plugin":
             from ecmc_plugin_monitor import PluginMonitor
             layout.addWidget(PluginMonitor(prefix,demo=demo,on_plot=on_plot),1)
@@ -127,12 +158,22 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                         "ExeMax":30000+index*16000,"DispAvg":2000+index*5000,
                         "DispMax":4000+index*7000,"DispCnt":(4,20,20,12,4)[index]}.get(metric,0)
         suffix=pv.rsplit("-",1)[-1]
+        if self.kind=="plc_profile":
+            if suffix=="ProfileEnable": return 1
+            if suffix=="ProfileCount": return 100
+            if suffix.startswith("Profile"):
+                base={"Read":1500,"Eval":12000,"Write":2500,"Diag":70,"Total":17000}
+                phase=suffix[7:-3]
+                return base.get(phase,0)*(1.4 if suffix.endswith("Max") else 1)*(1+.1*math.sin(time.monotonic()*2))
+        if self.kind=="cpp_logic":
+            if suffix=="StatWord": return 15
+            if suffix.endswith("NsAct"): return {"ExeNsAct":12000,"InNsAct":1500,"OutNsAct":2000,"TotNsAct":16000}.get(suffix,0)*(1+.1*math.sin(time.monotonic()*2))
         return {"Desc":"Main PLC","Nam":"Master/slave","SlvGrpNam":"Slaves","MstGrpNam":"Masters",
                 "StatTxt":"IDLE","StatPrvStateTxt":"IDLE","StatTrRsnTxt":"NONE",
                 "DataIdAct":128,"Type":0,"Full":0,"DataAct.NELM":1024,"DataAct.NORD":1024,"PrvObjId":-1,"NxtObjId":-1,
                 "ScanTime":.001,"EnaCmd":1,"ThdRTPrioOK":1,"ThdMemLocked":1,
                 "ThdFrqAvg":1000,"ThdPrdMin":994000,"ThdPrdMax":1006000,
-                "ThdLatMin":-3000,"ThdLatMax":6000,"ThdExeMin":25000,"ThdExeMax":48000,
+                "ThdLatMin":-3000,"ThdLatMax":6000,"ThdExeMin":25000,"ThdExeAvg":34000,"ThdExeMax":48000,
                 "ThdSndMin":5000,"ThdSndMax":11000}.get(suffix,0)
 
     def _start(self):
@@ -198,10 +239,12 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                     if unit_snapshot.get("connected") and unit_snapshot.get("severity")!=3:
                         plc_unit=str(unit_snapshot.get("value") or "").strip().lower()
         count=0
+        stamps={}
         for name,(w,mode) in self._widgets.items():
             value=None
             if self.demo:
                 value=self._demo_value(name)
+                stamps[name]=time.monotonic()
             else:
                 pv=self._pvs.get(name)
                 try:
@@ -209,8 +252,9 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                         snap=pv.snapshot()
                         if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3:
                             value=snap.get("value")
+                            stamps[name]=snap.get("received")
                 except Exception: pass
-            if self._optional:
+            if self._optional and self.kind!="plc_profile":
                 self._names[name].setVisible(value is not None)
                 w.setVisible(value is not None)
             if self.kind=="cpp_logic" and (mode=="cpp_ms" or mode=="ns"):
@@ -231,7 +275,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                         if mode=="ns": text=f"{float(value)/1000:.3f} µs"
                         elif mode=="us":
                             if plc_unit in ("ns","us","µs"):
-                                text=f"{float(value)/(1000 if plc_unit=='ns' else 1):.3f} µs"
+                                text=f"{float(value)/(1000 if plc_unit=='ns' else 1):.3f}"
                             else: text=f"{float(value):.6g} (unit unknown)"
                         elif mode=="cpp_ms": text=f"{float(value)*1000:.3f} µs"
                         elif mode=="seconds": text=f"{float(value)*1000:.3f} ms"
@@ -251,6 +295,15 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                 self.graphic.set_values({k.split(":MCU-",1)[-1]:v for k,v in self._values.items()})
             else:
                 self.graphic.set_values({k.rsplit("-",1)[-1]:v for k,v in self._values.items()})
+        if self.timing_histogram is not None:
+            local={k.rsplit("-",1)[-1]:v for k,v in self._values.items()}
+            local_stamps={k.rsplit("-",1)[-1]:v for k,v in stamps.items()}
+            active=True
+            if self.kind=="plc_profile": active=bool(local.get("ProfileEnable")) and bool(local.get("ProfileCount"))
+            elif self.kind=="cpp_logic":
+                try: active=bool(int(local.get("StatWord") or 0)&8)
+                except (TypeError,ValueError): active=False
+            self.timing_histogram.add_samples(local,local_stamps,plc_unit,active)
         self.status.setText(f"{'DEMO · ' if self.demo else ''}{count}/{len(self.rows)} connected")
         if self._optional and not count:
             self.status.setText("Profiling PVs not connected (disabled, unsupported or IOC offline)")

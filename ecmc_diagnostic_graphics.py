@@ -130,3 +130,120 @@ class AsynHistogram(QtWidgets.QGroupBox):
         self.note.setText("Profiling disabled or unavailable" if not active else
                           "Waiting for all workload buckets" if total is None else
                           f"{int(total)} cycles in latest window · distribution by scalar refresh count")
+
+
+from ecmc_timing_histogram import TimingHistory, histogram
+from qt_compat import QtGui
+
+class TimingHistogramPlot(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(145)
+        self.setMaximumHeight(215)
+        self.series=[]
+        self.labels=[]
+
+    def set_series(self,series,labels):
+        self.series,self.labels=series,labels
+        self.update()
+
+    def paintEvent(self,event):
+        p=QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(self.palette().color(QtGui.QPalette.Text))
+        bounds,counts=histogram(self.series)
+        if bounds is None:
+            p.drawText(self.rect(),QtCore.Qt.AlignCenter,"Waiting for timing samples")
+            return
+        left,top,right,bottom=42,20,self.width()-12,self.height()-28
+        if right<=left or bottom<=top: return
+        peak=max(1,max((max(c,default=0) for c in counts),default=0))
+        p.drawLine(left,top,left,bottom)
+        p.drawLine(left,bottom,right,bottom)
+        p.drawText(2,top+8,str(peak))
+        p.drawText(20,bottom,"0")
+        colors=("#3985bd","#df8c36")
+        n=len(counts[0])
+        width=(right-left)/n
+        for j,row in enumerate(counts):
+            color=QtGui.QColor(colors[j%len(colors)])
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(color)
+            for i,count in enumerate(row):
+                h=(bottom-top)*count/peak
+                w=width/max(1,len(counts))
+                if count: p.drawRect(QtCore.QRectF(left+i*width+j*w,bottom-h,max(0.5,w-1),h))
+        p.setPen(self.palette().color(QtGui.QPalette.Text))
+        p.drawText(QtCore.QRectF(left,bottom+3,right-left,22),QtCore.Qt.AlignLeft,f"{bounds[0]:.3g}")
+        p.drawText(QtCore.QRectF(left,bottom+3,right-left,22),QtCore.Qt.AlignRight,f"{bounds[1]:.3g} µs")
+        p.end()
+
+class BufferedTimingHistogram(QtWidgets.QGroupBox):
+    def __init__(self,kind):
+        super().__init__("Timing distribution · local buffer")
+        self.kind=kind
+        self.history=TimingHistory()
+        self.spec=(
+            [(phase,(f"Profile{phase}Avg",f"Profile{phase}Max"),("Window average","Window maximum"))
+             for phase in ("Total","Read","Eval","Write","Diag")] if kind=="plc_profile" else
+            [("Execution",("ThdExeAvg","ThdExeMax"),("Window average","Window maximum")),
+             ("Latency",("ThdLatMin","ThdLatMax"),("Window minimum","Window maximum")),
+             ("Period",("ThdPrdMin","ThdPrdMax"),("Window minimum","Window maximum")),
+             ("Send",("ThdSndMin","ThdSndMax"),("Window minimum","Window maximum"))] if kind=="thread" else
+            [(name,(stem+"NsAct",),("Execution sample",)) for name,stem in
+             (("Total","Tot"),("Logic","Exe"),("Input","In"),("Output","Out"))])
+        layout=QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(6,6,6,6)
+        layout.setSpacing(2)
+        row=QtWidgets.QHBoxLayout()
+        self.choice=QtWidgets.QComboBox()
+        self.choice.addItems([item[0] for item in self.spec])
+        row.addWidget(self.choice)
+        row.addStretch()
+        self.pause=QtWidgets.QCheckBox("Pause")
+        row.addWidget(self.pause)
+        clear=QtWidgets.QPushButton("Clear")
+        clear.clicked.connect(self.clear)
+        row.addWidget(clear)
+        layout.addLayout(row)
+        self.legend=QtWidgets.QLabel()
+        layout.addWidget(self.legend)
+        self.plot=TimingHistogramPlot()
+        layout.addWidget(self.plot)
+        self.note=QtWidgets.QLabel("Last 600 received samples per signal; not a cycle-level histogram.")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.choice.currentIndexChanged.connect(self.refresh)
+        self.refresh()
+
+    def clear(self):
+        # Retain timestamps so a cached sample is not immediately reinserted.
+        last=dict(self.history.last)
+        self.history.clear()
+        self.history.last=last
+        self.refresh()
+
+    def add_samples(self,values,stamps,plc_unit=None,active=True):
+        if self.pause.isChecked() or not active: return
+        for _,keys,_ in self.spec:
+            for key in keys:
+                source=key
+                scale=.001
+                if self.kind=="plc_profile":
+                    if plc_unit not in ("ns","us","µs"): continue
+                    scale=.001 if plc_unit=="ns" else 1
+                elif self.kind=="cpp_logic" and values.get(key) is None:
+                    source=key.replace("NsAct","MsAct")
+                    scale=1000
+                value=values.get(source)
+                if value is not None:
+                    try: self.history.add(key,float(value)*scale,(source,stamps.get(source)) if stamps.get(source) is not None else None)
+                    except (TypeError,ValueError,OverflowError): pass
+        self.refresh()
+
+    def refresh(self,*_):
+        _,keys,labels=self.spec[self.choice.currentIndex()]
+        series=[list(self.history.samples.get(key,())) for key in keys]
+        self.legend.setText("   ".join(f'<span style="color:{color}">■</span> {label}: {len(samples)}'
+                            for color,label,samples in zip(("#3985bd","#df8c36"),labels,series)))
+        self.plot.set_series(series,labels)
