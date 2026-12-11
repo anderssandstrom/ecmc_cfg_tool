@@ -60,8 +60,10 @@ CPP = (("Control word","CtrlWord-RB","hex"),("Status word","StatWord","hex"),
        ("Execution divider","DivAct","number"),("Execution count","CntAct","number"),
        ("Requested rate","RateMs-RB","ms"),("Actual rate","RateMsAct","ms"),
        ("Requested update rate","UpdMs-RB","ms"),("Actual update rate","UpdMsAct","ms"),
-       ("Execution time","ExeMsAct","ms"),("Input copy","InMsAct","ms"),
-       ("Output copy","OutMsAct","ms"),("Total time","TotMsAct","ms"),("Debug text","DbgTxtAct","text"))
+       ("Execution time","ExeNsAct","ns"),("Input copy","InNsAct","ns"),
+       ("Output copy","OutNsAct","ns"),("Total time","TotNsAct","ns"),
+       ("Execution time (legacy)","ExeMsAct","cpp_ms"),("Input copy (legacy)","InMsAct","cpp_ms"),
+       ("Output copy (legacy)","OutMsAct","cpp_ms"),("Total time (legacy)","TotMsAct","cpp_ms"),("Debug text","DbgTxtAct","text"))
 
 SAFETY = (("Plugin loaded","Loaded","bool"),("Group count","GrpCnt","number"))
 
