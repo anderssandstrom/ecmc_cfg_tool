@@ -68,6 +68,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
     def __init__(self, base, axis_id, demo=False, on_plot=None, actions=(), interface="native", ioc_prefix=None):
         super().__init__()
         self.base,self.demo,self.on_plot = base,demo,on_plot
+        self._diagnosis_prefix=ioc_prefix
+        self._diagnosis_popup=None
         self._axis_trend_action=next((fn for caption,fn in actions if caption in ("Trend & Tuning","Trend")),None)
         self._tuning_action=next((fn for caption,fn in actions if caption=="Tuning"),None)
         self._controller_action=next((fn for caption,fn in actions if caption=="Controller"),None)
@@ -132,7 +134,13 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.status.hide()
         self.settings_button.setToolTip("Axis settings and connection status")
         self.alarm_summary = AlarmSummary(fixed_lines=1)
-        layout.addWidget(self.alarm_summary)
+        diagnostic_row=QtWidgets.QHBoxLayout()
+        diagnostic_row.addWidget(self.alarm_summary,1)
+        diagnose_button=QtWidgets.QPushButton("Motion diagnosis…")
+        diagnose_button.setToolTip("Read-only explanation of why the axis may not move")
+        diagnose_button.clicked.connect(self._open_motion_diagnosis)
+        diagnostic_row.addWidget(diagnose_button)
+        layout.addLayout(diagnostic_row)
         self.arm = QtWidgets.QCheckBox("Enable writes")
         self._write_protected = False
         self.arm.setChecked(True)
@@ -210,7 +218,24 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.arm.setChecked(not protected)
         self._update_controls()
 
+    def _open_motion_diagnosis(self):
+        from ecmc_motion_diagnosis_panel import MotionDiagnosis
+        if self._diagnosis_popup is not None:
+            self._diagnosis_popup.show()
+            self._diagnosis_popup.raise_()
+            self._diagnosis_popup.activateWindow()
+            return
+        context={}
+        popup=MotionDiagnosis(self.base,motor=self.interface.currentData()=="motor",context=context,
+                              demo_value=self._demo_value if self.demo else None,
+                              on_plot=None if self.demo else self.on_plot,parent=self)
+        self._diagnosis_popup=popup
+        popup.destroyed.connect(lambda *_:setattr(self,"_diagnosis_popup",None))
+        popup.show()
+
     def _rebuild(self,*_):
+        if self._diagnosis_popup is not None:
+            self._diagnosis_popup.close()
         self._release_jog()
         self._generation += 1
         self._stop()
@@ -1383,6 +1408,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def closeEvent(self,event):
+        if self._diagnosis_popup is not None:
+            self._diagnosis_popup.close()
         self._release_jog()
         if self._position_task is not None:
             self._position_task.cancelled.set()
