@@ -190,6 +190,14 @@ class BufferedTimingHistogram(QtWidgets.QGroupBox):
              ("Latency",("ThdLatMin","ThdLatMax"),("Window minimum","Window maximum")),
              ("Period",("ThdPrdMin","ThdPrdMax"),("Window minimum","Window maximum")),
              ("Send",("ThdSndMin","ThdSndMax"),("Window minimum","Window maximum"))] if kind=="thread" else
+            ([(name,(stem+"Avg",stem+"Max"),("Window average","Window maximum"))
+              for name,stem in (("Dispatch","AsynDispatch"),("Empty cycle","AsynEmpty"),
+                                ("Busy cycle","AsynBusy"),("RT with dispatch","ThdExeCb"),
+                                ("RT without dispatch","ThdExeNoCb"))] +
+             [(f"{label} · {metric}",(f"AsynW{bucket}-{suffix}Avg",f"AsynW{bucket}-{suffix}Max"),
+               ("Window average","Window maximum"))
+              for bucket,label in ASYN_BUCKETS for metric,suffix in (("RT execution","Exe"),("Dispatch","Disp"))])
+            if kind=="asyn_profile" else
             [(name,(stem+"NsAct",),("Execution sample",)) for name,stem in
              (("Total","Tot"),("Logic","Exe"),("Input","In"),("Output","Out"))])
         layout=QtWidgets.QVBoxLayout(self)
@@ -235,6 +243,13 @@ class BufferedTimingHistogram(QtWidgets.QGroupBox):
                 elif self.kind=="cpp_logic" and values.get(key) is None:
                     source=key.replace("NsAct","MsAct")
                     scale=1000
+                if self.kind=="asyn_profile":
+                    # A zero-count window has no timing observation for that category.
+                    count_key=(key[:-3]+"Cnt" if not key.startswith("AsynW") else
+                               key.split("-",1)[0]+("-DispCnt" if "-Disp" in key else "-Cnt"))
+                    try:
+                        if float(values.get(count_key) or 0)<=0: continue
+                    except (TypeError,ValueError,OverflowError): continue
                 value=values.get(source)
                 if value is not None:
                     try: self.history.add(key,float(value)*scale,(source,stamps.get(source)) if stamps.get(source) is not None else None)

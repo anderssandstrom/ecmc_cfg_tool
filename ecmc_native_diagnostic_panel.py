@@ -112,7 +112,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             layout.addWidget(scroll,1)
         elif kind!="plc_profile":
             layout.addLayout(grid)
-        self.timing_histogram=BufferedTimingHistogram(kind) if kind in ("plc_profile","thread","cpp_logic") else None
+        self.timing_histogram=BufferedTimingHistogram(kind) if kind in ("plc_profile","thread","cpp_logic","asyn_profile") else None
         if self.timing_histogram is not None:
             layout.addWidget(self.timing_histogram)
         if kind=="plugin":
@@ -296,10 +296,13 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             else:
                 self.graphic.set_values({k.rsplit("-",1)[-1]:v for k,v in self._values.items()})
         if self.timing_histogram is not None:
-            local={k.rsplit("-",1)[-1]:v for k,v in self._values.items()}
-            local_stamps={k.rsplit("-",1)[-1]:v for k,v in stamps.items()}
+            def timing_key(pv):
+                return pv.split(":MCU-",1)[-1] if self.kind=="asyn_profile" else pv.rsplit("-",1)[-1]
+            local={timing_key(k):v for k,v in self._values.items()}
+            local_stamps={timing_key(k):v for k,v in stamps.items()}
             active=True
             if self.kind=="plc_profile": active=bool(local.get("ProfileEnable")) and bool(local.get("ProfileCount"))
+            elif self.kind=="asyn_profile": active=bool(local.get("AsynProfile"))
             elif self.kind=="cpp_logic":
                 try: active=bool(int(local.get("StatWord") or 0)&8)
                 except (TypeError,ValueError): active=False
