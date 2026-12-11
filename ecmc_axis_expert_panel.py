@@ -291,8 +291,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         status_box=QtWidgets.QGroupBox("Axis status")
         overview_row = QtWidgets.QVBoxLayout(status_box)
         overview_row.setContentsMargins(6,4,6,4)
-        overview_row.setSpacing(1)
+        overview_row.setSpacing(0)
         side_layout.addWidget(status_box)
+        self._side_sources={}
         states = (("Enabled","⏻","-EnaAct",False),("Homed","⌂","-Homed",False),
                   ("Moving","↔","-Moving",False),("At target","◎","-AtTarget",False),
                   ("RT","◷","-InRT",False),("Error","!","-ErrId",True)) if native else (
@@ -309,11 +310,29 @@ class AxisExpertPanel(QtWidgets.QWidget):
             states += (("High limit","●",".HLS",True),("Low limit","●",".LLS",True),("Limit violation","●",".LVIO",True))
         for caption,glyph,key,bad in states:
             icon = AxisStatusIcon(caption,"●",key,bad)
+            font=icon.font()
+            font.setPointSize(max(9,font.pointSize()-1))
+            icon.setFont(font)
             self._status_icons.append(icon)
             overview_row.addWidget(icon)
             if not key.startswith("msta:"):
                 icon.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 icon.customContextMenuRequested.connect(lambda pos,w=icon,pv=self.base+key:self._menu(w,pos,pv))
+        if native:
+            source_grid=QtWidgets.QGridLayout()
+            source_grid.setContentsMargins(0,3,0,0)
+            source_grid.setSpacing(2)
+            for row,(caption,key) in enumerate((("Trajectory source","-TrjSrcTyp-RB"),("Encoder source","-EncSrcTyp-RB"))):
+                name=QtWidgets.QLabel(caption)
+                value=QtWidgets.QLabel("—")
+                value.setAlignment(QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter)
+                value.setToolTip(self.base+key)
+                value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+                value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+key:self._menu(w,pos,pv))
+                source_grid.addWidget(name,row,0)
+                source_grid.addWidget(value,row,1)
+                self._side_sources[key]=value
+            overview_row.addLayout(source_grid)
         self.position_summary = QtWidgets.QWidget()
         summary_grid = QtWidgets.QGridLayout(self.position_summary)
         summary_grid.setContentsMargins(2,0,2,0)
@@ -556,7 +575,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             if group=="Controller":
                 pages["Controller"].addWidget(self._build_controller_page(rows))
                 continue
-            box = QtWidgets.QGroupBox(group)
+            box = QtWidgets.QWidget() if group=="Encoder source" else QtWidgets.QGroupBox(group)
             grid = QtWidgets.QGridLayout(box)
             grid.setContentsMargins(4,2,4,2)
             grid.setHorizontalSpacing(4)
@@ -1282,6 +1301,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         core=("-PosAct","-PosSet","-TgtPosCmd","-TgtVelCmd","-VelAct","-PosErr","-TgtPosCmd.EGU","-EnaAct","-EnaCmd-RB","-Homed","-Moving","-AtTarget","-InRT","-ErrId","-WrnId","-MsgTxt","-IlockTxt","-Blocked","-SumIlockFwd","-SumIlockBwd","-LimFwd","-LimBwd","-SftLimFwdIlock","-SftLimBwdIlock","-SftLimFwdEna-RB","-SftLimBwdEna-RB","-CfgDLLM","-CfgDHLM","-HomeSwitch","-Busy") if native else (".RBV",".VAL",".VELO",".EGU",".CNEN",".DMOV",".MSTA",".LVIO",".HLS",".LLS",".LLM",".HLM")
         wanted={self.base+s for s in core}
         wanted.add(self.base+self.tweak_suffix)
+        wanted.update(self.base+k for k in self._side_sources)
         wanted.update(pv for pv,w in self._labels.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._summary_values.items() if w.isVisible())
         wanted.update(self.base+s for s,w in self._controller_live.items() if w.isVisible())
@@ -1379,6 +1399,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         if hasattr(self,"enable_button"): self.enable_button.set_value(None)
         if getattr(self,"home_indicators",None) is not None: self.home_indicators.update_samples({})
         if hasattr(self,'_readiness'): self._readiness.update_samples({})
+        for value in getattr(self,"_side_sources",{}).values():
+            value.setText("—")
         self.status.setText("Paused")
         self.alarm_summary.set_summary("unknown", "Monitoring paused")
         self._update_controls()
@@ -1504,6 +1526,12 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 if icon.key in ("-LimFwd","-LimBwd"):
                     icon.set_values({icon.key:axis_status_value(icon.key,samples.get(icon.key))})
                 else:icon.set_values(samples)
+        for key,value in self._side_sources.items():
+            mode=samples.get(key)
+            text=source_label(mode)
+            if value.text()!=text:value.setText(text)
+            style="color: #26804b;" if mode==0 else "color: #b7791f;" if mode==1 else "color: #89939e;"
+            if value.styleSheet()!=style:value.setStyleSheet(style)
         expected=len(wanted & set(self._labels))
         self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{expected} visible / essential signals")
         self.settings_button.setToolTip(self.status.text())
