@@ -264,27 +264,56 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._source_widgets = {}
         self._action_buttons = []
         root = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(root)
-        layout.setContentsMargins(4,4,4,4)
+        outer = QtWidgets.QHBoxLayout(root)
+        outer.setContentsMargins(4,4,4,4)
+        outer.setSpacing(6)
+        left=QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(left)
+        layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(2)
+        outer.addWidget(left,1)
+        side=QtWidgets.QScrollArea()
+        side.setWidgetResizable(True)
+        side.setFrameShape(QtWidgets.QFrame.NoFrame)
+        side.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        side.setFixedWidth(220)
+        side_content=QtWidgets.QWidget()
+        side_layout=QtWidgets.QVBoxLayout(side_content)
+        side_layout.setContentsMargins(2,0,3,0)
+        side_layout.setSpacing(4)
+        side.setWidget(side_content)
+        outer.addWidget(side,0)
         native = self.interface.currentData() == "native"
         editable = NATIVE_EDIT if native else MOTOR_EDIT
         self._overview = CompactAxisPositionBar(native,self._stage_target,self._edit_graph_limit)
         self._status_icons = []
         self._msta_icons = []
-        overview_row = QtWidgets.QHBoxLayout()
-        overview_row.setSpacing(4)
+        status_box=QtWidgets.QGroupBox("Axis status")
+        overview_row = QtWidgets.QVBoxLayout(status_box)
+        overview_row.setContentsMargins(6,4,6,4)
+        overview_row.setSpacing(1)
+        side_layout.addWidget(status_box)
         states = (("Enabled","⏻","-EnaAct",False),("Homed","⌂","-Homed",False),
                   ("Moving","↔","-Moving",False),("At target","◎","-AtTarget",False),
                   ("RT","◷","-InRT",False),("Error","!","-ErrId",True)) if native else (
                   ("Enable cmd","⏻",".CNEN",False),("Done","◎",".DMOV",False),
                   ("Homed","⌂","msta:Homed",False),("Moving","↔","msta:Moving",False),
                   ("Problem","!","msta:Problem",True),("Comm","!","msta:Communication error",True))
+        if native:
+            states += (("Busy","●","-Busy",False),("Blocked","●","-Blocked",True),
+                       ("Forward interlock","●","-SumIlockFwd",True),("Backward interlock","●","-SumIlockBwd",True),
+                       ("Forward hard limit","●","-LimFwd",True),("Backward hard limit","●","-LimBwd",True),
+                       ("Forward soft limit","●","-SftLimFwdIlock",True),("Backward soft limit","●","-SftLimBwdIlock",True),
+                       ("Warning","●","-WrnId",True))
+        else:
+            states += (("High limit","●",".HLS",True),("Low limit","●",".LLS",True),("Limit violation","●",".LVIO",True))
         for caption,glyph,key,bad in states:
-            icon = AxisStatusIcon(caption,glyph,key,bad)
+            icon = AxisStatusIcon(caption,"●",key,bad)
             self._status_icons.append(icon)
             overview_row.addWidget(icon)
-        overview_row.addStretch()
+            if not key.startswith("msta:"):
+                icon.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+                icon.customContextMenuRequested.connect(lambda pos,w=icon,pv=self.base+key:self._menu(w,pos,pv))
         self.position_summary = QtWidgets.QWidget()
         summary_grid = QtWidgets.QGridLayout(self.position_summary)
         summary_grid.setContentsMargins(2,0,2,0)
@@ -313,7 +342,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         overview_layout.setContentsMargins(3,1,3,1)
         overview_layout.setSpacing(2)
         overview_layout.addWidget(self.position_summary)
-        overview_layout.addLayout(overview_row)
         self._overview.setToolTip('Travel range and limit status; click to stage a target when limits are available.')
         self._live_trend = LivePositionTrend(native)
         trend_row=QtWidgets.QHBoxLayout()
@@ -336,7 +364,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_target = QtWidgets.QLineEdit()
         self.move_target.setPlaceholderText("Position")
         self.move_target.setToolTip("Absolute position or relative distance; edit or click the travel graphic to stage a target.")
-        self.move_target.setMinimumWidth(125)
+        self.move_target.setMinimumWidth(100)
         self.move_target.setMaximumWidth(220)
         self.move_target.textChanged.connect(self._refresh_draft)
         self.move_target.textEdited.connect(self._target_edited)
@@ -346,7 +374,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.move_velocity = QtWidgets.QLineEdit()
         self.move_velocity.setPlaceholderText("Velocity")
         self.move_velocity.textEdited.connect(lambda *_:self._draft_dirty.add("velocity"))
-        self.move_velocity.setMinimumWidth(100)
+        self.move_velocity.setMinimumWidth(80)
         self.move_velocity.setMaximumWidth(160)
         self.move_button = QtWidgets.QPushButton("▶ Move")
         self.move_button.setStyleSheet("QPushButton:enabled { font-weight: bold; color: #26804b; } QPushButton:disabled { color: palette(mid); }")
@@ -414,7 +442,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 button.setEnabled(False)
                 button.setToolTip(caption+" unavailable in this interface")
             if caption=="Reset error":
-                command_grid.addWidget(button,1,3)
+                reset_button=button
             elif caption.startswith("Tweak"):
                 button.setText("◀" if caption == "Tweak −" else "▶")
                 button.setMinimumWidth(38)
@@ -426,10 +454,16 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 action_row.addWidget(button)
         tweak_row.addStretch()
         tweak_row.addWidget(self.move_button)
-        tweak_row.addWidget(QtWidgets.QLabel('Drive'))
-        tweak_row.addWidget(self.enable_button)
-        tweak_row.addWidget(self.stop_button)
-        tweak_row.addWidget(self.kill_button)
+        controls_box=QtWidgets.QGroupBox("Drive / motion control")
+        controls_grid=QtWidgets.QGridLayout(controls_box)
+        controls_grid.setContentsMargins(5,4,5,4)
+        controls_grid.setSpacing(3)
+        controls_grid.addWidget(QtWidgets.QLabel("Drive enable"),0,0)
+        controls_grid.addWidget(self.enable_button,0,1)
+        controls_grid.addWidget(self.stop_button,1,0)
+        controls_grid.addWidget(self.kill_button,1,1)
+        if native:controls_grid.addWidget(reset_button,2,0,1,2)
+        side_layout.addWidget(controls_box)
         command_grid.addLayout(tweak_row,2,0,1,4)
         action_row.addStretch()
         advanced_layout.addLayout(action_row)
@@ -660,6 +694,20 @@ class AxisExpertPanel(QtWidgets.QWidget):
             pages["Diagnostics"].addWidget(toggle)
             pages["Diagnostics"].addWidget(details)
             details.hide()
+        extra_box=QtWidgets.QGroupBox("Diagnostics")
+        extra_layout=QtWidgets.QVBoxLayout(extra_box)
+        extra_layout.setContentsMargins(5,4,5,4)
+        extra_layout.setSpacing(2)
+        diagnosis=QtWidgets.QPushButton("Motion diagnosis…")
+        diagnosis.clicked.connect(self._open_motion_diagnosis)
+        extra_layout.addWidget(diagnosis)
+        for action in self.extra_menu.actions():
+            if action.isSeparator() or action.text()=="Motion diagnosis…":continue
+            button=QtWidgets.QPushButton(action.text())
+            button.clicked.connect(lambda checked=False,a=action:a.trigger())
+            extra_layout.addWidget(button)
+        side_layout.addWidget(extra_box)
+        side_layout.addStretch()
         for page_layout in pages.values():
             page_layout.setSpacing(3)
             page_layout.addStretch()
@@ -1468,7 +1516,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 label.setText(text)
         samples.update({"msta:"+label: bit for label,bit in decode_msta(samples.get(".MSTA")).items()})
         for icon in self._status_icons + self._msta_icons:
-            if icon.isVisible():icon.set_values(samples)
+            if icon.isVisible():
+                if icon.key in ("-LimFwd","-LimBwd"):
+                    icon.set_values({icon.key:axis_status_value(icon.key,samples.get(icon.key))})
+                else:icon.set_values(samples)
         expected=len(wanted & set(self._labels))
         self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{expected} visible / essential signals")
         self.settings_button.setToolTip(self.status.text())
