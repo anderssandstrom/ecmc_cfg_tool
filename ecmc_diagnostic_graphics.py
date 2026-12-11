@@ -1,6 +1,6 @@
 """Live status graphics. No inferred sequence transitions or combined WCET."""
 import math
-from qt_compat import QtCore, QtWidgets
+from qt_compat import QtCore, QtWidgets, QtGui
 
 PHASES=("IDLE","SLV_ACT","PREP_MST","WAIT_EXT","MST_MOV","WAIT_AT","WAIT_DIS","TIMEOUT")
 def utilization(duration_ns, frequency_hz):
@@ -11,20 +11,121 @@ def utilization(duration_ns, frequency_hz):
     except (TypeError,ValueError,OverflowError): pass
     return None
 
+MODES=("IDLE","SLAVE","MASTER","RESET")
+REASONS=("NONE","EXT_WRITE","CTRL_DISABLED","SLAVE_CMD","MASTER_CMD","SLAVE_DONE",
+         "MASTER_DONE","LOST_EN_OR_ERR","SLV_SRC_FAIL","RESET_DONE","PREP_TIMEOUT","DISABLE_TIMEOUT")
+
+def enum_name(value,names):
+    if isinstance(value,str):
+        value=value.strip().upper()
+        if value in names: return value
+    try:
+        index=int(value)
+        if float(value)==index and 0<=index<len(names): return names[index]
+    except (TypeError,ValueError,OverflowError): pass
+    return None
+
+def state_machine_snapshot(values):
+    mode=enum_name(values.get("StateCmd"),MODES)
+    phase=enum_name(values.get("StatTxt"),PHASES)
+    previous=enum_name(values.get("StatPrvStateTxt"),MODES)
+    reason=enum_name(values.get("StatTrRsnTxt"),REASONS)
+    # Stat is a bitfield, not the top-level state. Decode coherently from it
+    # when available, including on IOCs with no derived text records.
+    try:
+        raw=int(values.get("Stat"))
+        bits=raw&0xffff
+        phase=next((PHASES[i+1] for i,bit in enumerate((1,2,4,8,16,32,32768)) if bits&bit),"IDLE")
+        previous=MODES[(raw>>16)&3]
+        code=(raw>>18)&15
+        reason=REASONS[code] if code<len(REASONS) else None
+    except (TypeError,ValueError,OverflowError): pass
+    return mode,phase,previous,reason
+
+class StateMachinePath(QtWidgets.QWidget):
+    """Mode and phase lanes: actual StateCmd readback, not an inferred mode."""
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(190)
+        self.setMaximumHeight(240)
+        self.snapshot=(None,None,None,None)
+
+    def set_snapshot(self,snapshot):
+        self.snapshot=snapshot
+        self.update()
+
+    def paintEvent(self,event):
+        p=QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        mode,phase,previous,reason=self.snapshot
+        fg=self.palette().color(QtGui.QPalette.Text)
+        muted=self.palette().color(QtGui.QPalette.Mid)
+        base=self.palette().color(QtGui.QPalette.Base)
+        blue=QtGui.QColor("#287bc0")
+        red=QtGui.QColor("#c43c3c")
+        width=self.width()
+        if width<100: return
+        margin=6
+        def node(x,y,w,h,label,active=False,fault=False):
+            rect=QtCore.QRectF(x,y,w,h)
+            color=red if fault else blue
+            p.setPen(QtGui.QPen(color if active else muted,2 if active else 1))
+            p.setBrush(color if active else base)
+            p.drawRoundedRect(rect,5,5)
+            p.setPen(QtGui.QColor("white") if active else fg)
+            p.drawText(rect,QtCore.Qt.AlignCenter,label)
+        def arrow(x1,y1,x2,y2,active=False):
+            color=blue if active else muted
+            p.setPen(QtGui.QPen(color,2 if active else 1))
+            p.drawLine(QtCore.QPointF(x1,y1),QtCore.QPointF(x2,y2))
+            angle=math.atan2(y2-y1,x2-x1)
+            p.setBrush(color)
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x2,y2),
+                QtCore.QPointF(x2-6*math.cos(angle-.5),y2-6*math.sin(angle-.5)),
+                QtCore.QPointF(x2-6*math.cos(angle+.5),y2-6*math.sin(angle+.5))]))
+        # Main state paths: IDLE <-> SLAVE, IDLE <-> MASTER, RESET -> IDLE.
+        w=(width-2*margin-54)/4
+        xs=[margin+i*(w+18) for i in range(4)]
+        order=("SLAVE","IDLE","MASTER","RESET")
+        p.setPen(fg)
+        p.drawText(6,14,"Actual mode")
+        for i,name in enumerate(order): node(xs[i],22,w,30,name,mode==name)
+        for i in (0,1):
+            left,right=order[i],order[i+1]
+            arrow(xs[i]+w,31,xs[i+1],31,previous==left and mode==right)
+            arrow(xs[i+1],43,xs[i]+w,43,previous==right and mode==left)
+        # RESET can be commanded externally; its normal completion is IDLE.
+        p.setPen(fg)
+        p.drawText(6,69,"Phase / progress")
+        phases=(("PREP_MST","Prepare"),("WAIT_EXT","Wait ext"),("MST_MOV","Moving"),
+                ("WAIT_AT","At target"),("WAIT_DIS","Disable"))
+        pw=(width-2*margin-4*12)/5
+        for i,(key,label) in enumerate(phases):
+            x=margin+i*(pw+12)
+            node(x,78,pw,28,label,phase==key)
+            if i<4: arrow(x+pw,92,x+pw+12,92)
+        sw=(width-2*margin-24)/3
+        for i,(key,label) in enumerate((("IDLE","Idle"),("SLV_ACT","Slave active"),("TIMEOUT","Recovery"))):
+            node(margin+i*(sw+12),116,sw,28,label,phase==key,key=="TIMEOUT")
+        p.setPen(fg)
+        text=(f"Mode: {mode or 'Unavailable'}   ·   Phase: {phase or 'Unavailable'}")
+        p.drawText(QtCore.QRectF(6,150,width-12,18),QtCore.Qt.AlignLeft,text)
+        p.drawText(QtCore.QRectF(6,169,width-12,18),QtCore.Qt.AlignLeft,
+                   f"Last mode transition: {previous or '—'} → {mode or '—'}   ·   {reason or '—'}")
+        p.end()
+
 class DiagnosticGraphic(QtWidgets.QGroupBox):
     def __init__(self,kind):
-        super().__init__("Current phase" if kind=="state_machine" else "Timing relative to average cycle")
+        super().__init__("Master / slave state machine" if kind=="state_machine" else "Timing relative to average cycle")
         self.kind=kind
         grid=QtWidgets.QGridLayout(self)
         self.items={}
         if kind=="state_machine":
-            for i,name in enumerate(PHASES):
-                label=QtWidgets.QLabel(name)
-                label.setAlignment(QtCore.Qt.AlignCenter)
-                grid.addWidget(label,i//4,i%4)
-                self.items[name]=label
-            self.note=QtWidgets.QLabel("Phase indicators only; transitions depend on configuration.")
-            grid.addWidget(self.note,2,0,1,4)
+            self.path=StateMachinePath()
+            grid.addWidget(self.path,0,0)
+            self.note=QtWidgets.QLabel("Phase steps can be skipped or revisited; external commands and faults can change mode.")
+            self.note.setWordWrap(True)
+            grid.addWidget(self.note,1,0)
         else:
             for i,name in enumerate(("Execution maximum","Send maximum")):
                 grid.addWidget(QtWidgets.QLabel(name),i,0)
@@ -38,11 +139,7 @@ class DiagnosticGraphic(QtWidgets.QGroupBox):
 
     def set_values(self,values):
         if self.kind=="state_machine":
-            phase=values.get("StatTxt")
-            for name,w in self.items.items():
-                active=phase==name
-                w.setStyleSheet("padding: 5px; border: 1px solid #89939e;"+("background: #c43c3c; color: white;" if active and name=="TIMEOUT" else "background: #287bc0; color: white;" if active else ""))
-            self.note.setText("Previous: "+str(values.get("StatPrvStateTxt") or "—")+"  ·  Reason: "+str(values.get("StatTrRsnTxt") or "—"))
+            self.path.set_snapshot(state_machine_snapshot(values))
         else:
             for name,key in (("Execution maximum","ThdExeMax"),("Send maximum","ThdSndMax")):
                 value=utilization(values.get(key),values.get("ThdFrqAvg"))
