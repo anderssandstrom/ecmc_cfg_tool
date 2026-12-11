@@ -33,7 +33,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         top.addWidget(self.status)
         top.addStretch()
         self.arm=QtWidgets.QCheckBox("Enable writes")
-        self.arm.setVisible(any(mode in ("switch","enum") for _,_,mode in self.rows))
+        self.arm.setVisible(kind!="plc_profile" and any(mode in ("switch","enum") for _,_,mode in self.rows))
         self.arm.toggled.connect(self._controls)
         top.addWidget(self.arm)
         if on_plot and kind in ("thread","asyn_profile","plc_profile"):
@@ -101,11 +101,17 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         self.arm.setEnabled(not protected)
         self._controls()
 
+    def _can_write(self,pv):
+        # Profiling is a diagnostic toggle, not a PLC logic or motion write.
+        diagnostic_toggle=self.kind=="plc_profile" and pv.endswith("-ProfileEnable")
+        armed=diagnostic_toggle or (not self._protected and self.arm.isChecked())
+        return (armed and self.isVisible() and not self._tasks and not self._closed
+                and self._values.get(pv) is not None)
+
     def _controls(self,*_):
-        armed=not self._protected and self.arm.isChecked() and self.isVisible() and not self._tasks and not self._closed
         for pv,(w,mode) in self._widgets.items():
             if mode in ("switch","enum"):
-                w.set_editable(armed and self._values.get(pv) is not None)
+                w.set_editable(self._can_write(pv))
 
     def _demo_value(self,pv):
         if pv in self._overrides:
@@ -214,12 +220,12 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         self._controls()
 
     def _write(self,pv,value,mode,expected=None):
-        if self._protected or self._closed or not self.isVisible() or not self.arm.isChecked() or self._tasks:
+        if not self._can_write(pv):
             return
         if pv not in self._widgets or self._widgets[pv][1] not in ("switch","enum"):
             return
         generation=self._generation
-        if generation!=self._generation or not self.isVisible() or not self.arm.isChecked() or self._tasks:
+        if generation!=self._generation or not self._can_write(pv):
             return
         if self.demo:
             self._overrides[pv]=value
