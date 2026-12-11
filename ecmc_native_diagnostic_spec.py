@@ -55,6 +55,8 @@ STORAGE = (("Description","Desc","text"),("Write index","DataIdAct","number"),
            ("Status word","Stat","hex"),("Capacity","DataAct.NELM","number"),
            ("Elements reported","DataAct.NORD","number"))
 PLUGIN = (("Previous object","PrvObjId","number"),("Next object","NxtObjId","number"))
+PLUGIN_PROFILE = (("Profiling enabled","ProfileEnable","switch"),("Measured executions","ProfileCount","number"),
+                  ("Execution average","ProfileExeAvg","ns"),("Execution maximum","ProfileExeMax","ns"))
 
 CPP = (("Control word","CtrlWord-RB","hex"),("Status word","StatWord","hex"),
        ("Execution divider","DivAct","number"),("Execution count","CntAct","number"),
@@ -73,6 +75,10 @@ def diagnostic_rows(prefix,kind,object_id=None):
         raise ValueError("IOC prefix required")
     if kind in ("thread","asyn_profile"):
         base,rows = prefix+":MCU-",THREAD if kind=="thread" else ASYN_PROFILE
+    elif kind=="plugin_profile":
+        index=int(object_id)
+        if index<0: raise ValueError("Invalid object ID")
+        base,rows=prefix+f":PLG{index:02d}-",PLUGIN_PROFILE
     elif kind=="plc_profile":
         index=int(object_id)
         if index<0: raise ValueError("Invalid object ID")

@@ -283,6 +283,7 @@ class BufferedTimingHistogram(QtWidgets.QGroupBox):
         self.spec=(
             [(phase,(f"Profile{phase}Avg",f"Profile{phase}Max"),("Window average","Window maximum"))
              for phase in ("Total","Read","Eval","Write","Diag")] if kind=="plc_profile" else
+            [("Execution",("ProfileExeAvg","ProfileExeMax"),("Window average","Window maximum"))] if kind=="plugin_profile" else
             [("Execution",("ThdExeAvg","ThdExeMax"),("Window average","Window maximum")),
              ("Latency",("ThdLatMin","ThdLatMax"),("Window minimum","Window maximum")),
              ("Period",("ThdPrdMin","ThdPrdMax"),("Window minimum","Window maximum")),

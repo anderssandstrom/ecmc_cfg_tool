@@ -29,6 +29,12 @@ class NativeDiagnosticSpecTest(unittest.TestCase):
         self.assertIn(("Profiling enabled","IOC:PLC03-ProfileEnable","switch"),plc)
         self.assertIn(("Execution average","IOC:MCU-ThdExeAvg","ns"),diagnostic_rows("IOC","thread"))
 
+    def test_plugin_profile(self):
+        rows=diagnostic_rows("IOC","plugin_profile",5)
+        self.assertEqual(len(rows),4)
+        self.assertIn(("Execution maximum","IOC:PLG05-ProfileExeMax","ns"),rows)
+        self.assertIn(("Profiling enabled","IOC:PLG05-ProfileEnable","switch"),rows)
+
     def test_invalid(self):
         for args in (("", "thread"),("IOC","other"),("IOC","plc",-1)):
             with self.assertRaises(ValueError):

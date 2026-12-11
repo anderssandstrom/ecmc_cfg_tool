@@ -13,8 +13,8 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         super().__init__()
         self.demo,self.on_plot,self.timeout=demo,on_plot,timeout
         self.kind=kind
-        self._optional=kind in ("asyn_profile","plc_profile")
-        self._protected=kind=="plc_profile"
+        self._optional=kind in ("asyn_profile","plc_profile","plugin_profile")
+        self._protected=kind in ("plc_profile","plugin_profile")
         self._names={}
         self.rows=diagnostic_rows(prefix,kind,object_id)
         self._pvs={}
@@ -34,10 +34,10 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         top.addWidget(self.status)
         top.addStretch()
         self.arm=QtWidgets.QCheckBox("Enable writes")
-        self.arm.setVisible(kind!="plc_profile" and any(mode in ("switch","enum") for _,_,mode in self.rows))
+        self.arm.setVisible(kind not in ("plc_profile","plugin_profile") and any(mode in ("switch","enum") for _,_,mode in self.rows))
         self.arm.toggled.connect(self._controls)
         top.addWidget(self.arm)
-        if on_plot and kind in ("thread","asyn_profile","plc_profile"):
+        if on_plot and kind in ("thread","asyn_profile","plc_profile","plugin_profile"):
             trend=QtWidgets.QPushButton("Trend timing")
             self.trend_button=trend
             trend.setEnabled(False)
@@ -49,7 +49,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                       DiagnosticGraphic(kind) if kind in ("thread","state_machine") else None)
         if self.graphic is not None: layout.addWidget(self.graphic)
         if kind=="plugin":
-            note=QtWidgets.QLabel("ECMCCFG exposes linked-list IDs only. Add plugin-specific PVs below for read-only monitoring and trends.")
+            note=QtWidgets.QLabel("Plugin-specific PVs can be added below for read-only monitoring and trends.")
             note.setWordWrap(True)
             layout.addWidget(note)
         grid=QtWidgets.QGridLayout()
@@ -103,7 +103,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         else:
             grid.setColumnStretch(1,1)
             grid.setColumnStretch(3,1)
-        if self._optional and kind!="plc_profile":
+        if self._optional and kind not in ("plc_profile","plugin_profile"):
             scroll=QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True)
             body=QtWidgets.QWidget()
@@ -112,11 +112,13 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             layout.addWidget(scroll,1)
         elif kind!="plc_profile":
             layout.addLayout(grid)
-        self.timing_histogram=BufferedTimingHistogram(kind) if kind in ("plc_profile","thread","cpp_logic","asyn_profile") else None
+        self.timing_histogram=BufferedTimingHistogram(kind) if kind in ("plc_profile","thread","cpp_logic","asyn_profile","plugin_profile") else None
         if self.timing_histogram is not None:
             layout.addWidget(self.timing_histogram)
         if kind=="plugin":
             from ecmc_plugin_monitor import PluginMonitor
+            self.plugin_profile=NativeDiagnosticPanel(prefix,"plugin_profile",object_id,demo,on_plot,timeout)
+            layout.addWidget(self.plugin_profile)
             layout.addWidget(PluginMonitor(prefix,demo=demo,on_plot=on_plot),1)
         elif kind=="data_storage":
             layout.addWidget(StorageWaveformPanel(f"{prefix.rstrip(':')}:DS{int(object_id):02d}-DataAct",demo=demo,timeout=timeout),1)
@@ -135,7 +137,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
 
     def _can_write(self,pv):
         # Profiling is a diagnostic toggle, not a PLC logic or motion write.
-        diagnostic_toggle=self.kind=="plc_profile" and pv.endswith("-ProfileEnable")
+        diagnostic_toggle=self.kind in ("plc_profile","plugin_profile") and pv.endswith("-ProfileEnable")
         armed=diagnostic_toggle or (not self._protected and self.arm.isChecked())
         return (armed and self.isVisible() and not self._tasks and not self._closed
                 and self._values.get(pv) is not None)
@@ -158,6 +160,11 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                         "ExeMax":30000+index*16000,"DispAvg":2000+index*5000,
                         "DispMax":4000+index*7000,"DispCnt":(4,20,20,12,4)[index]}.get(metric,0)
         suffix=pv.rsplit("-",1)[-1]
+        if self.kind=="plugin_profile":
+            if suffix=="ProfileEnable": return 1
+            if suffix=="ProfileCount": return 100
+            if suffix in ("ProfileExeAvg","ProfileExeMax"):
+                return (18000 if suffix.endswith("Avg") else 30000)*(1+.1*math.sin(time.monotonic()*2))
         if self.kind=="plc_profile":
             if suffix=="ProfileEnable": return 1
             if suffix=="ProfileCount": return 100
@@ -301,7 +308,7 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
             local={timing_key(k):v for k,v in self._values.items()}
             local_stamps={timing_key(k):v for k,v in stamps.items()}
             active=True
-            if self.kind=="plc_profile": active=bool(local.get("ProfileEnable")) and bool(local.get("ProfileCount"))
+            if self.kind in ("plc_profile","plugin_profile"): active=bool(local.get("ProfileEnable")) and bool(local.get("ProfileCount"))
             elif self.kind=="asyn_profile": active=bool(local.get("AsynProfile"))
             elif self.kind=="cpp_logic":
                 try: active=bool(int(local.get("StatWord") or 0)&8)
