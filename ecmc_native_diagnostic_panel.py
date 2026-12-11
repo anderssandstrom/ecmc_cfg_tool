@@ -37,6 +37,13 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         self.arm.setVisible(kind not in ("plc_profile","plugin_profile") and any(mode in ("switch","enum") for _,_,mode in self.rows))
         self.arm.toggled.connect(self._controls)
         top.addWidget(self.arm)
+        if kind=="state_machine":
+            self._reset_pv=next(pv for _,pv,mode in self.rows if mode=="enum" and pv.endswith("-StateCmd"))
+            self.reset_button=QtWidgets.QPushButton("Reset")
+            self.reset_button.setToolTip(self._reset_pv+" = 3 (RESET)")
+            self.reset_button.setEnabled(False)
+            self.reset_button.clicked.connect(lambda checked=False:self._write(self._reset_pv,3,"caMenu"))
+            top.addWidget(self.reset_button)
         if on_plot and kind in ("thread","asyn_profile","plc_profile","plugin_profile"):
             trend=QtWidgets.QPushButton("Trend timing")
             self.trend_button=trend
@@ -133,6 +140,8 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
         if protected:
             self.arm.setChecked(False)
         self.arm.setEnabled(not protected)
+        if self.kind=="state_machine":
+            self.arm.setChecked(not protected)
         self._controls()
 
     def _can_write(self,pv):
@@ -143,6 +152,8 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
                 and self._values.get(pv) is not None)
 
     def _controls(self,*_):
+        if hasattr(self,"reset_button"):
+            self.reset_button.setEnabled(self._can_write(self._reset_pv))
         for pv,(w,mode) in self._widgets.items():
             if mode in ("switch","enum"):
                 w.set_editable(self._can_write(pv))
@@ -389,8 +400,10 @@ class NativeDiagnosticPanel(QtWidgets.QWidget):
 
     def hideEvent(self,event):
         self._generation+=1
-        self.arm.setChecked(False)
+        if self.kind!="state_machine":
+            self.arm.setChecked(False)
         self._stop()
+        self._controls()
         super().hideEvent(event)
 
     def closeEvent(self,event):
