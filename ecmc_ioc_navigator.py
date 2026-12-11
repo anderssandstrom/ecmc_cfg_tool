@@ -1972,7 +1972,8 @@ class IocNavigator(QtWidgets.QMainWindow):
             return
         pane.setParent(self,QtCore.Qt.Window)
         pane.setWindowTitle(title)
-        pane.resize(900,480)
+        screen=QtWidgets.QApplication.screenAt(self.mapToGlobal(self.rect().center()))
+        pane.fit_window(screen)
         pane.set_write_protected(self.widget_protection.isChecked())
         pane.setAttribute(QtCore.Qt.WA_DeleteOnClose,True)
         windows=getattr(self,"_compact_windows",None)
