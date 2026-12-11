@@ -413,9 +413,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         command_grid.addWidget(self.move_velocity,1,2)
         command_grid.addWidget(QtWidgets.QLabel("Tweak"),0,3)
         command_grid.addWidget(QtWidgets.QLabel("Enable"),0,4)
-        command_grid.setColumnStretch(6,1)
+        command_grid.setColumnStretch(7,1)
         self._motion_widgets = [self.move_mode,self.move_target,self.move_velocity,self.move_button]
-        self.move_velocity.setToolTip("Target velocity")
+        self.move_velocity.setToolTip("Target velocity; jogging uses its magnitude and the selected jog direction.")
         self.move_target.setAccessibleName("Target position or distance")
         self.move_velocity.setAccessibleName("Target velocity")
         advanced=QtWidgets.QWidget()
@@ -489,33 +489,30 @@ class AxisExpertPanel(QtWidgets.QWidget):
         action_row.addStretch()
         advanced_layout.addLayout(action_row)
         jog_row=QtWidgets.QHBoxLayout()
-        self.jog_speed=QtWidgets.QLineEdit()
-        self.jog_speed.setPlaceholderText("Jog speed")
-        self.jog_speed.setMaximumWidth(90)
-        jog_row.setSpacing(3)
-        jog_row.addWidget(QtWidgets.QLabel("Jog (hold)"))
-        jog_row.addWidget(self.jog_speed)
+        jog_row.setSpacing(2)
+        jog_caption=QtWidgets.QLabel("Jog (hold)")
+        command_grid.addWidget(jog_caption,0,6)
         self._jog_buttons=[]
-        for direction,title in ((-1,"◀ Jog"),(1,"Jog ▶")):
+        for direction,title in ((-1,"◀"),(1,"▶")):
             button=QtWidgets.QPushButton(title)
+            button.setFixedWidth(29)
+            button.setAccessibleName("Jog backward" if direction<0 else "Jog forward")
             button.setAutoRepeat(False)
             button.setFocusPolicy(QtCore.Qt.NoFocus)
             button.setStyleSheet("QPushButton:pressed { background-color: #26804b; color: white; }")
-            button.setToolTip("Hold to move; release to request stop. Not a safety-rated dead-man control.")
+            button.setToolTip("Hold to jog using the Velocity field magnitude; release to request stop. Not a safety-rated dead-man control.")
             button.pressed.connect(lambda d=direction,b=button:self._press_jog(d,b))
             button.released.connect(self._release_jog)
             button.installEventFilter(self)
             self._jog_buttons.append(button)
             jog_row.addWidget(button)
-        jog_row.addStretch()
-        advanced_layout.addLayout(jog_row)
+        command_grid.addLayout(jog_row,1,6)
         more=QtWidgets.QToolButton()
-        more.setText("Jog / Home")
+        more.setText("Home")
         more.setCheckable(True)
         more.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         more.setArrowType(QtCore.Qt.RightArrow)
         def show_advanced(on):
-            if not on: self._release_jog()
             advanced.setVisible(on)
             more.setArrowType(QtCore.Qt.DownArrow if on else QtCore.Qt.RightArrow)
         more.toggled.connect(show_advanced)
@@ -551,8 +548,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         overview_layout.addWidget(self.motion_feedback)
         show_trend(True)
         advanced.hide()
-        self.jog_speed.setToolTip("Independent jog speed; initially follows the IOC velocity setting until edited.")
-        self.jog_speed.textEdited.connect(lambda *_:self._draft_dirty.add("jog_speed"))
         self.detail_tabs=BoundedTabWidget()
         self.detail_tabs.setUsesScrollButtons(True)
         self.detail_tabs.setMinimumHeight(160)
@@ -814,7 +809,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.interface.setEnabled(not self._writes and self._jog_native is None and not self._jog_stops)
         for button in self._jog_buttons:
             button.setEnabled(armed or button is self._jog_button)
-        if hasattr(self,"jog_speed"): self.jog_speed.setEnabled(armed)
         if self._overview is not None:
             self._overview.set_armed(armed)
         for w in self._source_widgets.values():
@@ -996,8 +990,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
     def _prefill_move(self,samples):
         native=self.interface.currentData()=="native"
         mode=self.move_mode.currentData()
-        fields=[("velocity",self.move_velocity,"-TgtVelCmd" if native else ".VELO"),
-                ("jog_speed",self.jog_speed,"-TgtVelCmd" if native else ".VELO")]
+        fields=[("velocity",self.move_velocity,"-TgtVelCmd" if native else ".VELO")]
         if mode=="abs":
             fields.append(("target",self.move_target,"-TgtPosCmd" if native else ".VAL"))
         for key,field,suffix in fields:
@@ -1087,10 +1080,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
         if self._jog_native is not None or self._jog_stops or self._writes or self._enum_task is not None or not self.arm.isChecked() or not self.isVisible() or self._closed:
             return
         try:
-            speed=float(self.jog_speed.text())
+            speed=abs(float(self.move_velocity.text()))
             if not math.isfinite(speed) or speed<=0: raise ValueError()
         except ValueError:
-            self.status.setText("Enter a positive jog speed")
+            self.status.setText("Enter a nonzero finite velocity for jogging")
             return
         native=self.interface.currentData()=="native"
         self._jog_native=native
