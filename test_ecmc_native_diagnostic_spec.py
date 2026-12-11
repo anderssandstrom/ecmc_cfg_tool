@@ -35,6 +35,13 @@ class NativeDiagnosticSpecTest(unittest.TestCase):
         self.assertIn(("Execution maximum","IOC:PLG05-ProfileExeMax","ns"),rows)
         self.assertIn(("Profiling enabled","IOC:PLG05-ProfileEnable","switch"),rows)
 
+    def test_safety_profile(self):
+        rows=diagnostic_rows("IOC:", "safety_profile")
+        self.assertEqual(len(rows),5)
+        self.assertIn(("Profiling enabled","IOC:MCU-SafetyProfileEnable","switch"),rows)
+        self.assertIn(("Execution minimum","IOC:MCU-SafetyExeMin","ns"),rows)
+        self.assertIn(("Execution maximum","IOC:MCU-SafetyExeMax","ns"),rows)
+
     def test_invalid(self):
         for args in (("", "thread"),("IOC","other"),("IOC","plc",-1)):
             with self.assertRaises(ValueError):

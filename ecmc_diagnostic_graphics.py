@@ -259,7 +259,7 @@ class TimingHistogramPlot(QtWidgets.QWidget):
         p.drawLine(left,bottom,right,bottom)
         p.drawText(2,top+8,str(peak))
         p.drawText(20,bottom,"0")
-        colors=("#3985bd","#df8c36")
+        colors=("#3985bd","#df8c36","#45976b")
         n=len(counts[0])
         width=(right-left)/n
         for j,row in enumerate(counts):
@@ -284,6 +284,7 @@ class BufferedTimingHistogram(QtWidgets.QGroupBox):
             [(phase,(f"Profile{phase}Avg",f"Profile{phase}Max"),("Window average","Window maximum"))
              for phase in ("Total","Read","Eval","Write","Diag")] if kind=="plc_profile" else
             [("Execution",("ProfileExeAvg","ProfileExeMax"),("Window average","Window maximum"))] if kind=="plugin_profile" else
+            [("Execution",("ExeAvg","ExeMax","ExeMin"),("Window average","Window maximum","Window minimum"))] if kind=="safety_profile" else
             [("Execution",("ThdExeAvg","ThdExeMax"),("Window average","Window maximum")),
              ("Latency",("ThdLatMin","ThdLatMax"),("Window minimum","Window maximum")),
              ("Period",("ThdPrdMin","ThdPrdMax"),("Window minimum","Window maximum")),
@@ -358,5 +359,5 @@ class BufferedTimingHistogram(QtWidgets.QGroupBox):
         _,keys,labels=self.spec[self.choice.currentIndex()]
         series=[list(self.history.samples.get(key,())) for key in keys]
         self.legend.setText("   ".join(f'<span style="color:{color}">■</span> {label}: {len(samples)}'
-                            for color,label,samples in zip(("#3985bd","#df8c36"),labels,series)))
+                            for color,label,samples in zip(("#3985bd","#df8c36","#45976b"),labels,series)))
         self.plot.set_series(series,labels)

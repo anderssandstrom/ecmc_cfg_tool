@@ -68,6 +68,24 @@ class NativePanelTests(unittest.TestCase):
                 panel.close()
                 panel.deleteLater()
                 self.app.processEvents()
+    def test_safety_timing_histogram(self):
+        panel=NativeDiagnosticPanel("DEMO","safety_plugin",0,demo=True)
+        try:
+            panel.show()
+            self.app.processEvents()
+            profile=panel.safety_profile
+            profile._tick()
+            self.assertTrue(profile._can_write("DEMO:MCU-SafetyProfileEnable"))
+            history=profile.timing_histogram.history
+            for key in ("ExeAvg","ExeMax","ExeMin"):
+                self.assertTrue(history.samples[key])
+                self.assertLess(history.samples[key][-1],100)
+            profile.timing_histogram.clear()
+            self.assertFalse(history.samples)
+        finally:
+            panel.close()
+            panel.deleteLater()
+            self.app.processEvents()
     def test_dashboard(self):
         panel=IocDashboard({"prefix":"DEMO"},lambda key:None,lambda kill:None,demo=True)
         try:

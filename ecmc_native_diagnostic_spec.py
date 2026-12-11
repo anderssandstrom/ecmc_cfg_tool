@@ -58,6 +58,10 @@ PLUGIN = (("Previous object","PrvObjId","number"),("Next object","NxtObjId","num
 PLUGIN_PROFILE = (("Profiling enabled","ProfileEnable","switch"),("Measured executions","ProfileCount","number"),
                   ("Execution average","ProfileExeAvg","ns"),("Execution maximum","ProfileExeMax","ns"))
 
+SAFETY_PROFILE = (("Profiling enabled","ProfileEnable","switch"),("Measured executions","ProfileCount","number"),
+                  ("Execution average","ExeAvg","ns"),("Execution maximum","ExeMax","ns"),
+                  ("Execution minimum","ExeMin","ns"))
+
 CPP = (("Control word","CtrlWord-RB","hex"),("Status word","StatWord","hex"),
        ("Execution divider","DivAct","number"),("Execution count","CntAct","number"),
        ("Requested rate","RateMs-RB","ms"),("Actual rate","RateMsAct","ms"),
@@ -75,6 +79,8 @@ def diagnostic_rows(prefix,kind,object_id=None):
         raise ValueError("IOC prefix required")
     if kind in ("thread","asyn_profile"):
         base,rows = prefix+":MCU-",THREAD if kind=="thread" else ASYN_PROFILE
+    elif kind=="safety_profile":
+        base,rows=prefix+":MCU-Safety",SAFETY_PROFILE
     elif kind=="plugin_profile":
         index=int(object_id)
         if index<0: raise ValueError("Invalid object ID")
