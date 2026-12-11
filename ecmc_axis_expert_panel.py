@@ -516,6 +516,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.detail_tabs.setUsesScrollButtons(True)
         self.detail_tabs.setMinimumHeight(160)
         self.detail_tabs.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+        layout.addSpacing(6)
         layout.addWidget(self.detail_tabs,1)
         pages={}
         for title in (("Encoders","Homing","Limits","Trajectory","Controller","Diagnostics") if native else ("Homing","Limits","Diagnostics")):
