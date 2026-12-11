@@ -69,6 +69,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         super().__init__()
         self.base,self.demo,self.on_plot = base,demo,on_plot
         self._diagnosis_prefix=ioc_prefix
+        self.diagnosis_context_loader=None
         self._diagnosis_popup=None
         self._axis_trend_action=next((fn for caption,fn in actions if caption in ("Trend & Tuning","Trend")),None)
         self._tuning_action=next((fn for caption,fn in actions if caption=="Tuning"),None)
@@ -228,7 +229,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         context={}
         popup=MotionDiagnosis(self.base,motor=self.interface.currentData()=="motor",context=context,
                               demo_value=self._demo_value if self.demo else None,
-                              on_plot=None if self.demo else self.on_plot,parent=self)
+                              on_plot=None if self.demo else self.on_plot,parent=self,
+                              context_loader=self.diagnosis_context_loader)
         self._diagnosis_popup=popup
         popup.destroyed.connect(lambda *_:setattr(self,"_diagnosis_popup",None))
         popup.show()
