@@ -214,11 +214,20 @@ def compact_hardware_signals(pairs):
 class HardwareCard(Card):
     def __init__(self,title,signals,expert):
         super().__init__(title,116,expert)
+        self.setFixedHeight(200)
         self.signals=signals
         self.tiles={}
         self.health=QtWidgets.QLabel("UNKNOWN")
         self.health.setAlignment(QtCore.Qt.AlignCenter)
         self.layout_.addWidget(self.health)
+        # Keep the header and Expert button fixed; unusually rich terminals
+        # can scroll their process values within the standard card size.
+        card_layout=self.layout_
+        content=QtWidgets.QWidget()
+        self.layout_=QtWidgets.QVBoxLayout(content)
+        self.layout_.setContentsMargins(0,0,0,0)
+        self.layout_.setSpacing(1)
+        self.layout_.setAlignment(QtCore.Qt.AlignTop)
         bits=[(k,c) for k,_,c,f in signals if f=="bit"]
         if bits:
             grid=QtWidgets.QGridLayout()
@@ -232,6 +241,13 @@ class HardwareCard(Card):
             self.layout_.addLayout(grid)
         for key,_,caption,flag in signals:
             if not flag or flag=="ready": self.field(key,caption,flag)
+        self.layout_=card_layout
+        process=QtWidgets.QScrollArea()
+        process.setFrameShape(QtWidgets.QFrame.NoFrame)
+        process.setWidgetResizable(True)
+        process.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        process.setWidget(content)
+        self.layout_.addWidget(process,1)
         self.layout_.addWidget(self.expert)
     def refresh(self,values):
         super().refresh(values)
@@ -291,8 +307,33 @@ class CompactOverview(QtWidgets.QWidget):
         self.columns=0
         self.scroll.viewport().installEventFilter(self)
         self.reflow()
+    def fit_window(self,screen=None):
+        """Initial standalone geometry only; subsequent resizing is manual."""
+        self.ensurePolished()
+        self.layout().activate()
+        for _,card,_,_ in self.cards:
+            card.ensurePolished()
+            card.layout().activate()
+        if screen is None:
+            screen=QtWidgets.QApplication.primaryScreen()
+        available=screen.availableGeometry()
+        max_width=max(118,available.width()-48)
+        max_height=max(100,available.height()-80)
+        count=max(1,len(self.cards))
+        height=max((max(card.minimumHeight(),card.sizeHint().height()) for _,card,_,_ in self.cards),default=100)
+        frame=2*self.scroll.frameWidth()+8
+        columns=max(1,min(count,(max_width-frame+2)//118))
+        rows=(count+columns-1)//columns
+        scrollbar=self.scroll.style().pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent)
+        if rows*(height+2)-2+frame>max_height:
+            columns=max(1,min(count,(max_width-frame-scrollbar+2)//118))
+            rows=(count+columns-1)//columns
+        wanted_height=rows*(height+2)-2+frame
+        width=columns*118-2+frame+(scrollbar if wanted_height>max_height else 0)
+        self.resize(min(width,max_width),min(wanted_height,max_height))
+
     def reflow(self):
-        columns=max(1,(self.scroll.viewport().width()-4)//118)
+        columns=max(1,min(len(self.cards) or 1,(self.scroll.viewport().width()-2)//118))
         if columns==self.columns:return
         self.columns=columns
         for i,(_,card,_,_) in enumerate(self.cards): self.grid.addWidget(card,i//columns,i%columns,QtCore.Qt.AlignTop)
