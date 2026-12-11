@@ -138,19 +138,21 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.settings_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.settings_menu=QtWidgets.QMenu(self.settings_button)
         self.settings_button.setMenu(self.settings_menu)
+        self.extra_button=QtWidgets.QToolButton()
+        self.extra_button.setText("Extra information")
+        self.extra_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.extra_menu=QtWidgets.QMenu(self.extra_button)
+        self.extra_button.setMenu(self.extra_menu)
+        header.addWidget(self.extra_button)
         header.addWidget(self.settings_button)
         layout.addLayout(header)
         self.status = QtWidgets.QLabel("Paused")
         self.status.hide()
         self.settings_button.setToolTip("Axis settings and connection status")
         self.alarm_summary = AlarmSummary(fixed_lines=1)
-        diagnostic_row=QtWidgets.QHBoxLayout()
-        diagnostic_row.addWidget(self.alarm_summary,1)
-        diagnose_button=QtWidgets.QPushButton("Motion diagnosis…")
-        diagnose_button.setToolTip("Read-only explanation of why the axis may not move")
-        diagnose_button.clicked.connect(self._open_motion_diagnosis)
-        diagnostic_row.addWidget(diagnose_button)
-        layout.addLayout(diagnostic_row)
+        layout.addWidget(self.alarm_summary)
+        diagnose_action=self.extra_menu.addAction("Motion diagnosis…")
+        diagnose_action.triggered.connect(lambda checked=False:self._open_motion_diagnosis())
         self.gui_timing_label=QtWidgets.QLabel("")
         self.gui_timing_label.hide()
         layout.addWidget(self.gui_timing_label)
@@ -208,15 +210,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.body_layout.setContentsMargins(0,0,0,0)
         self.body_layout.setSpacing(3)
         layout.addWidget(self.body,1)
-        buttons = QtWidgets.QHBoxLayout()
+        if actions:self.extra_menu.addSeparator()
         for caption,action in actions:
-            if caption in ("Controller","Trend & Tuning","Trend","Tuning"):
-                continue
-            b = QtWidgets.QPushButton(caption)
-            b.clicked.connect(lambda checked=False, action=action: action())
-            buttons.addWidget(b)
-        buttons.addStretch()
-        layout.addLayout(buttons)
+            item=self.extra_menu.addAction(caption)
+            item.triggered.connect(lambda checked=False, action=action: action())
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(200)
         self.timer.timeout.connect(self._tick)
@@ -539,14 +536,23 @@ class AxisExpertPanel(QtWidgets.QWidget):
             grid.setContentsMargins(4,2,4,2)
             grid.setHorizontalSpacing(4)
             grid.setVerticalSpacing(1)
-            compact = True
             soft = group == "ECMC soft limits"
+            binary = {pv for _,pv in rows if pv[len(self.base):] in BOOL_STATUS or pv[len(self.base):] in BOOL_COMMANDS}
+            messages = {"-MsgTxt","-IlockTxt"}
+            numeric = {pv for _,pv in rows if pv not in binary and pv[len(self.base):] not in messages}
+            split = bool(binary and numeric and not soft)
+            if split:
+                for col,heading in ((0,"Status / commands"),(2,"Values / settings")):
+                    header=QtWidgets.QLabel(heading)
+                    header.setStyleSheet("font-weight: bold; padding-bottom: 3px;")
+                    grid.addWidget(header,0,col,1,2)
             if soft:
                 grid.addWidget(QtWidgets.QLabel("Backward"),0,1)
                 grid.addWidget(QtWidgets.QLabel("Forward"),0,2)
                 for j,caption in enumerate(("Position (dial)","Enabled","Interlock","Enable cmd"),1):
                     grid.addWidget(QtWidgets.QLabel(caption),j,0)
-            position = 0
+            bit_row=value_row=1 if split else 0
+            text_rows=[]
             for i,(label,pv) in enumerate(rows):
                 suffix = pv[len(self.base):]
                 short_labels={"Actual setpoint":"Setpoint","Acceleration command":"Acceleration","Deceleration command":"Deceleration","Enable command RB":"Enable RB","Enable command":"Enable cmd","Safety velocity maximum":"Safety max. velocity","Safety velocity restriction":"Safety velocity limit","Selected encoder RB":"Encoder selected","Encoder selection mode":"Selection mode","Motion command":"Command","Sequence state":"Sequence","Interlock text":"Interlock"}
@@ -577,26 +583,34 @@ class AxisExpertPanel(QtWidgets.QWidget):
                     row,col = locations[suffix]
                     grid.addWidget(value,row,col)
                     name.deleteLater()
-                elif compact and suffix not in ("-MsgTxt","-IlockTxt"):
-                    row, col = position//2, (position%2)*2
-                    grid.addWidget(name,row,col)
-                    grid.addWidget(value,row,col+1)
-                    position += 1
+                elif suffix in messages:
+                    text_rows.append((name,value))
+                    value.setWordWrap(True)
+                    value.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+                elif pv in binary:
+                    value.setFixedWidth(80)
+                    grid.addWidget(name,bit_row,0)
+                    grid.addWidget(value,bit_row,1,QtCore.Qt.AlignLeft)
+                    bit_row+=1
                 else:
-                    if compact and position % 2:
-                        position += 1
-                    row = position//2 if compact else i
-                    grid.addWidget(name,row,0)
-                    grid.addWidget(value,row,1,1,3 if compact else 1)
-                    position += 2 if compact else 1
+                    col=2 if split else 0
+                    grid.addWidget(name,value_row,col)
+                    grid.addWidget(value,value_row,col+1)
+                    value_row+=1
                 value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 value.customContextMenuRequested.connect(lambda pos,v=value,pv=pv: self._menu(v,pos,pv))
                 self._labels[pv] = value
-            grid.setColumnStretch(1,1)
+            for offset,(name,value) in enumerate(text_rows):
+                row=max(bit_row,value_row)+offset
+                grid.addWidget(name,row,0)
+                grid.addWidget(value,row,1,1,3 if split else 1)
+            grid.setColumnStretch(1,0 if binary and not soft else 1)
+            grid.setColumnStretch(0,1 if binary and not soft else 0)
             grid.setAlignment(QtCore.Qt.AlignTop)
             if soft:
                 grid.setColumnStretch(2,1)
-            elif compact:
+            elif split:
+                grid.setColumnStretch(2,1)
                 grid.setColumnStretch(3,1)
             if group == "Homing":
                 home_row=QtWidgets.QHBoxLayout()
@@ -640,7 +654,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 icon = AxisStatusIcon(f"{i}: {caption}","●","msta:"+caption,
                                       caption in ("Problem","Slip/stall","Communication error","Plus limit","Minus limit"))
                 self._msta_icons.append(icon)
-                bits.addWidget(icon,i//2,i%2)
+                bits.addWidget(icon,i,0)
             toggle.toggled.connect(details.setVisible)
             toggle.toggled.connect(lambda on,b=toggle: b.setArrowType(QtCore.Qt.DownArrow if on else QtCore.Qt.RightArrow))
             pages["Diagnostics"].addWidget(toggle)
