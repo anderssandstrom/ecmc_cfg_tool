@@ -20,10 +20,13 @@ class MotionDiagnosis(QtWidgets.QDialog):
         self.last={}
         self.findings=[]
         self._signature=None
+        self.frozen=False
         layout=QtWidgets.QVBoxLayout(self)
         self.summary=QtWidgets.QLabel("Waiting for PV samples")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
+        self.freeze_status=QtWidgets.QLabel("Live — updating every 400 ms")
+        layout.addWidget(self.freeze_status)
         self.tabs=QtWidgets.QTabWidget()
         layout.addWidget(self.tabs,1)
         self.table=QtWidgets.QTableWidget(0,4)
@@ -41,7 +44,12 @@ class MotionDiagnosis(QtWidgets.QDialog):
         self.values=QtWidgets.QPlainTextEdit()
         self.values.setReadOnly(True)
         self.tabs.addTab(self.values,"PV evidence")
+        self.tabs.currentChanged.connect(self._refresh_evidence)
         buttons=QtWidgets.QHBoxLayout()
+        self.freeze_button=QtWidgets.QPushButton("Freeze")
+        self.freeze_button.setCheckable(True)
+        self.freeze_button.toggled.connect(self._set_frozen)
+        buttons.addWidget(self.freeze_button)
         if on_plot:
             trend=QtWidgets.QPushButton("Trend selected evidence")
             trend.clicked.connect(self.trend)
@@ -65,15 +73,17 @@ class MotionDiagnosis(QtWidgets.QDialog):
                 if name not in self.leases:
                     try:self.leases[name]=shared_subscriptions.acquire(name)
                     except Exception:pass
-        self.timer.start()
-        self.tick()
+        if not self.frozen:
+            self.timer.start()
+            self.tick()
 
     def pause(self):
         self.timer.stop()
         for lease in self.leases.values():lease.close()
         self.leases.clear()
         self.history.clear()
-        self.last.clear()
+        if not self.frozen:
+            self.last.clear()
 
     def hideEvent(self,event):
         self.pause()
@@ -83,6 +93,30 @@ class MotionDiagnosis(QtWidgets.QDialog):
         self.pause()
         super().closeEvent(event)
 
+    def _set_frozen(self,frozen):
+        self.frozen=bool(frozen)
+        self.freeze_button.setText("Resume live" if frozen else "Freeze")
+        if frozen:
+            self.timer.stop()
+            self.freeze_status.setText("FROZEN — "+time.strftime("%Y-%m-%d %H:%M:%S")+" (display held)")
+            self.freeze_status.setStyleSheet("font-weight:bold;color:#b7791f")
+            self._refresh_evidence()
+        else:
+            # Never infer motion or transitions across an unobserved interval.
+            self.history.clear()
+            self.last.clear()
+            self.events.append(time.strftime("%H:%M:%S")+"  Live updates resumed (observation gap)")
+            self.log.setPlainText("\n".join(self.events))
+            self.freeze_status.setText("Live — updating every 400 ms")
+            self.freeze_status.setStyleSheet("")
+            if self.isVisible():
+                self.timer.start()
+                self.tick()
+
+    def _refresh_evidence(self,*_):
+        if self.tabs.currentWidget() is self.values:
+            self.values.setPlainText("\n".join(pv+" = "+str(self.last.get(k)) for k,pv in self.names.items()))
+
     def read(self,k,pv):
         if self.demo_value is not None:
             return self.demo_value(pv) if not k.startswith("@") else None
@@ -91,7 +125,7 @@ class MotionDiagnosis(QtWidgets.QDialog):
         return snap.get("value") if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3 else None
 
     def tick(self):
-        if not self.isVisible():return
+        if self.frozen or not self.isVisible():return
         samples={k:self.read(k,pv) for k,pv in self.names.items()}
         self.history.append((time.monotonic(),samples))
         watched=("-ErrId","-WrnId","-InRT","-Blocked","-EnaAct","-EnaCmd-RB","-Busy","-Moving","-AtTarget","-Homed","-TrjSrcTyp-RB","-SeqState","-SumIlockFwd","-SumIlockBwd",".SPMG",".DMOV","@master_ok","@domain_complete")
@@ -121,8 +155,7 @@ class MotionDiagnosis(QtWidgets.QDialog):
                     if j==0:item.setForeground(QtGui.QColor(colors[level]))
                     self.table.setItem(i,j,item)
             self.table.resizeRowsToContents()
-        if self.tabs.currentWidget() is self.values:
-            self.values.setPlainText("\n".join(pv+" = "+str(samples[k]) for k,pv in self.names.items()))
+        self._refresh_evidence()
 
     def trend(self):
         i=self.table.currentRow()
