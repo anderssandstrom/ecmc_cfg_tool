@@ -1,6 +1,7 @@
 """Visibility-scoped axis commissioning controls."""
 import math
 import time
+from collections import deque
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_axis_diagnostics import position_trend_pvs, axis_signals, NATIVE_EDIT, MOTOR_EDIT, NATIVE_ACTIONS, MOTOR_ACTIONS, BOOL_COMMANDS, BOOL_STATUS, MOTION_ENUMS, format_axis_value, axis_status_value, decode_msta, MSTA_BITS, axis_alarm_summary
 from ecmc_hardware_widgets import SignalValue, BooleanValue, BooleanStatus, AlarmSummary
@@ -76,6 +77,14 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self._controller_action=next((fn for caption,fn in actions if caption=="Controller"),None)
         self._closed = False
         self._pvs = {}
+        self._scope_cache=None
+        self._scope_deadline=0.0
+        self._rendered_names=set()
+        self._detail_deadline=0.0
+        self._encoder_state_cache=None
+        self._gui_timings=deque(maxlen=100)
+        self._gui_previous_tick=None
+        self._gui_timing_deadline=0.0
         self._labels = {}
         self._started = time.monotonic()
         self._demo_motion={True:DemoMotion(10),False:DemoMotion(15)}
@@ -142,6 +151,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         diagnose_button.clicked.connect(self._open_motion_diagnosis)
         diagnostic_row.addWidget(diagnose_button)
         layout.addLayout(diagnostic_row)
+        self.gui_timing_label=QtWidgets.QLabel("")
+        self.gui_timing_label.hide()
+        layout.addWidget(self.gui_timing_label)
         self.arm = QtWidgets.QCheckBox("Enable writes")
         self._write_protected = False
         self.arm.setChecked(True)
@@ -164,6 +176,9 @@ class AxisExpertPanel(QtWidgets.QWidget):
         form.addRow('Interface',self.interface)
         form.addRow(self.arm)
         form.addRow(auto_precision)
+        gui_timing=QtWidgets.QCheckBox('GUI timing diagnostics')
+        gui_timing.toggled.connect(self._toggle_gui_timing)
+        form.addRow(gui_timing)
         form.addRow('Decimal places',precision)
         action=QtWidgets.QWidgetAction(self.settings_menu)
         action.setDefaultWidget(settings)
@@ -640,6 +655,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 old.hide()
                 old.deleteLater()
         self.body_layout.addWidget(root,1)
+        self.detail_tabs.currentChanged.connect(self._invalidate_scope)
+        self._invalidate_scope()
         self._update_controls()
         self._start()
 
@@ -804,6 +821,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def _set_auto_precision(self, enabled):
         self._auto_precision = bool(enabled)
+        self._invalidate_scope()
         self._precision_settings.setValue("useIocPrec", self._auto_precision)
         self._propagate_precision()
         if self.isVisible():
@@ -1229,7 +1247,36 @@ class AxisExpertPanel(QtWidgets.QWidget):
             wanted.update(self.base+k for row in diagnose({},native) for k in row[3])
         return wanted & set(self._labels)
 
+    def _invalidate_scope(self,*_):
+        self._scope_cache=None
+        self._scope_deadline=0.0
+        self._detail_deadline=0.0
+
+    def _toggle_gui_timing(self,enabled):
+        self._gui_timings.clear()
+        self._gui_previous_tick=None
+        self._gui_timing_deadline=0.0
+        self.gui_timing_label.setText('Collecting GUI timing samples…' if enabled else '')
+        self.gui_timing_label.setVisible(enabled)
+
+    def _record_gui_timing(self,start,scope_end):
+        end=time.perf_counter()
+        gap=None if self._gui_previous_tick is None else (start-self._gui_previous_tick)*1000
+        self._gui_previous_tick=start
+        self._gui_timings.append(((end-start)*1000,(scope_end-start)*1000,gap))
+        if end<self._gui_timing_deadline:return
+        self._gui_timing_deadline=end+1.0
+        rows=self._gui_timings
+        gaps=[r[2] for r in rows if r[2] is not None]
+        text=f'GUI tick avg/max {sum(r[0] for r in rows)/len(rows):.1f}/{max(r[0] for r in rows):.1f} ms · setup max {max(r[1] for r in rows):.1f} ms'
+        if gaps:text+=f' · tick gap avg/max {sum(gaps)/len(gaps):.0f}/{max(gaps):.0f} ms'
+        self.gui_timing_label.setText(text)
+        self.gui_timing_label.setToolTip('Last 100 update calls. Tick time excludes deferred Qt painting; tick gap includes event-loop delays and manual refreshes. Nominal interval 200 ms.')
+
     def _sync_monitor_scope(self):
+        now=time.monotonic()
+        if self._scope_cache is not None and now<self._scope_deadline:
+            return self._scope_cache
         wanted=self._monitor_scope()
         if self._auto_precision:
             wanted.update(self.base+p for p in {self._precision_suffix(n[len(self.base):]) for n in wanted} if p)
@@ -1240,6 +1287,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             for name in wanted-set(self._pvs):
                 try: self._pvs[name]=shared_subscriptions.acquire(name)
                 except Exception: pass
+        self._scope_cache=wanted
+        self._scope_deadline=now+1.0
         return wanted
 
     def _start(self):
@@ -1253,6 +1302,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
 
     def _stop(self):
         self.timer.stop()
+        self._invalidate_scope()
+        self._rendered_names.clear()
+        self._encoder_state_cache=None
+        self._gui_previous_tick=None
         if hasattr(self,'_live_trend'):
             self._live_trend.clear()
         for pv in self._pvs.values():
@@ -1286,6 +1339,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
         self.status.setStyleSheet("")
 
     def _tick(self):
+        started=time.perf_counter()
         if not self.isVisible():
             self._stop()
             return
@@ -1302,6 +1356,10 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 "-PosErr":0,"-Busy":int(x.active),"-Moving":int(x.active),"-AtTarget":int(not x.active),
                 ".RBV":m.position,".DMOV":int(not m.active),".MSTA":0x4100 | (0x400 if m.active else 2)})
         wanted=self._sync_monitor_scope()
+        scope_end=time.perf_counter()
+        now=time.monotonic()
+        detail_due=now>=self._detail_deadline
+        if detail_due:self._detail_deadline=now+0.5
         self._display_precisions = {}
         for name in wanted:
             if not name.endswith(".PREC"):
@@ -1316,9 +1374,13 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self._display_precisions[suffix] = value
         count = 0
         samples = {}
-        for name,label in self._labels.items():
+        active_names=wanted & self._labels.keys()
+        render_names=active_names | self._rendered_names
+        self._rendered_names=set(active_names)
+        for name in render_names:
+            label=self._labels[name]
             value = None
-            if name in wanted:
+            if name in active_names:
                 if self.demo:
                     value = self._demo_value(name)
                 else:
@@ -1358,21 +1420,26 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 self.tweak_value.setText(text)
                 self.tweak_value.setCursorPosition(0)
         self.enable_button.set_value(samples.get("-EnaCmd-RB" if self.interface.currentData()=="native" else ".CNEN"))
-        if self.home_indicators is not None: self.home_indicators.update_samples(samples)
-        if self.home_status is not None:
+        if detail_due and self.home_indicators is not None and self.home_indicators.isVisible(): self.home_indicators.update_samples(samples)
+        if detail_due and self.home_status is not None and self.home_status.isVisible():
             proc=samples.get("-movHomCmd")
             self.home_status.setText(f"IOC procedure: {home_procedure_label(proc)} · Homed: {samples.get('-Homed')} · Busy: {samples.get('-Busy')} · Sequence state: {samples.get('-SeqState')}")
-        if self._encoder_homing is not None:
+        if self._encoder_homing is not None and self._encoder_homing.isVisible():
             self._encoder_homing.set_axis_state(samples.get("-EncCnt"),samples.get("-SetEncIdCmd-RB"))
-        if self._encoder_overview is not None:
-            self._encoder_overview.set_axis_state(samples.get("-EncCnt"),samples.get("-SetEncIdCmd-RB"),samples.get("-EncMode-RB"),self.arm.isChecked() and not self._writes and self._jog_native is None and not self._jog_stops and all(samples.get(k)==0 for k in ("-EnaAct","-EnaCmd-RB","-Busy","-Moving")))
-        if self._readiness.isVisible(): self._readiness.update_samples(samples)
+        if self._encoder_overview is not None and self._encoder_overview.isVisible():
+            state=(samples.get("-EncCnt"),samples.get("-SetEncIdCmd-RB"),samples.get("-EncMode-RB"),self.arm.isChecked() and not self._writes and self._jog_native is None and not self._jog_stops and all(samples.get(k)==0 for k in ("-EnaAct","-EnaCmd-RB","-Busy","-Moving")))
+            if state!=self._encoder_state_cache:
+                self._encoder_state_cache=state
+                self._encoder_overview.set_axis_state(*state)
+        else:self._encoder_state_cache=None
+        if detail_due and self._readiness.isVisible(): self._readiness.update_samples(samples)
         severity,message=axis_alarm_summary(samples, self.interface.currentData() == 'native')
         self.alarm_summary.set_summary(severity, 'No active alarms or interlocks' if severity=='ok' else message)
         self._prefill_move(samples)
         self._overview.set_values(samples)
-        self._live_trend.append(samples)
+        if self._live_trend.isVisible(): self._live_trend.append(samples)
         for suffix,label in self._controller_live.items():
+            if not label.isVisible():continue
             text=self._format_display(suffix,samples.get(suffix))
             if label.text()!=text: label.setText(text)
         units=samples.get("-TgtPosCmd.EGU" if self.interface.currentData()=="native" else ".EGU")
@@ -1380,13 +1447,14 @@ class AxisExpertPanel(QtWidgets.QWidget):
         for suffix,label in self._summary_values.items():
             caption,base_caption=self._summary_captions[suffix]
             unit=units+("/s" if suffix in ("-VelAct",".VELO") else "") if units else ""
-            caption.setText(base_caption+(" ["+unit+"]" if unit else ""))
+            caption_text=base_caption+(" ["+unit+"]" if unit else "")
+            if caption.text()!=caption_text:caption.setText(caption_text)
             text = self._format_display(suffix,samples.get(suffix))
             if label.text()!=text:
                 label.setText(text)
         samples.update({"msta:"+label: bit for label,bit in decode_msta(samples.get(".MSTA")).items()})
         for icon in self._status_icons + self._msta_icons:
-            icon.set_values(samples)
+            if icon.isVisible():icon.set_values(samples)
         expected=len(wanted & set(self._labels))
         self.status.setText(f"{'DEMO — ' if self.demo else ''}{count}/{expected} visible / essential signals")
         self.settings_button.setToolTip(self.status.text())
@@ -1395,6 +1463,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
             self.status.setStyleSheet(status_style)
 
         self._update_controls()
+        if self.gui_timing_label.isVisible():self._record_gui_timing(started,scope_end)
 
     def showEvent(self,event):
         super().showEvent(event)
