@@ -98,6 +98,35 @@ def diagnose_motion(s, history=(), motor=False):
                 travel=max(act)-min(act)
                 if delta>max(1e-9,max(abs(x) for x in sp)*1e-12) and travel<delta*0.01:
                     add("Possible","Setpoint changes but feedback barely changes","Observed over the popup sample window. Check drive output, encoder, mechanics and resolution.","-PosSet","-PosAct","-PosErr")
+    # Cross-object evidence is scoped to discovered links, not arbitrary IOC devices.
+    from ecmc_ds402 import decode_state
+    for key,value in s.items():
+        if not key.startswith("@") or value is None:continue
+        kind,sep,rest=key.partition(":")
+        if not sep:continue
+        tag,_,signal=rest.rpartition(":")
+        if kind=="@master" and signal in ("Stat-OK","Dom-WC-Complete") and number(value)==0:
+            add("Fault","EtherCAT master "+tag+" unhealthy","A master serving linked hardware reports a communication problem; inspect domain diagnostics.",key)
+        elif kind=="@slave" and signal in ("Online","Operational") and number(value)==0:
+            add("Fault",tag+" linked slave "+("offline" if signal=="Online" else "not operational"),"Check the configured hardware link and EtherCAT communication.",key)
+        elif kind=="@terminal" and (signal.endswith("Alrm") or signal.endswith("-NotValid")) and number(value)==1:
+            add("Warning",tag+" "+signal,"Alarm on a linked terminal. The affected channel may belong to another axis; verify channel mapping.",key)
+        elif kind=="@ds402":
+            state=decode_state(value)
+            if state in ("Fault","Fault reaction active","Quick stop active"):
+                add("Warning",tag+" "+signal+": "+state,"DS402 state on linked terminal; verify the affected drive channel.",key)
+            elif n("-EnaCmd-RB")==1 and n("-EnaAct")==0 and state not in ("Operation enabled","Unknown state","Unavailable"):
+                add("Possible",tag+" "+signal+": "+state,"Enable is requested but this terminal channel is not operation enabled. Verify channel mapping.",key,"-EnaAct","-EnaCmd-RB")
+        elif kind=="@sm":
+            if signal=="StatTimeout" and number(value)==1:
+                add("Fault",tag+" timeout","Associated master/slave state machine reports a timeout.",key,"@sm:"+tag+":StatTxt","@sm:"+tag+":StatTrRsnTxt")
+            elif signal=="StatHistFault" and number(value)==1:
+                add("Warning",tag+" historical fault","Historical fault is latched; it need not be the current blocker.",key)
+            elif signal in ("StatPrepMst","StatWaitSlvExt","StatWaitMstAt","StatWaitMstDis") and number(value)==1:
+                detail={"StatPrepMst":"Preparing master","StatWaitSlvExt":"Waiting for slave external trajectory","StatWaitMstAt":"Waiting for master target","StatWaitMstDis":"Waiting for master disable"}[signal]
+                add("Possible",tag+" — "+detail,"Associated state machine is in a waiting phase; inspect transition reason and other group axes.",key,"@sm:"+tag+":StatTxt","@sm:"+tag+":StatTrRsnTxt")
+            elif signal=="StatTxt":
+                add("Info",tag+" state: "+str(value),"Associated master/slave state machine; membership resolved from configured groups.",key,"@sm:"+tag+":StatTrRsnTxt")
     required=("-ErrId","-InRT","-Blocked","-EnaAct","-Busy","-TrjSrcTyp-RB")
     absent=tuple(k for k in required if n(k) is None)
     if absent:
