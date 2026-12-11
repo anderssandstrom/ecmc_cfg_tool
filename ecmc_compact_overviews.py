@@ -49,8 +49,8 @@ class Card(QtWidgets.QFrame):
         self.setFixedWidth(width)
         self.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Fixed)
         self.layout_=QtWidgets.QVBoxLayout(self)
-        self.layout_.setContentsMargins(3,3,3,3)
-        self.layout_.setSpacing(2)
+        self.layout_.setContentsMargins(2,2,2,2)
+        self.layout_.setSpacing(1)
         self.labels={}
         self.flags={}
         self.values={}
@@ -64,7 +64,7 @@ class Card(QtWidgets.QFrame):
         self.expert.clicked.connect(lambda checked=False:expert())
     def field(self,key,caption,flag=False):
         row=QtWidgets.QHBoxLayout()
-        row.setSpacing(2)
+        row.setSpacing(1)
         label=QtWidgets.QLabel(caption)
         label.setToolTip(key)
         label.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
@@ -91,7 +91,7 @@ class Card(QtWidgets.QFrame):
 class AxisCard(Card):
     def __init__(self,axis,expert,demo):
         self.base=axis["motor"]
-        super().__init__(axis.get("name") or self.base,144,expert)
+        super().__init__(axis.get("name") or self.base,116,expert)
         self.demo=demo
         self.protected=True
         self.tasks=set()
@@ -101,7 +101,7 @@ class AxisCard(Card):
         self.stop_pool.setMaxThreadCount(1)
         self.actual=QtWidgets.QLabel("—")
         self.actual.setAlignment(QtCore.Qt.AlignCenter)
-        self.actual.setStyleSheet("font-size:15px;font-weight:bold;color:#215bb5")
+        self.actual.setStyleSheet("font-size:13px;font-weight:bold;color:#215bb5")
         self.layout_.addWidget(self.actual)
         self.state=QtWidgets.QLabel("UNKNOWN")
         self.state.setAlignment(QtCore.Qt.AlignCenter)
@@ -112,13 +112,16 @@ class AxisCard(Card):
         self.message.setWordWrap(True)
         self.message.hide()
         self.layout_.addWidget(self.message)
-        self.row(self.button("KILL",self.kill,True),self.button("STOP",self.stop,True))
-        self.layout_.addWidget(self.expert)
+        self.expert.setToolTip("Open full axis expert")
+        self.row(self.button("KILL",self.kill,True),self.button("STOP",self.stop,True),self.expert)
         self.keys=set(self.labels)|{"-PosAct","-TgtPosCmd.EGU","-ErrId","-MsgTxt","-Blocked","-EnaAct","-Busy","-Homed","-AtTarget","-LimFwd","-LimBwd","-SumIlockFwd","-SumIlockBwd"}
     def row(self,*widgets):
         row=QtWidgets.QHBoxLayout()
-        row.setSpacing(2)
-        for w in widgets: row.addWidget(w)
+        row.setSpacing(1)
+        for w in widgets:
+            w.setMinimumWidth(0)
+            w.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Fixed)
+            row.addWidget(w,1)
         self.layout_.addLayout(row)
     def button(self,text,fn,stop=False):
         b=QtWidgets.QPushButton(text)
@@ -147,7 +150,7 @@ class AxisCard(Card):
         elif values.get("-AtTarget")==1: state,color="AT TARGET","#287544"
         else: state,color="ENABLED","#626b75"
         self.state.setText(state)
-        self.state.setStyleSheet("background:"+color+";color:white;font-weight:bold;padding:2px")
+        self.state.setStyleSheet("background:"+color+";color:white;font-weight:bold;padding:1px")
         self.state.setToolTip("\\n".join(k+": "+str(values.get(k)) for k in sorted(self.keys)))
         if not self.tasks:
             self.message.setText(str(values.get("-MsgTxt") or "") if err else "")
@@ -210,7 +213,7 @@ def compact_hardware_signals(pairs):
 
 class HardwareCard(Card):
     def __init__(self,title,signals,expert):
-        super().__init__(title,144,expert)
+        super().__init__(title,116,expert)
         self.signals=signals
         self.tiles={}
         self.health=QtWidgets.QLabel("UNKNOWN")
@@ -219,7 +222,7 @@ class HardwareCard(Card):
         bits=[(k,c) for k,_,c,f in signals if f=="bit"]
         if bits:
             grid=QtWidgets.QGridLayout()
-            grid.setSpacing(2)
+            grid.setSpacing(1)
             for i,(key,caption) in enumerate(bits):
                 tile=QtWidgets.QLabel(caption)
                 tile.setAlignment(QtCore.Qt.AlignCenter)
@@ -241,14 +244,14 @@ class HardwareCard(Card):
         elif missing: state,color="OP / ?","#8b691e"
         else: state,color="OP","#287544"
         self.health.setText(state)
-        self.health.setStyleSheet("background:"+color+";color:white;font-weight:bold;padding:2px")
+        self.health.setStyleSheet("background:"+color+";color:white;font-weight:bold;padding:1px")
         self.health.setToolTip("\\n".join(faults or (["Unavailable: "+k for k in missing] if missing else [state])))
         for key,tile in self.tiles.items():
             v=values.get(key)
             prefix=key.removesuffix("-RB")+"-"
             alarm=any(k.startswith(prefix) for k in faults)
             color="#a92323" if alarm else "#287544" if v==1 else "#777777" if v==0 else "#454d58"
-            tile.setStyleSheet("background:"+color+";color:white;padding:2px")
+            tile.setStyleSheet("background:"+color+";color:white;padding:1px")
             tile.setToolTip(key+": "+str(v)+"\\n"+"\\n".join(k for k in faults if k.startswith(prefix)))
 
 class CompactOverview(QtWidgets.QWidget):
@@ -258,7 +261,7 @@ class CompactOverview(QtWidgets.QWidget):
         self.axis=axis
         self.cards=[]
         self.leases={}
-        self.setStyleSheet("QLabel,QPushButton,QLineEdit,QComboBox {font-size:10px;} QPushButton,QLineEdit,QComboBox {padding:2px;min-height:18px;}")
+        self.setStyleSheet("QLabel,QPushButton,QLineEdit,QComboBox {font-size:10px;} QPushButton,QLineEdit,QComboBox {padding:1px;min-height:14px;min-width:0px;}")
         outer=QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(2,2,2,2)
         self.scroll=QtWidgets.QScrollArea()
@@ -267,7 +270,7 @@ class CompactOverview(QtWidgets.QWidget):
         body=QtWidgets.QWidget()
         self.grid=QtWidgets.QGridLayout(body)
         self.grid.setContentsMargins(2,2,2,2)
-        self.grid.setSpacing(3)
+        self.grid.setSpacing(2)
         self.grid.setAlignment(QtCore.Qt.AlignTop|QtCore.Qt.AlignLeft)
         self.scroll.setWidget(body)
         for obj in objects:
@@ -289,7 +292,7 @@ class CompactOverview(QtWidgets.QWidget):
         self.scroll.viewport().installEventFilter(self)
         self.reflow()
     def reflow(self):
-        columns=max(1,(self.scroll.viewport().width()-4)//147)
+        columns=max(1,(self.scroll.viewport().width()-4)//118)
         if columns==self.columns:return
         self.columns=columns
         for i,(_,card,_,_) in enumerate(self.cards): self.grid.addWidget(card,i//columns,i%columns,QtCore.Qt.AlignTop)
