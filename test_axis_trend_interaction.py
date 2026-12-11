@@ -48,14 +48,16 @@ class AxisTrendInteractionTests(unittest.TestCase):
                     self.assertEqual(float(panel.tweak_value.text()), 0.1)
                     def rect(w):
                         return QtCore.QRect(w.mapTo(panel, QtCore.QPoint()), w.size())
-                    # All primary motion actions now share the tweak row.
+                    # Move, enable and jog share the tweak row; stop/kill remain in the sidebar.
                     tweak = rect(panel.tweak_value)
                     buttons = list(panel._tweak_buttons) + [
-                        panel.move_button, panel.enable_button,
-                        panel.stop_button, panel.kill_button]
+                        panel.move_button, panel.enable_button] + list(panel._jog_buttons)
                     for button in buttons:
                         self.assertLess(abs(rect(button).center().y() - tweak.center().y()), 12)
                         self.assertFalse(rect(button).intersects(tweak))
+                    for button in (panel.stop_button,panel.kill_button):
+                        self.assertTrue(button.isVisible())
+                        self.assertGreater(rect(button).left(),rect(panel.move_button).right())
                     self.assertFalse(hasattr(panel, "tweak_apply"))
                     writes = []
                     original_write = panel._write
