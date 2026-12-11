@@ -71,14 +71,15 @@ class NavigatorLifecycleTest(unittest.TestCase):
                 self.nav._open_native_axis_expert(dict(axis, axis_type=value))
                 panel = self.nav.tabs.currentWidget()
                 self.assertEqual(panel._tuning_action is not None, value == "1")
-                self.assertEqual(hasattr(panel,"motion_button"),value == "1")
+                scan = next((a for a in panel.extra_menu.actions() if a.text()=="Scan"),None)
+                self.assertEqual(scan is not None,value == "1")
                 panel._trend_position()
                 window = self.nav._hardware_trends[-1]
                 self.assertEqual([window._pages.tabText(i) for i in range(window._pages.count())], expected)
                 if value == "1":
                     count=len(self.nav._hardware_trends)
                     window.hide()
-                    panel.motion_button.click()
+                    scan.trigger()
                     self.assertFalse(window.isVisible())
                     self.assertEqual(len(self.nav._hardware_trends),count)
                     self.assertTrue(window._tuning.isVisible())
@@ -87,7 +88,7 @@ class NavigatorLifecycleTest(unittest.TestCase):
         axis=dict(self.nav._snapshot["axes"][0],axis_type="1")
         self.nav._open_native_axis_expert(axis)
         panel=self.nav.tabs.currentWidget()
-        panel.motion_button.click()
+        next(a for a in panel.extra_menu.actions() if a.text()=="Scan").trigger()
         window=self.nav._hardware_trends[-1]
         self.assertFalse(window.isVisible())
         self.assertTrue(window._tuning.isVisible())
