@@ -136,7 +136,9 @@ class AxisCard(Card):
         super().refresh(values)
         pos=values.get("-PosAct")
         unit=values.get("-TgtPosCmd.EGU") or ""
-        self.actual.setText(format_axis_value(pos,7)+(" "+str(unit) if unit and pos is not None else ""))
+        text=f"{pos:.4f}" if isinstance(pos,(int,float)) and math.isfinite(pos) else format_axis_value(pos,7)
+        self.actual.setText(text+(" "+str(unit) if unit and pos is not None else ""))
+        self.actual.setToolTip(str(pos)+" "+str(unit))
         err=values.get("-ErrId")
         blocked=values.get("-Blocked")
         limits=any(axis_status_value(k,values.get(k))==1 for k in ("-LimFwd","-LimBwd","-SumIlockFwd","-SumIlockBwd"))
@@ -233,14 +235,30 @@ class HardwareCard(Card):
             grid=QtWidgets.QGridLayout()
             grid.setSpacing(1)
             for i,(key,caption) in enumerate(bits):
-                tile=QtWidgets.QLabel(caption)
+                tile=QtWidgets.QLabel(caption[-2:])
+                tile.setMinimumHeight(18)
+                tile.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
                 tile.setAlignment(QtCore.Qt.AlignCenter)
                 tile.setToolTip(key)
                 grid.addWidget(tile,i//4,i%4)
                 self.tiles[key]=tile
             self.layout_.addLayout(grid)
-        for key,_,caption,flag in signals:
-            if not flag or flag=="ready": self.field(key,caption,flag)
+            io=QtWidgets.QLabel(" / ".join(sorted({c[:2] for _,c in bits})))
+            io.setAlignment(QtCore.Qt.AlignCenter)
+            self.layout_.insertWidget(0,io)
+        order={"PosAct":0,"DS402State":1,"Rdy":2,"RdyStat":2,"VelAct":3,"Spd-RB":3,"CurAct":4,"TrqAct":5,"VltAct":6,"VoltAct":6,"TmpAct":7}
+        fields=[(k,c,f) for k,_,c,f in signals if not f or f=="ready"]
+        fields.sort(key=lambda item:(order.get(item[0].partition("-")[2],3),item[0]))
+        for key,caption,flag in fields:
+            self.field(key,caption,flag)
+            if key.endswith("-PosAct"):
+                self.labels[key].setStyleSheet("font-weight:bold;color:#215bb5")
+        self.channel_status={}
+        for channel in sorted({k.partition("-")[0] for k,_,_,f in signals if f=="alarm" and re.fullmatch(r"(Drv|Enc)\d+",k.partition("-")[0])}):
+            label=QtWidgets.QLabel(channel.replace("Drv","D").replace("Enc","E")+" ?")
+            label.setAlignment(QtCore.Qt.AlignCenter)
+            self.layout_.insertWidget(0,label)
+            self.channel_status[channel]=label
         self.layout_=card_layout
         process=QtWidgets.QScrollArea()
         process.setFrameShape(QtWidgets.QFrame.NoFrame)
@@ -262,6 +280,14 @@ class HardwareCard(Card):
         self.health.setText(state)
         self.health.setStyleSheet("background:"+color+";color:white;font-weight:bold;padding:1px")
         self.health.setToolTip("\\n".join(faults or (["Unavailable: "+k for k in missing] if missing else [state])))
+        for channel,label in self.channel_status.items():
+            keys=[k for k,_,_,f in self.signals if f=="alarm" and k.startswith(channel+"-")]
+            active=[k for k in keys if k in faults]
+            unknown=any(k in missing for k in keys)
+            state,color=("ALARM","#a92323") if active else ("?","#626b75") if unknown else ("OK","#287544")
+            label.setText(channel.replace("Drv","D").replace("Enc","E")+" "+state)
+            label.setStyleSheet("background:"+color+";color:white;padding:1px")
+            label.setToolTip("\n".join(active or keys))
         for key,tile in self.tiles.items():
             v=values.get(key)
             prefix=key.removesuffix("-RB")+"-"
@@ -321,7 +347,7 @@ class CompactOverview(QtWidgets.QWidget):
         max_height=max(100,available.height()-80)
         count=max(1,len(self.cards))
         height=max((max(card.minimumHeight(),card.sizeHint().height()) for _,card,_,_ in self.cards),default=100)
-        frame=2*self.scroll.frameWidth()+8
+        frame=2*self.scroll.frameWidth()+10
         columns=max(1,min(count,(max_width-frame+2)//118))
         rows=(count+columns-1)//columns
         scrollbar=self.scroll.style().pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent)
@@ -336,6 +362,7 @@ class CompactOverview(QtWidgets.QWidget):
         columns=max(1,min(len(self.cards) or 1,(self.scroll.viewport().width()-2)//118))
         if columns==self.columns:return
         self.columns=columns
+        for _,card,_,_ in self.cards: self.grid.removeWidget(card)
         for i,(_,card,_,_) in enumerate(self.cards): self.grid.addWidget(card,i//columns,i%columns,QtCore.Qt.AlignTop)
     def eventFilter(self,obj,event):
         if obj is self.scroll.viewport() and event.type()==QtCore.QEvent.Resize: self.reflow()
