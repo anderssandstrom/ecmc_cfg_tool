@@ -28,6 +28,8 @@ class SubscriptionPool:
         self.event_count = 0
         self._cleanup_queue = SimpleQueue()
         self._cleanup_worker = None
+        self._closed = False
+        self._shutdown_hook = False
 
     def acquire(self, name, callback=None, connection_callback=None):
         name = str(name).strip()
@@ -35,6 +37,14 @@ class SubscriptionPool:
             raise ValueError('Expected a full PV name')
         token = object()
         with self.lock:
+            if self._closed:
+                raise RuntimeError('PV subscription pool is shutting down')
+            if self.factory is None and not self._shutdown_hook:
+                from qt_compat import QtWidgets
+                app = QtWidgets.QApplication.instance()
+                if app is not None:
+                    app.aboutToQuit.connect(self.shutdown)
+                    self._shutdown_hook = True
             entry = self.entries.get(name)
             existing = entry is not None
             if entry is None:
@@ -111,17 +121,44 @@ class SubscriptionPool:
                 return
             del self.entries[name]
             pv = e['pv']
+            if pv is not None and self.factory is None:
+                self._enqueue_cleanup(pv)
+                return
         if pv is not None:
-            if self.factory is not None:
-                self._dispose(pv)
+            self._dispose(pv)
+
+    def _enqueue_cleanup(self, pv):
+        # Caller holds lock; queue insertion and shutdown sentinel are ordered.
+        self._cleanup_queue.put(pv)
+        if self._cleanup_worker is None:
+            self._cleanup_worker = Thread(target=self._cleanup_loop,
+                name='ecmc-ca-cleanup', daemon=True)
+            self._cleanup_worker.start()
+
+    def shutdown(self):
+        """Retire all leases and drain CA cleanup before Qt/Python teardown."""
+        with self.lock:
+            if self._closed:
+                return
+            self._closed = True
+            pvs = [e['pv'] for e in self.entries.values() if e['pv'] is not None]
+            self.entries.clear()
+            if self.factory is None:
+                for pv in pvs:
+                    self._enqueue_cleanup(pv)
+                worker = self._cleanup_worker
+                if worker is not None:
+                    self._cleanup_queue.put(None)
             else:
-                # Retire the lease immediately; never wait for CA in the GUI.
-                with self.lock:
-                    self._cleanup_queue.put(pv)
-                    if self._cleanup_worker is None:
-                        self._cleanup_worker = Thread(target=self._cleanup_loop,
-                            name='ecmc-ca-cleanup', daemon=True)
-                        self._cleanup_worker.start()
+                worker = None
+        if self.factory is not None:
+            for pv in pvs:
+                try:
+                    self._dispose(pv)
+                except Exception:
+                    pass
+        if worker is not None:
+            worker.join()
 
     @staticmethod
     def _dispose(pv):
@@ -138,6 +175,8 @@ class SubscriptionPool:
             pass
         while True:
             pv = self._cleanup_queue.get()
+            if pv is None:
+                return
             try:
                 self._dispose(pv)
             except Exception:
