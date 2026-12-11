@@ -5,8 +5,23 @@ from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_pv_subscriptions import shared_subscriptions
 from ecmc_motion_diagnosis import NATIVE_KEYS, MOTOR_KEYS, diagnose_motion
 
+class ContextSignals(QtCore.QObject):
+    finished=QtCore.Signal(object,object) if hasattr(QtCore,"Signal") else QtCore.pyqtSignal(object,object)
+
+class ContextTask(QtCore.QRunnable):
+    def __init__(self,loader):
+        super().__init__()
+        self.loader=loader
+        self.signals=ContextSignals()
+    def run(self):
+        try:
+            names,notes=self.loader()
+        except Exception as ex:
+            names,notes={},["Cross-object discovery failed: "+str(ex)]
+        self.signals.finished.emit(names,notes)
+
 class MotionDiagnosis(QtWidgets.QDialog):
-    def __init__(self,base,motor=False,context=None,demo_value=None,on_plot=None,parent=None):
+    def __init__(self,base,motor=False,context=None,demo_value=None,on_plot=None,parent=None,context_loader=None):
         super().__init__(parent)
         self.setWindowTitle("Motion diagnosis — "+base)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose,True)
@@ -21,12 +36,20 @@ class MotionDiagnosis(QtWidgets.QDialog):
         self.findings=[]
         self._signature=None
         self.frozen=False
+        self.context_loader=context_loader
+        self._context_task=None
+        self._pending_context=None
+        self._context_started=False
+        self._closed=False
         layout=QtWidgets.QVBoxLayout(self)
         self.summary=QtWidgets.QLabel("Waiting for PV samples")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.freeze_status=QtWidgets.QLabel("Live — updating every 400 ms")
         layout.addWidget(self.freeze_status)
+        self.context_status=QtWidgets.QLabel("Cross-object discovery pending" if context_loader else "Axis-local diagnosis")
+        self.context_status.setWordWrap(True)
+        layout.addWidget(self.context_status)
         self.tabs=QtWidgets.QTabWidget()
         layout.addWidget(self.tabs,1)
         self.table=QtWidgets.QTableWidget(0,4)
@@ -68,13 +91,35 @@ class MotionDiagnosis(QtWidgets.QDialog):
 
     def showEvent(self,event):
         super().showEvent(event)
+        self._subscribe()
+        if self.context_loader and not self._context_started:
+            self._context_started=True
+            self._context_task=ContextTask(self.context_loader)
+            self._context_task.signals.finished.connect(self._context_ready,QtCore.Qt.QueuedConnection)
+            QtCore.QThreadPool.globalInstance().start(self._context_task)
+        if not self.frozen:
+            self.timer.start()
+            self.tick()
+
+    def _subscribe(self):
         if self.demo_value is None:
             for name in set(self.names.values()):
                 if name not in self.leases:
                     try:self.leases[name]=shared_subscriptions.acquire(name)
                     except Exception:pass
-        if not self.frozen:
-            self.timer.start()
+    def _context_ready(self,names,notes):
+        self._context_task=None
+        if self._closed:return
+        if self.frozen:
+            self._pending_context=(names,notes)
+            return
+        self._apply_context(names,notes)
+
+    def _apply_context(self,names,notes):
+        self.names.update(names)
+        self.context_status.setText(f"Cross-object PVs: {len(names)}"+(" · "+"; ".join(notes) if notes else ""))
+        if self.isVisible():
+            self._subscribe()
             self.tick()
 
     def pause(self):
@@ -90,6 +135,7 @@ class MotionDiagnosis(QtWidgets.QDialog):
         super().hideEvent(event)
 
     def closeEvent(self,event):
+        self._closed=True
         self.pause()
         super().closeEvent(event)
 
@@ -109,6 +155,10 @@ class MotionDiagnosis(QtWidgets.QDialog):
             self.log.setPlainText("\n".join(self.events))
             self.freeze_status.setText("Live — updating every 400 ms")
             self.freeze_status.setStyleSheet("")
+            if self._pending_context is not None:
+                names,notes=self._pending_context
+                self._pending_context=None
+                self._apply_context(names,notes)
             if self.isVisible():
                 self.timer.start()
                 self.tick()
@@ -130,7 +180,7 @@ class MotionDiagnosis(QtWidgets.QDialog):
         self.history.append((time.monotonic(),samples))
         watched=("-ErrId","-WrnId","-InRT","-Blocked","-EnaAct","-EnaCmd-RB","-Busy","-Moving","-AtTarget","-Homed","-TrjSrcTyp-RB","-SeqState","-SumIlockFwd","-SumIlockBwd",".SPMG",".DMOV","@master_ok","@domain_complete")
         changed=False
-        for k in watched:
+        for k in tuple(watched)+tuple(k for k in samples if k.startswith(("@sm:","@master:","@slave:","@ds402:")) or (k.startswith("@terminal:") and k.endswith("Alrm"))):
             if k in samples and k in self.last and samples[k]!=self.last[k]:
                 self.events.append(time.strftime("%H:%M:%S")+"  "+self.names[k]+": "+str(self.last[k])+" → "+str(samples[k]))
                 changed=True
