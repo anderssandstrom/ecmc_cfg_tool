@@ -291,8 +291,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
         status_box=QtWidgets.QGroupBox("Axis status")
         overview_row = QtWidgets.QVBoxLayout(status_box)
         overview_row.setContentsMargins(6,4,6,4)
-        overview_row.setSpacing(0)
-        side_layout.addWidget(status_box)
+        overview_row.setSpacing(1)
+        side_layout.addWidget(status_box,1)
         self._side_sources={}
         states = (("Enabled","⏻","-EnaAct",False),("Homed","⌂","-Homed",False),
                   ("Moving","↔","-Moving",False),("At target","◎","-AtTarget",False),
@@ -314,7 +314,8 @@ class AxisExpertPanel(QtWidgets.QWidget):
             font.setPointSize(max(9,font.pointSize()-1))
             icon.setFont(font)
             self._status_icons.append(icon)
-            overview_row.addWidget(icon)
+            icon.setSizePolicy(QtWidgets.QSizePolicy.Preferred,QtWidgets.QSizePolicy.Expanding)
+            overview_row.addWidget(icon,1)
             if not key.startswith("msta:"):
                 icon.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 icon.customContextMenuRequested.connect(lambda pos,w=icon,pv=self.base+key:self._menu(w,pos,pv))
@@ -322,10 +323,15 @@ class AxisExpertPanel(QtWidgets.QWidget):
             source_grid=QtWidgets.QGridLayout()
             source_grid.setContentsMargins(0,3,0,0)
             source_grid.setSpacing(2)
-            for row,(caption,key) in enumerate((("Trajectory source","-TrjSrcTyp-RB"),("Encoder source","-EncSrcTyp-RB"))):
+            for row,(caption,key) in enumerate((("Trj.Src","-TrjSrcTyp-RB"),("Enc.Src","-EncSrcTyp-RB"))):
                 name=QtWidgets.QLabel(caption)
                 value=QtWidgets.QLabel("—")
+                name.setFont(font)
+                value.setFont(font)
+                name.setContentsMargins(3,0,0,0)
                 value.setAlignment(QtCore.Qt.AlignRight|QtCore.Qt.AlignVCenter)
+                value.setContentsMargins(0,0,3,0)
+                name.setToolTip("Trajectory source" if key=="-TrjSrcTyp-RB" else "Encoder source")
                 value.setToolTip(self.base+key)
                 value.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 value.customContextMenuRequested.connect(lambda pos,w=value,pv=self.base+key:self._menu(w,pos,pv))
@@ -710,7 +716,6 @@ class AxisExpertPanel(QtWidgets.QWidget):
         diagnosis.setMenu(self.extra_menu)
         diagnosis.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
         side_layout.addWidget(diagnosis)
-        side_layout.addStretch()
         for page_layout in pages.values():
             page_layout.setSpacing(3)
             page_layout.addStretch()
@@ -1528,7 +1533,7 @@ class AxisExpertPanel(QtWidgets.QWidget):
                 else:icon.set_values(samples)
         for key,value in self._side_sources.items():
             mode=samples.get(key)
-            text=source_label(mode)
+            text={0:"Int.",1:"PLC"}.get(mode,"—")
             if value.text()!=text:value.setText(text)
             style="color: #26804b;" if mode==0 else "color: #b7791f;" if mode==1 else "color: #89939e;"
             if value.styleSheet()!=style:value.setStyleSheet(style)
