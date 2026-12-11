@@ -1,0 +1,131 @@
+"""Non-modal, read-only axis diagnosis, scoped to the popup lifetime."""
+from collections import deque
+import time
+from qt_compat import QtCore, QtGui, QtWidgets
+from ecmc_pv_subscriptions import shared_subscriptions
+from ecmc_motion_diagnosis import NATIVE_KEYS, MOTOR_KEYS, diagnose_motion
+
+class MotionDiagnosis(QtWidgets.QDialog):
+    def __init__(self,base,motor=False,context=None,demo_value=None,on_plot=None,parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Motion diagnosis — "+base)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose,True)
+        self.resize(790,460)
+        self.base,self.motor,self.demo_value,self.on_plot=base,motor,demo_value,on_plot
+        self.names={k:base+k for k in NATIVE_KEYS+(MOTOR_KEYS if motor else ())}
+        self.names.update(context or {})
+        self.leases={}
+        self.history=deque(maxlen=120)
+        self.events=deque(maxlen=100)
+        self.last={}
+        self.findings=[]
+        self._signature=None
+        layout=QtWidgets.QVBoxLayout(self)
+        self.summary=QtWidgets.QLabel("Waiting for PV samples")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.tabs=QtWidgets.QTabWidget()
+        layout.addWidget(self.tabs,1)
+        self.table=QtWidgets.QTableWidget(0,4)
+        self.table.setHorizontalHeaderLabels(("Priority","Finding","Explanation","Evidence"))
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.verticalHeader().hide()
+        for col in (0,1):self.table.horizontalHeader().setSectionResizeMode(col,QtWidgets.QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2,QtWidgets.QHeaderView.Stretch)
+        self.table.setColumnWidth(3,180)
+        self.tabs.addTab(self.table,"Diagnosis")
+        self.log=QtWidgets.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.tabs.addTab(self.log,"Observed transitions")
+        self.values=QtWidgets.QPlainTextEdit()
+        self.values.setReadOnly(True)
+        self.tabs.addTab(self.values,"PV evidence")
+        buttons=QtWidgets.QHBoxLayout()
+        if on_plot:
+            trend=QtWidgets.QPushButton("Trend selected evidence")
+            trend.clicked.connect(self.trend)
+            buttons.addWidget(trend)
+        buttons.addStretch()
+        close=QtWidgets.QPushButton("Close")
+        close.clicked.connect(self.close)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        note=QtWidgets.QLabel("Read-only • Asynchronous CA samples • Not a motion permission or safety check")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.timer=QtCore.QTimer(self)
+        self.timer.setInterval(400)
+        self.timer.timeout.connect(self.tick)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.demo_value is None:
+            for name in set(self.names.values()):
+                if name not in self.leases:
+                    try:self.leases[name]=shared_subscriptions.acquire(name)
+                    except Exception:pass
+        self.timer.start()
+        self.tick()
+
+    def pause(self):
+        self.timer.stop()
+        for lease in self.leases.values():lease.close()
+        self.leases.clear()
+        self.history.clear()
+        self.last.clear()
+
+    def hideEvent(self,event):
+        self.pause()
+        super().hideEvent(event)
+
+    def closeEvent(self,event):
+        self.pause()
+        super().closeEvent(event)
+
+    def read(self,k,pv):
+        if self.demo_value is not None:
+            return self.demo_value(pv) if not k.startswith("@") else None
+        lease=self.leases.get(pv)
+        snap=lease.snapshot() if lease else {}
+        return snap.get("value") if snap.get("connected") and snap.get("received") is not None and snap.get("severity")!=3 else None
+
+    def tick(self):
+        if not self.isVisible():return
+        samples={k:self.read(k,pv) for k,pv in self.names.items()}
+        self.history.append((time.monotonic(),samples))
+        watched=("-ErrId","-WrnId","-InRT","-Blocked","-EnaAct","-EnaCmd-RB","-Busy","-Moving","-AtTarget","-Homed","-TrjSrcTyp-RB","-SeqState","-SumIlockFwd","-SumIlockBwd",".SPMG",".DMOV","@master_ok","@domain_complete")
+        changed=False
+        for k in watched:
+            if k in samples and k in self.last and samples[k]!=self.last[k]:
+                self.events.append(time.strftime("%H:%M:%S")+"  "+self.names[k]+": "+str(self.last[k])+" → "+str(samples[k]))
+                changed=True
+        self.last=samples
+        if changed:self.log.setPlainText("\n".join(self.events))
+        rows=diagnose_motion(samples,self.history,self.motor)
+        self.findings=rows
+        count=sum(v is not None for v in samples.values())
+        first=rows[0] if rows else ("Info","Waiting","",())
+        self.summary.setText(("DEMO · " if self.demo_value is not None else "")+first[1]+" — "+first[2]+f" ({count}/{len(samples)} PVs available)")
+        colors={"Fault":"#c43c3c","Blocked":"#c43c3c","Possible":"#b7791f","Warning":"#b7791f","Unknown":"#89939e","Info":"#287bc0"}
+        self.summary.setStyleSheet("font-weight:bold;color:"+colors[first[0]])
+        signature=tuple((level,title,detail,tuple((k,str(samples.get(k))) for k in keys)) for level,title,detail,keys in rows)
+        if signature!=self._signature:
+            self._signature=signature
+            self.table.setRowCount(len(rows))
+            for i,(level,title,detail,keys) in enumerate(rows):
+                evidence="\n".join(k+" = "+str(samples.get(k)) for k in keys)
+                for j,text in enumerate((level,title,detail,evidence)):
+                    item=QtWidgets.QTableWidgetItem(text)
+                    item.setToolTip(text if j!=3 else "\n".join(self.names.get(k,k)+" = "+str(samples.get(k)) for k in keys))
+                    if j==0:item.setForeground(QtGui.QColor(colors[level]))
+                    self.table.setItem(i,j,item)
+            self.table.resizeRowsToContents()
+        if self.tabs.currentWidget() is self.values:
+            self.values.setPlainText("\n".join(pv+" = "+str(samples[k]) for k,pv in self.names.items()))
+
+    def trend(self):
+        i=self.table.currentRow()
+        if self.on_plot and 0<=i<len(self.findings):
+            names=[self.names[k] for k in self.findings[i][3] if k in self.names and isinstance(self.last.get(k),(int,float))]
+            if names:self.on_plot(names)
