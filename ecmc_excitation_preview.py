@@ -37,7 +37,28 @@ class ValidationWorker(QtCore.QThread):
             client.put(pv("Validate"),1,wait=True)
             client.put(pv("AbortReason")+".PROC",1,wait=True)
             reason=int(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
-            self.result.emit(REASONS.get(reason,f"Reason {reason}"))
+            message=REASONS.get(reason,f"Reason {reason}")
+            # Diagnostics are optional on older IOCs. Process the input
+            # records after preflight to avoid displaying previous results.
+            diagnostics={}
+            for key in ("BoundVel","BoundAcc","StopDec","StopJerk","StopMargin",
+                        "EffectiveLo","EffectiveHi","Origin"):
+                try:
+                    if client.optional_write_access(pv(key)+".PROC") is not True:
+                        break
+                    client.put(pv(key)+".PROC",1,wait=True)
+                    value=float(client.get(pv(key),as_string=False,use_monitor=False))
+                    if not math.isfinite(value):
+                        break
+                    diagnostics[key]=value
+                except Exception:
+                    break
+            if len(diagnostics)==8:
+                from autotune.excitation_suggestion import clearance_summary
+                message+="\n"+clearance_summary(diagnostics,self.settings["Amp"])
+            else:
+                message+=" — numerical clearance diagnostics unavailable"
+            self.result.emit(message)
         except Exception as ex:
             self.result.emit("Validation failed: "+str(ex))
 
