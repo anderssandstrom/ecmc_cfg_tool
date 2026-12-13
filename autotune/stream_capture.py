@@ -9,8 +9,8 @@ def measurement_response(snapshot, metadata, axis, frequency):
     rate = float(metadata.get("rate", 0))
     if not np.isfinite(rate) or not np.isfinite(frequency) or not 0 < frequency < rate / 2:
         raise ValueError("Invalid sample rate or frequency")
-    names = [f"ax{axis}.exc.{suffix}" for suffix in ("state", "pos")]
-    names.append(f"ax{axis}.actpos")
+    names = [f"ax{axis}.exc.state", f"ax{axis}.traj.setpos"]
+    names.append(f"ax{axis}.enc.actpos")
     arrays = [np.asarray(snapshot[name], dtype=float) for name in names]
     if any(a.ndim != 2 or a.shape[1] != 2 or len(a) < 4 or
            not np.isfinite(a).all() for a in arrays):
