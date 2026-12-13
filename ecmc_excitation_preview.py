@@ -82,6 +82,7 @@ class ExcitationWorker(QtCore.QThread):
 
 class ExcitationPreview(QtWidgets.QWidget):
     axis_sample = Signal(str, object)
+    analysis_result = Signal(object)
     def __init__(self,parent=None, prefix="", axis=1, base="", writes_allowed=None, read_config=None, read_lag=None):
         super().__init__(parent)
         self.read_config, self.read_lag = read_config, read_lag
@@ -524,9 +525,8 @@ class ExcitationPreview(QtWidgets.QWidget):
         if result is None:
             self.info.setText("Stopped — no tuning result")
         else:
-            import cmath
-            f,h,ru,ry=result
-            self.info.setText(f"{f:g} Hz: gain {abs(h):.4g}, phase {math.degrees(cmath.phase(h)):.2f}°, fit R² {min(ru,ry):.3f}")
+            self.info.setText(f"{result['frequency']:g} Hz: gain {result['gain']:.4g}, phase {result['phase_deg']:.2f}°, fit R² {min(result['r2_set'],result['r2_actual']):.3f}")
+            self.analysis_result.emit(result)
 
     def live_finished(self):
         worker=self.worker
