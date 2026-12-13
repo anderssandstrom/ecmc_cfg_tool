@@ -1,0 +1,126 @@
+"""Read-only analysis of successful synchronized position excitation runs."""
+import csv
+import math
+from ecmc_tuning_qt import QtWidgets, QtCore, QtGui
+
+
+class BodePlot(QtWidgets.QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows = []
+        self.setMinimumHeight(240)
+
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(self.palette().text().color())
+        if not self.rows:
+            p.drawText(self.rect(), QtCore.Qt.AlignCenter, "Run an excitation to acquire frequency response")
+            return
+        left, right = 65, self.width()-20
+        top, height = 25, max(35, (self.height()-85)/2)
+        xs = [math.log10(r["frequency"]) for r in self.rows]
+        lo, hi = min(xs), max(xs)
+        if hi-lo < .5:
+            mid = (lo+hi)/2
+            lo, hi = mid-.25, mid+.25
+        for n, (key, label, color) in enumerate((
+                ("gain_db", "Gain [dB]", "#287bc0"),
+                ("phase_deg", "Phase [deg]", "#d06d22"))):
+            y0 = top+n*(height+30)
+            ys = [r[key] for r in self.rows]
+            low, high = min(ys+[0]), max(ys+[0])
+            pad = max((high-low)*.1, 1 if n==0 else 5)
+            low, high = low-pad, high+pad
+            p.setPen(self.palette().text().color())
+            p.drawText(5, int(y0-6), label)
+            for i in range(5):
+                y = y0+height*i/4
+                p.setPen(self.palette().mid().color())
+                p.drawLine(QtCore.QPointF(left,y),QtCore.QPointF(right,y))
+                p.setPen(self.palette().text().color())
+                p.drawText(5,int(y+4),f"{high-(high-low)*i/4:.3g}")
+                x = left+(right-left)*i/4
+                p.setPen(self.palette().mid().color())
+                p.drawLine(QtCore.QPointF(x,y0),QtCore.QPointF(x,y0+height))
+                if n==1:
+                    p.setPen(self.palette().text().color())
+                    p.drawText(QtCore.QRectF(x-28,y0+height+3,56,20),
+                               QtCore.Qt.AlignCenter,f"{10**(lo+(hi-lo)*i/4):.3g}")
+            p.setPen(QtGui.QPen(QtGui.QColor(color),2))
+            for x,y in zip(xs,ys):
+                point = QtCore.QPointF(left+(x-lo)/(hi-lo)*(right-left),
+                                       y0+(high-y)/(high-low)*height)
+                p.drawEllipse(point,4,4)
+        p.setPen(self.palette().text().color())
+        p.drawText(QtCore.QRectF(left,self.height()-20,right-left,20),
+                   QtCore.Qt.AlignCenter,"Frequency [Hz] (log)")
+
+
+class ExcitationAnalysis(QtWidgets.QWidget):
+    columns = (("frequency","Hz"),("amplitude","Amplitude"),
+               ("gain","Gain"),("gain_db","Gain [dB]"),("phase_deg","Phase [deg]"),
+               ("r2_set","R² set"),("r2_actual","R² actual"),
+               ("error_rms","RMS error"),("error_peak","Peak error"),
+               ("cycles","Cycles"),("sample_rate","Sample Hz"),("samples","Samples"))
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows=[]
+        layout=QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(5,5,5,5)
+        layout.setSpacing(4)
+        layout.addWidget(QtWidgets.QLabel("Closed-loop position response — measured points only"))
+        self.plot=BodePlot(self)
+        layout.addWidget(self.plot,1)
+        self.table=QtWidgets.QTableWidget(0,len(self.columns))
+        self.table.setHorizontalHeaderLabels([label for _,label in self.columns])
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.table.verticalHeader().hide()
+        layout.addWidget(self.table,1)
+        row=QtWidgets.QHBoxLayout()
+        for label, callback in (("Remove selected",self.remove_selected),
+                                ("Clear",self.clear),("Export CSV",self.export_csv)):
+            button=QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+        row.addStretch()
+        layout.addLayout(row)
+
+    def add_result(self, result):
+        self.rows.append(dict(result))
+        self.refresh()
+
+    def refresh(self):
+        self.table.setRowCount(len(self.rows))
+        for i,r in enumerate(self.rows):
+            for j,(key,_) in enumerate(self.columns):
+                value=r.get(key)
+                self.table.setItem(i,j,QtWidgets.QTableWidgetItem(
+                    f"{value:.6g}" if value is not None else "—"))
+        self.plot.rows=self.rows
+        self.plot.update()
+
+    def remove_selected(self):
+        for i in sorted({x.row() for x in self.table.selectedIndexes()},reverse=True):
+            del self.rows[i]
+        self.refresh()
+
+    def clear(self):
+        self.rows.clear()
+        self.refresh()
+
+    def export_csv(self):
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Export frequency response",
+                                                     "excitation.csv","CSV (*.csv)")
+        if not path:
+            return
+        try:
+            with open(path,"w",newline="",encoding="utf-8") as f:
+                writer=csv.DictWriter(f,fieldnames=[k for k,_ in self.columns],extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(self.rows)
+        except OSError as ex:
+            QtWidgets.QMessageBox.warning(self,"Export failed",str(ex))
