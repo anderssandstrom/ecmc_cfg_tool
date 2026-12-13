@@ -24,7 +24,7 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
         if client.optional_write_access(pv(k)) is not True:
             raise RuntimeError("Excitation PV not writable: "+pv(k))
     state=float(client.get(pv("State"),as_string=False,use_monitor=False))
-    if state in (1,2,3,5):
+    if state in (1,2,3,5,7):
         raise RuntimeError("Excitation already active")
     sources=tuple(f"ax{axis}.{s}" for s in ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error","exc.state"))
     ramp=v["RampTime"] or 1/v["Freq"]
@@ -75,7 +75,8 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
         was_active=active
         active=active or any(s in (1,2,3,5) for s in states)
         if active and not was_active: progress("Excitation active — acquiring synchronized data")
-        if not active and time.monotonic()>deadline-window+3:
+        if states[-1]==7: progress("Waiting for automatic drive enable…")
+        if not active and states[-1]!=7 and time.monotonic()>deadline-window+3:
             reason=client.get(pv("AbortReason"),as_string=False,use_monitor=False)
             raise RuntimeError(f"Execute not accepted: state={states[-1]:g}, abort reason={reason}")
         if active and states[-1] in (4,6):
