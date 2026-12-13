@@ -65,6 +65,8 @@ class ExcitationPreview(QtWidgets.QWidget):
         super().__init__(parent)
         self.read_config, self.read_lag = read_config, read_lag
         layout=QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSpacing(3)
         self.prefix, self.axis, self.base = prefix, axis, base
         self.writes_allowed = writes_allowed or (lambda: False)
         self.worker = None
@@ -80,11 +82,14 @@ class ExcitationPreview(QtWidgets.QWidget):
                           ("Stepped sine","stepped"),("Chirp","chirp"),("PRBS","prbs")):
             self.mode.addItem(label,key)
         row=QtWidgets.QHBoxLayout()
+        row.setSpacing(4)
         row.addWidget(QtWidgets.QLabel("Excitation"))
         row.addWidget(self.mode)
         row.addStretch()
         layout.addLayout(row)
         grid=QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(1)
         self.fields={}
         self.labels={}
         for i,(key,label,default) in enumerate((
@@ -95,20 +100,22 @@ class ExcitationPreview(QtWidgets.QWidget):
                 ("gap","Gap [s]","1"))):
             field=QtWidgets.QLineEdit(default)
             caption=QtWidgets.QLabel(label)
-            grid.addWidget(caption,i//3*2,i%3)
-            grid.addWidget(field,i//3*2+1,i%3)
+            grid.addWidget(caption,i//4*2,i%4)
+            grid.addWidget(field,i//4*2+1,i%4)
             self.fields[key]=field
             self.labels[key]=caption
         layout.addLayout(grid)
         self.plot=Trend([("command","Relative command","#287bc0")])
-        self.plot.setMinimumHeight(250)
+        self.plot.setMinimumHeight(145)
         layout.addWidget(self.plot,1)
         self.info=QtWidgets.QLabel("Offline preview only. No motion commands are sent.")
         self.info.setWordWrap(True)
         btn=QtWidgets.QPushButton("Preview waveform")
         btn.clicked.connect(self.preview)
-        layout.addWidget(btn)
+        row.addWidget(btn)
         limits=QtWidgets.QGridLayout()
+        limits.setHorizontalSpacing(6)
+        limits.setVerticalSpacing(1)
         self.limits={}
         for i,(key,label) in enumerate((("MinPos","Min position"),("MaxPos","Max position"),("MaxVel","Max velocity"),("MaxAcc","Max acceleration"),("MaxLag","Max following error"),("RampTime","Ramp [s], 0 = auto"))):
             edit=QtWidgets.QLineEdit("0" if key=="RampTime" else "")
@@ -121,14 +128,17 @@ class ExcitationPreview(QtWidgets.QWidget):
         layout.addWidget(self.validation)
         self.validate_button=QtWidgets.QPushButton("Validate on IOC (no motion)")
         self.validate_button.clicked.connect(self.validate_on_ioc)
-        layout.addWidget(self.validate_button)
+        actions=QtWidgets.QHBoxLayout()
+        actions.setSpacing(4)
+        actions.addWidget(self.validate_button)
         defaults=QtWidgets.QPushButton("Initialize limits from axis")
         defaults.clicked.connect(self.initialize_limits)
-        layout.addWidget(defaults)
+        actions.addWidget(defaults)
         self.suggest = QtWidgets.QPushButton("Suggest all excitation parameters")
         self.suggest.setToolTip("Use current axis limits to populate a conservative single sine; no IOC writes or motion")
         self.suggest.clicked.connect(self.suggest_parameters)
-        layout.addWidget(self.suggest)
+        actions.addWidget(self.suggest)
+        layout.addLayout(actions)
         self.live_plot=Trend([("set","Set position","#287bc0"),("act","Actual position","#d06d22")])
         layout.addWidget(self.live_plot,1)
         self.start=QtWidgets.QPushButton("Start single sine")
@@ -139,6 +149,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.kill.clicked.connect(self.kill_live)
         self.stop.setEnabled(False)
         buttons=QtWidgets.QHBoxLayout()
+        buttons.setSpacing(4)
         self.enable = QtWidgets.QPushButton("Enable drive")
         self.enable.setEnabled(False)
         self.enable.clicked.connect(self.enable_drive)
@@ -502,7 +513,7 @@ class ExcitationDialog(QtWidgets.QDialog):
     def __init__(self, prefix, axis, base, parent=None, writes_allowed=None):
         super().__init__(parent)
         self.setWindowTitle("Excitation — "+base)
-        self.resize(900,800)
+        self.resize(1000,650)
         layout=QtWidgets.QVBoxLayout(self)
         self.panel=ExcitationPreview(self,prefix,axis,base,writes_allowed)
         layout.addWidget(self.panel)
