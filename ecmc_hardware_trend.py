@@ -289,7 +289,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 prefix=bound_prefix if self._fast_capture is not None else '',
                 axis=panel._source_axis if self._fast_capture is not None else 1,
                 base=self._tuning.base,
-                writes_allowed=lambda: not self._tuning.demo and self._tuning.writes_allowed())
+                writes_allowed=lambda: not self._tuning.demo and self._tuning.writes_allowed(),
+                read_config=self._tuning.read_config, read_lag=self._tuning.read_lag)
             self._pages.addTab(self._excitation, "Excitation")
             self._pages.tabBar().show()
         if expanded:
