@@ -412,6 +412,16 @@ class ExcitationPreview(QtWidgets.QWidget):
                 frequency=val("frequency") if mode!="step" else 1.
                 end=val("end") if mode=="chirp" else frequency
                 t,u=waveform(mode,val("fs"),val("amplitude"),val("duration"),frequency,end)
+                if mode=="sine":
+                    ramp=float(self.limits["RampTime"].text()) or 1/frequency
+                    if not math.isfinite(ramp) or ramp<=0:
+                        raise ValueError("Invalid ramp")
+                    ramp=math.ceil(ramp*val("fs"))/val("fs")
+                    duration=len(t)/val("fs")
+                    if 2*ramp>=duration:
+                        raise ValueError("Ramp leaves no measurement interval")
+                    x=np.clip(np.minimum(t,duration-t)/ramp,0,1)
+                    u=u*x**3*(10+x*(-15+6*x))
             self.plot.freeze(False)
             self.plot.clear()
             origin=time.monotonic()-float(t[-1])
@@ -444,7 +454,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         except ValueError as ex:
             self.info.setText("Invalid settings: "+str(ex)); return
         self.live_plot.clear()
-        self.live_plot.history=settings["Duration"]+2*(settings["RampTime"] or 1/max(settings["Freq"],1e-9))+10
+        self.live_plot.history=settings["Duration"]+1.0
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self)
         self.worker.progress.connect(self.info.setText)
         self.worker.live.connect(self.live_update)
@@ -469,10 +479,20 @@ class ExcitationPreview(QtWidgets.QWidget):
     def live_update(self,series,meta):
         self.live_plot.clear()
         origin=time.monotonic()
+        states=series.get(f"ax{self.axis}.exc.state",[])
+        active=[stamp for stamp,value in states if value in (1,2,3,5)]
+        first=active[0]-.25 if active else None
+        last_active=active[-1]+.5 if active else None
+        end=min(states[-1][0],last_active) if active else None
+        if first is not None and end is not None:
+            self.live_plot.history=max(.1,end-first)
         for key,suffix in (("set","traj.setpos"),("act","enc.actpos")):
             rows=series.get(f"ax{self.axis}.{suffix}",[])
             if not rows: continue
-            last=rows[-1][0]
+            if first is not None:
+                rows=[row for row in rows if first<=row[0]<=end]
+            if not rows: continue
+            last=end if end is not None else rows[-1][0]
             stride=max(1,len(rows)//5000)
             for stamp,value in rows[::stride]:
                 self.live_plot.append(key,origin+stamp-last,value)
@@ -494,6 +514,15 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.kill.setEnabled(False)
         self.mode.setEnabled(True)
         for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(True)
+        # RT streaming may observe completion before the EPICS monitor.
+        # Refresh authoritative readbacks rather than guessing completion.
+        client=EpicsClient()
+        for key in ("Excite-State","Excite-AbortReason","Stat","EnaAct","EnaCmd-RB","ErrId"):
+            try:
+                value=client.get(self.base+"-"+key,as_string=False,use_monitor=False)
+                self.receive_axis_status(key,value)
+            except Exception:
+                self.receive_axis_status(key,None)
         self._mode_changed()
 
     def kill_live(self):
