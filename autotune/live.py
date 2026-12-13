@@ -5,7 +5,7 @@ from threading import Event
 from ecmc_fast_sampler import FastSampler
 from .stream_capture import measurement_response
 
-def run_sine(client, prefix, axis, base, settings, stop, update):
+def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda message: None):
     """Blocking worker entry; caller owns worker and explicit operator controls."""
     required = ("MinPos","MaxPos","MaxVel","MaxAcc","MaxLag","Amp","Freq","Duration","RampTime")
     v = {k: float(settings[k]) for k in required}
@@ -14,10 +14,13 @@ def run_sine(client, prefix, axis, base, settings, stop, update):
     if v["Duration"]*v["Freq"]<3:
         raise ValueError("At least three measurement cycles required")
     pv=lambda suffix: base+"-Excite-"+suffix
+    progress('Checking streaming sampler and excitation PVs…')
     sampler=FastSampler(client,prefix)
     if not sampler.streaming_available():
         raise RuntimeError("Streaming sampler unavailable")
     for k in (*required,"Execute","Stop"):
+        if stop.is_set(): return None
+        progress("Checking write access: "+pv(k))
         if client.optional_write_access(pv(k)) is not True:
             raise RuntimeError("Excitation PV not writable: "+pv(k))
     state=float(client.get(pv("State"),as_string=False,use_monitor=False))
@@ -33,8 +36,12 @@ def run_sine(client, prefix, axis, base, settings, stop, update):
     completed_at=None
     last=None
     deadline=None
+    first_frame=True
     def receive(snapshot,meta):
-        nonlocal started,active,stopped,completed_at,last,deadline
+        nonlocal started,active,stopped,completed_at,last,deadline,first_frame
+        if first_frame:
+            progress(f"RT streaming active at {meta['rate']:g} Hz")
+            first_frame=False
         last=(snapshot,meta)
         update(snapshot,meta)
         if meta["missing"] or meta["dropped"]:
@@ -53,22 +60,31 @@ def run_sine(client, prefix, axis, base, settings, stop, update):
                 if stop.is_set():
                     cancel.set()
                     return
+                progress("Writing "+pv(k))
                 client.put(pv(k),v[k],wait=True)
             if stop.is_set():
                 cancel.set()
                 return
             started=True
             deadline=time.monotonic()+window
+            progress("RT streaming active — requesting excitation")
             client.put(pv("Execute"),1,wait=True)
+            progress("Execute written — waiting for excitation state")
             return
         states=[row[1] for row in snapshot[sources[-1]]]
+        was_active=active
         active=active or any(s in (1,2,3,5) for s in states)
+        if active and not was_active: progress("Excitation active — acquiring synchronized data")
+        if not active and time.monotonic()>deadline-window+3:
+            reason=client.get(pv("AbortReason"),as_string=False,use_monitor=False)
+            raise RuntimeError(f"Execute not accepted: state={states[-1]:g}, abort reason={reason}")
         if active and states[-1] in (4,6):
             if completed_at is None: completed_at=time.monotonic()
             elif time.monotonic()-completed_at>=.5: cancel.set()
         if time.monotonic()>deadline:
             raise TimeoutError("Excitation completion not observed")
     try:
+        progress("Configuring RT streaming sources — waiting for first complete block")
         sampler.stream(sources,divisor=1,publish_rate=20,cancel=cancel,on_update=receive,history_seconds=window)
         if stop.is_set():
             return None
