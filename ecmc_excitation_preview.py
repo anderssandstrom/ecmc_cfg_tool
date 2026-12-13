@@ -6,6 +6,7 @@ import time
 from ecmc_epics import EpicsClient
 from ecmc_pv_subscriptions import shared_subscriptions
 from autotune.live import run_sine
+from autotune.sweep import sweep_plan, run_sweep
 
 Signal = getattr(QtCore, "Signal", None) or QtCore.pyqtSignal
 from ecmc_tuning_qt import Trend
@@ -68,14 +69,22 @@ class ExcitationWorker(QtCore.QThread):
     result = Signal(object)
     failure = Signal(str)
 
-    def __init__(self, prefix, axis, base, settings, parent):
+    def __init__(self, prefix, axis, base, settings, parent, sweep=None):
         super().__init__(parent)
         self.args = prefix, axis, base, settings
+        self.sweep = sweep
         self.stop = Event()
 
     def run(self):
         try:
-            self.result.emit(run_sine(EpicsClient(), *self.args, self.stop, self.live.emit, self.progress.emit))
+            if self.sweep is None:
+                self.result.emit(run_sine(EpicsClient(), *self.args, self.stop, self.live.emit, self.progress.emit))
+            else:
+                prefix,axis,base,_=self.args
+                plan,gap=self.sweep
+                run_sweep(EpicsClient(),prefix,axis,base,plan,gap,self.stop,
+                          self.live.emit,self.result.emit,self.progress.emit)
+                if self.stop.is_set(): self.result.emit(None)
         except Exception as ex:
             self.failure.emit(str(ex))
 
@@ -95,7 +104,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.validator = None
         self.readbacks = {}
         self.leases = []
-        self.notice=QtWidgets.QLabel('Experimental single-sine commissioning. Other waveforms are preview only.')
+        self.notice=QtWidgets.QLabel('Experimental single and stepped sine commissioning. Other waveforms are preview only.')
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet('font-weight: bold;')
         layout.addWidget(self.notice)
@@ -118,7 +127,7 @@ class ExcitationPreview(QtWidgets.QWidget):
                 ("fs","Sample rate [Hz]","1000"),("amplitude","Amplitude [EGU]","0.05"),
                 ("duration","Duration [s]","10"),("frequency","Start frequency / bit rate [Hz]","1"),
                 ("end","End frequency [Hz]","40"),("count","Frequency count","10"),
-                ("settle","Settle cycles","5"),("measure","Measurement cycles","10"),
+                ("settle","Ramp cycles","1"),("measure","Measurement cycles","10"),
                 ("gap","Gap [s]","1"))):
             field=QtWidgets.QLineEdit(default)
             caption=QtWidgets.QLabel(label)
@@ -209,8 +218,11 @@ class ExcitationPreview(QtWidgets.QWidget):
         return settings
 
     def settings_changed(self):
-        if self.mode.currentData()!="sine": return
+        if self.mode.currentData() not in ("sine","stepped"): return
         self.preview()
+        if self.mode.currentData()=="stepped":
+            self.validation.setText("Each sweep point is individually validated on IOC before motion.")
+            return
         try:
             v=self.settings()
             if v["Freq"]<=0 or v["Amp"]<=0 or v["RampTime"]<0:
@@ -300,7 +312,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None))
         self.suggest_amp.setEnabled(bool(self.base and self.worker is None and self.validator is None and self.mode.currentData()=="sine"))
         self.enable.setEnabled(self.can_enable())
-        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
+        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData() in ("sine","stepped") and
                                    self.worker is None and self.validator is None and self.writes_allowed() and
                                    state in (0,4,6)))
 
@@ -428,6 +440,7 @@ class ExcitationPreview(QtWidgets.QWidget):
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
+        self.start.setText("Start stepped sine" if mode=="stepped" else "Start single sine")
         self.update_axis_status()
         self.labels["frequency"].setText("Frequency [Hz]" if mode=="sine" else "Start frequency / bit rate [Hz]")
         self.labels["fs"].setText("Preview sample rate [Hz]" if mode=="sine" else "Sample rate [Hz]")
@@ -485,22 +498,38 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):
-        if self.worker is not None or self.validator is not None or self.mode.currentData()!="sine":
+        if self.worker is not None or self.validator is not None or self.mode.currentData() not in ("sine","stepped"):
             return
         if not self.writes_allowed():
             self.info.setText("Motion writes not permitted for this axis.")
             return
+        sweep=None
         try:
             settings={k:float(v.text()) for k,v in self.limits.items()}
             for name,key in (("Amp","amplitude"),("Freq","frequency"),("Duration","duration")):
                 settings[name]=float(self.fields[key].text())
             if not all(math.isfinite(v) for v in settings.values()):
                 raise ValueError("Finite settings required")
-        except ValueError as ex:
+            if self.mode.currentData()=="stepped":
+                val=lambda key:float(self.fields[key].text())
+                # Require the operator to enter the actual IOC cycle rate.
+                plan=sweep_plan({k:settings[k] for k in self.limits},val("frequency"),val("end"),
+                                int(self.fields["count"].text()),val("amplitude"),
+                                val("settle"),val("measure"),val("gap"),val("fs"))
+                sweep=(plan,val("gap"))
+                msg=(f"Execute {len(plan)} sequential excitations on {self.base}?\n"
+                     f"{plan[0]['Freq']:.5g}–{plan[-1]['Freq']:.5g} Hz; "
+                     f"maximum amplitude {val('amplitude'):g} EGU.\n"
+                     "Each point is validated; Stop cancels the sequence.")
+                if QtWidgets.QMessageBox.question(self,"Start stepped sine",msg,
+                    QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,
+                    QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
+                    return
+        except (ValueError,OverflowError) as ex:
             self.info.setText("Invalid settings: "+str(ex)); return
         self.live_plot.clear()
         self.live_plot.history=settings["Duration"]+1.0
-        self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self)
+        self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self,sweep=sweep)
         self.suggest.setEnabled(False)
         self.suggest_amp.setEnabled(False)
         self.worker.progress.connect(self.info.setText)
