@@ -24,6 +24,16 @@ class StreamCaptureTests(unittest.TestCase):
         self.assertAlmostEqual(np.angle(h),-.3)
         self.assertGreater(min(ru,ry),.99)
 
+    def test_detailed_response(self):
+        r=measurement_response(self.data,self.meta,1,5,detailed=True)
+        self.assertAlmostEqual(r["gain"],.8)
+        self.assertAlmostEqual(r["gain_db"],20*np.log10(.8))
+        self.assertAlmostEqual(r["phase_deg"],np.degrees(-.3))
+        error=self.u[1000:5000]-self.y[1000:5000]
+        self.assertAlmostEqual(r["error_rms"],np.sqrt(np.mean(error**2)))
+        self.assertAlmostEqual(r["error_peak"],np.max(np.abs(error)))
+        self.assertEqual(r["samples"],4000)
+
     def test_missing(self):
         for field in ("missing","dropped"):
             with self.assertRaises(ValueError):
