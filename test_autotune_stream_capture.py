@@ -14,8 +14,8 @@ class StreamCaptureTests(unittest.TestCase):
         self.y = .08*np.sin(2*np.pi*5*self.t-.3)+10
         self.meta = dict(rate=1000, missing=0, dropped=0)
         self.data = {name:list(zip(self.t,v)) for name,v in
-                     (("ax1.exc.state", self.state), ("ax1.exc.pos", self.u),
-                      ("ax1.actpos", self.y))}
+                     (("ax1.exc.state", self.state), ("ax1.traj.setpos", self.u),
+                      ("ax1.enc.actpos", self.y))}
 
     def test_response(self):
         f,h,ru,ry = measurement_response(self.data,self.meta,1,5)
