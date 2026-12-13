@@ -1,7 +1,10 @@
 """Sequential, individually validated single-sine measurements."""
 import math
 from .excitation_suggestion import waveform_bounds
-from .live import run_sine
+import time
+from threading import Event
+from ecmc_fast_sampler import FastSampler
+from .stream_capture import measurement_response
 
 
 def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles, gap, rate):
@@ -36,36 +39,131 @@ def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles
 
 
 def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambda msg:None):
+    """Keep one sampler session; only accept contiguous per-point captures."""
+    if not plan or stop.is_set(): return
     pv=lambda key:base+"-Excite-"+key
-    for i,settings in enumerate(plan):
-        if stop.is_set(): return
-        progress(f"Point {i+1}/{len(plan)}: {settings['Freq']:.5g} Hz — validating")
-        if float(client.get(pv("State"),as_string=False,use_monitor=False)) not in (0,4,6):
-            raise RuntimeError("Previous excitation not in terminal state")
-        if float(client.get(base+"-ErrId",as_string=False,use_monitor=False))!=0:
-            raise RuntimeError("Axis error before sweep point")
-        pos=float(client.get(base+"-PosAct",as_string=False,use_monitor=False))
-        room=min(pos-settings["MinPos"],settings["MaxPos"]-pos)-settings["MaxLag"]
-        if not math.isfinite(room) or room<=0:
-            raise RuntimeError("Insufficient position room")
-        settings=dict(settings,Amp=min(settings["Amp"],.1*room))
-        for key in (*settings,"Validate","AbortReason.PROC"):
-            if stop.is_set(): return
-            if client.optional_write_access(pv(key)) is not True:
-                raise RuntimeError("Not writable: "+pv(key))
-        for key,value in settings.items():
-            if stop.is_set(): return
-            client.put(pv(key),value,wait=True)
-        if stop.is_set(): return
-        client.put(pv("Validate"),1,wait=True)
-        client.put(pv("AbortReason.PROC"),1,wait=True)
-        reason=float(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
-        if reason!=0:
-            raise RuntimeError(f"Point {i+1} validation rejected: reason={reason:g}")
-        if stop.is_set(): return
-        measurement=run_sine(client,prefix,axis,base,settings,stop,update,
-                             lambda msg:progress(f"{i+1}/{len(plan)} — {msg}"))
-        if measurement is None or stop.is_set(): return
-        result(measurement)
-        if i+1<len(plan) and stop.wait(gap): return
-    progress("Stepped sine complete")
+    sources=tuple(f"ax{axis}.{s}" for s in
+                  ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error","exc.state"))
+    sampler=FastSampler(client,prefix)
+    if not sampler.streaming_available():
+        raise RuntimeError("Streaming sampler unavailable")
+    window=max(p["Duration"]+2*p["RampTime"]+10 for p in plan)
+    cancel=Event()
+    index=0
+    settings=None
+    boundary=None
+    losses=None
+    ready_at=0.
+    deadline=0.
+    active=False
+    stopping=False
+    completed=False
+    def receive(snapshot,meta):
+        nonlocal index,settings,boundary,losses,ready_at,deadline,active,stopping,completed
+        now=time.monotonic()
+        rows=snapshot[sources[-1]]
+        if not rows: return
+        if window*meta["rate"]>200000:
+            raise ValueError("Experiment exceeds client history capacity")
+        if stop.is_set():
+            if settings is None:
+                cancel.set()
+                return
+            if not stopping:
+                client.put(pv("Stop"),1,wait=True)
+                stopping=True
+        if settings is None:
+            if now<ready_at: return
+            if index>=len(plan):
+                completed=True
+                cancel.set()
+                return
+            p=plan[index]
+            if abs(p["Duration"]*meta["rate"]-round(p["Duration"]*meta["rate"]))>1e-8 or p["Freq"]>meta["rate"]/10:
+                raise ValueError("Sweep settings incompatible with actual IOC sample rate")
+            progress(f"Point {index+1}/{len(plan)}: {p['Freq']:.5g} Hz — validating")
+            state=float(client.get(pv("State"),as_string=False,use_monitor=False))
+            if state not in ((0,4,6) if index==0 else (4,)):
+                raise RuntimeError("Previous excitation not in expected terminal state")
+            if float(client.get(base+"-ErrId",as_string=False,use_monitor=False))!=0:
+                raise RuntimeError("Axis error before sweep point")
+            pos=float(client.get(base+"-PosAct",as_string=False,use_monitor=False))
+            room=min(pos-p["MinPos"],p["MaxPos"]-pos)-p["MaxLag"]
+            if not math.isfinite(room) or room<=0:
+                raise RuntimeError("Insufficient position room")
+            p=dict(p,Amp=min(p["Amp"],.1*room))
+            for key in (*p,"Validate","AbortReason.PROC","Execute","Stop"):
+                if stop.is_set(): cancel.set(); return
+                if client.optional_write_access(pv(key)) is not True:
+                    raise RuntimeError("Not writable: "+pv(key))
+            for key,value in p.items():
+                if stop.is_set(): cancel.set(); return
+                client.put(pv(key),value,wait=True)
+            if stop.is_set(): cancel.set(); return
+            client.put(pv("Validate"),1,wait=True)
+            client.put(pv("AbortReason.PROC"),1,wait=True)
+            reason=float(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
+            if reason!=0:
+                raise RuntimeError(f"Point {index+1} validation rejected: reason={reason:g}")
+            if stop.is_set(): cancel.set(); return
+            # Start on the next complete block, after the synchronous writes.
+            settings=p
+            boundary=None
+            deadline=time.monotonic()+5
+            return
+        if boundary is None:
+            if stop.is_set():
+                settings=None
+                cancel.set()
+                return
+            if rows[-1][1] not in (0,4,6):
+                raise RuntimeError("Unexpected active axis before execute")
+            boundary=rows[-1][0]
+            losses=(meta["missing"],meta["dropped"])
+            active=False
+            deadline=time.monotonic()+settings["Duration"]+10
+            client.put(pv("Execute"),1,wait=True)
+            progress(f"Point {index+1}/{len(plan)} — acquiring")
+            return
+        if (meta["missing"],meta["dropped"])!=losses:
+            raise RuntimeError(f"Point {index+1}: RT stream lost samples (missing {meta['missing']-losses[0]}, dropped {meta['dropped']-losses[1]})")
+        capture={name:[row for row in snapshot[name] if row[0]>boundary] for name in sources}
+        states=[row[1] for row in capture[sources[-1]]]
+        if states:
+            active=active or any(s in (1,2,3,5,7) for s in states)
+            if active and states[-1] in (4,6):
+                if stop.is_set():
+                    settings=None
+                    cancel.set()
+                    return
+                if states[-1]!=4:
+                    raise RuntimeError(f"Point {index+1} aborted")
+                # Discard previous terminal state and idle samples, including
+                # a previous abort; retain the complete ramp/measurement/ramp.
+                first=next(i for i,s in enumerate(states) if s in (1,2,3,5,7))
+                capture={k:v[first:] for k,v in capture.items()}
+                update(capture,meta)
+                measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True)
+                measurement["amplitude"]=settings["Amp"]
+                result(measurement)
+                settings=None
+                index+=1
+                ready_at=now+gap
+                if index==len(plan):
+                    completed=True
+                    cancel.set()
+                    progress("Stepped sine complete")
+                return
+            update(capture,meta)
+            if not active and now>deadline-settings["Duration"]-7:
+                raise RuntimeError("Execute not acknowledged")
+        if now>deadline:
+            raise TimeoutError("Excitation completion not observed")
+    try:
+        sampler.stream(sources,divisor=1,publish_rate=20,cancel=cancel,
+                       on_update=receive,history_seconds=window)
+        if not completed and not stop.is_set():
+            raise RuntimeError("Sweep ended before completion")
+    finally:
+        if settings is not None and boundary is not None:
+            client.put(pv("Stop"),1,wait=True)
