@@ -125,6 +125,10 @@ class ExcitationPreview(QtWidgets.QWidget):
         defaults=QtWidgets.QPushButton("Initialize limits from axis")
         defaults.clicked.connect(self.initialize_limits)
         layout.addWidget(defaults)
+        self.suggest = QtWidgets.QPushButton("Suggest all excitation parameters")
+        self.suggest.setToolTip("Use current axis limits to populate a conservative single sine; no IOC writes or motion")
+        self.suggest.clicked.connect(self.suggest_parameters)
+        layout.addWidget(self.suggest)
         self.live_plot=Trend([("set","Set position","#287bc0"),("act","Actual position","#d06d22")])
         layout.addWidget(self.live_plot,1)
         self.start=QtWidgets.QPushButton("Start single sine")
@@ -194,6 +198,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.validator.result.connect(self.validation.setText)
         self.validator.finished.connect(self.validation_finished)
         self.validate_button.setEnabled(False)
+        self.suggest.setEnabled(False)
         self.start.setEnabled(False)
         self.enable.setEnabled(False)
         self.mode.setEnabled(False)
@@ -257,6 +262,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             "  |  Excitation: "+phase+
             "  |  Abort reason: "+REASONS.get(d.get("Excite-AbortReason"),str(d.get("Excite-AbortReason","unknown"))))
         self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData()=="sine" and state in (0,4,6)))
+        self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None and state in (0,4,6)))
         self.enable.setEnabled(self.can_enable())
         self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
                                    self.worker is None and self.validator is None and self.writes_allowed() and
@@ -286,7 +292,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         except Exception as ex:
             self.info.setText("Enable failed: "+str(ex))
 
-    def initialize_limits(self):
+    def initialize_limits(self, overwrite=False):
         if self.worker is not None or self.validator is not None or not self.base:
             return
         client=EpicsClient()
@@ -325,9 +331,41 @@ class ExcitationPreview(QtWidgets.QWidget):
         except Exception:
             pass
         for key,value in values.items():
-            if not self.limits[key].text().strip(): self.limits[key].setText(format(value,".10g"))
+            if overwrite or not self.limits[key].text().strip(): self.limits[key].setText(format(value,".10g"))
         missing=[key for key,field in self.limits.items() if not field.text().strip()]
         self.info.setText("Initialized from axis; review limits before Start." if not missing else "Enter missing limits: "+", ".join(missing))
+
+    def suggest_parameters(self):
+        if self.worker is not None or self.validator is not None or not self.base:
+            return
+        # Do not reuse stale user-entered limits if an axis read fails.
+        previous={key:field.text() for key,field in self.limits.items()}
+        try:
+            for field in self.limits.values(): field.clear()
+            self.limits["RampTime"].setText("0")
+            self.initialize_limits(overwrite=True)
+            limits={key:float(field.text()) for key,field in self.limits.items()}
+            pos=float(EpicsClient().get(self.base+"-PosAct",as_string=False,use_monitor=False))
+            config=self.read_config() if self.read_config else {}
+            if config.get("lo_enabled")!=1 or config.get("hi_enabled")!=1:
+                raise ValueError("Both native software limits must be enabled")
+            room=min(pos-limits["MinPos"],limits["MaxPos"]-pos)
+            if not all(math.isfinite(v) for v in (*limits.values(),pos,room)) or min(room,limits["MaxVel"],limits["MaxAcc"],limits["MaxLag"])<=0:
+                raise ValueError("Valid axis limits and position required")
+            # Keep the configured following-error allowance; reserve room for it.
+            room-=limits["MaxLag"]
+            if room<=0:
+                raise ValueError("Position window is smaller than following-error allowance")
+            from autotune.excitation_suggestion import suggest_sine
+            values=suggest_sine(room,limits["MaxVel"],limits["MaxAcc"])
+            self.mode.setCurrentIndex(self.mode.findData("sine"))
+            for key,value in values.items():
+                self.fields[key].setText(format(value,".10g"))
+            self.settings_changed()
+            self.info.setText("Suggested from axis settings. No motion or IOC writes. Validate on IOC before Start.")
+        except Exception as ex:
+            for key,value in previous.items(): self.limits[key].setText(value)
+            self.info.setText("Cannot suggest parameters: "+str(ex))
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
