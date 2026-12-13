@@ -127,7 +127,8 @@ class ExcitationPreview(QtWidgets.QWidget):
                 def cb(value=None,severity=None,_key=key,**kwargs):
                     self.axis_sample.emit(_key,None if severity==3 else value)
                 try:
-                    self.leases.append(shared_subscriptions.acquire(self.base+"-"+key,callback=cb))
+                    self.leases.append(shared_subscriptions.acquire(self.base+"-"+key,callback=cb,
+                        connection_callback=lambda conn=False,_key=key,**kw: self.axis_sample.emit(_key,None) if not conn else None))
                 except Exception:
                     pass
 
@@ -158,7 +159,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             return yes if value==1 else no if value==0 else "unknown"
         err=d.get("ErrId")
         state=d.get("Excite-State")
-        phase={0:"Idle",1:"Ramp up",2:"Measurement",3:"Ramp down",4:"Complete",5:"Stopping",6:"Aborted"}.get(state,"Unavailable")
+        phase={0:"Idle",1:"Ramp up",2:"Measurement",3:"Ramp down",4:"Complete",5:"Stopping",6:"Aborted",7:"Preparing drive"}.get(state,"Unavailable")
         self.axis_status.setText(
             "Drive: "+flag(d.get("EnaAct"),"enabled","disabled")+
             "  |  Request: "+flag(d.get("EnaCmd-RB"),"ON","OFF")+
@@ -169,8 +170,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.enable.setEnabled(self.can_enable())
         self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
                                    self.worker is None and self.writes_allowed() and
-                                   d.get("EnaAct")==1 and d.get("EnaCmd-RB")==1 and
-                                   err==0 and bit(3)==0 and state in (0,4,6)))
+                                   state in (0,4,6)))
 
     def can_enable(self):
         d=self.readbacks
@@ -242,6 +242,8 @@ class ExcitationPreview(QtWidgets.QWidget):
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
         self.update_axis_status()
+        self.labels["frequency"].setText("Frequency [Hz]" if mode=="sine" else "Start frequency / bit rate [Hz]")
+        self.labels["fs"].setText("Preview sample rate [Hz]" if mode=="sine" else "Sample rate [Hz]")
         shown={"fs","amplitude"}
         if mode!="stepped": shown.add("duration")
         if mode!="step": shown.add("frequency")
