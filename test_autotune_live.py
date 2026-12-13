@@ -28,7 +28,7 @@ class LiveTests(unittest.TestCase):
         self.clock=0.
         self.states=[]
         self.loss=False
-        self.result=object()
+        self.result={}
 
     def stream(self, sources, **kw):
         rows={s:[] for s in sources}
@@ -78,6 +78,7 @@ class LiveTests(unittest.TestCase):
     def test_ioc_preparation_then_success(self):
         self.states=[0,7,7,7,7,1,2,2,3,4,4]
         self.assertIs(self.run_case(),self.result)
+        self.assertEqual(self.result['amplitude'],SETTINGS['Amp'])
         self.assertEqual(self.commands(),["Execute"])
 
     def test_preparation_abort(self):
