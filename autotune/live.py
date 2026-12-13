@@ -11,6 +11,15 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
     v = {k: float(settings[k]) for k in required}
     if not all(math.isfinite(x) for x in v.values()) or v["MinPos"] >= v["MaxPos"] or any(v[k]<=0 for k in required[2:-1]) or v["RampTime"]<0:
         raise ValueError("Invalid excitation limits or waveform")
+    omega=2*math.pi*v["Freq"]
+    peak_velocity=v["Amp"]*omega
+    peak_acceleration=peak_velocity*omega
+    if peak_velocity>v["MaxVel"]:
+        raise ValueError(f"Required sine velocity {peak_velocity:.4g} exceeds MaxVel {v['MaxVel']:g}")
+    if peak_acceleration>v["MaxAcc"]:
+        raise ValueError(f"Required sine acceleration {peak_acceleration:.4g} exceeds MaxAcc {v['MaxAcc']:g}")
+    if 2*v["Amp"]>=v["MaxPos"]-v["MinPos"]:
+        raise ValueError("Sine amplitude leaves no room within position bounds")
     if v["Duration"]*v["Freq"]<3:
         raise ValueError("At least three measurement cycles required")
     pv=lambda suffix: base+"-Excite-"+suffix
@@ -37,8 +46,10 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
     last=None
     deadline=None
     first_frame=True
+    sample_boundary=None
+    acknowledged=False
     def receive(snapshot,meta):
-        nonlocal started,active,stopped,completed_at,last,deadline,first_frame
+        nonlocal started,active,stopped,completed_at,last,deadline,first_frame,sample_boundary,acknowledged
         if first_frame:
             progress(f"RT streaming active at {meta['rate']:g} Hz")
             first_frame=False
@@ -65,18 +76,24 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
             if stop.is_set():
                 cancel.set()
                 return
+            sample_boundary=snapshot[sources[-1]][-1][0]
             started=True
             deadline=time.monotonic()+window
             progress("RT streaming active — requesting excitation")
             client.put(pv("Execute"),1,wait=True)
             progress("Execute written — waiting for excitation state")
             return
-        states=[row[1] for row in snapshot[sources[-1]]]
+        states=[row[1] for row in snapshot[sources[-1]] if row[0]>sample_boundary]
+        if not states: return
+        if any(s in (1,2,3,5,7) for s in states): acknowledged=True
+        if states[-1]==6 and acknowledged and not active:
+            reason=client.get(pv("AbortReason"),as_string=False,use_monitor=False)
+            raise RuntimeError(f"Excitation preparation aborted: reason={reason}")
         was_active=active
         active=active or any(s in (1,2,3,5) for s in states)
         if active and not was_active: progress("Excitation active — acquiring synchronized data")
-        if states[-1]==7: progress("Waiting for automatic drive enable…")
-        if not active and states[-1]!=7 and time.monotonic()>deadline-window+3:
+        if states[-1]==7 and not was_active: progress("Waiting for IOC preparation…")
+        if not acknowledged and time.monotonic()>deadline-window+3:
             reason=client.get(pv("AbortReason"),as_string=False,use_monitor=False)
             raise RuntimeError(f"Execute not accepted: state={states[-1]:g}, abort reason={reason}")
         if active and states[-1] in (4,6):
