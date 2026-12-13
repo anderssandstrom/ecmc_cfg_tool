@@ -33,6 +33,9 @@ class AxisTuningContext:
     def read_auto_enable(self):
         return self.read("GetAxisAutoEnableTimeout") if self.read("GetAxisEnableAutoEnable") == 1 else 0.
 
+    def read_lag(self):
+        return self.read("GetAxisMonPosLagTol")
+
     def read_jerk(self):
         return self.read("GetAxisJerk")
 
@@ -45,6 +48,7 @@ class AxisTuningContext:
             raise RuntimeError("Jerk readback mismatch")
 
     def kwargs(self):
-        return dict(read_config=self.read_config, read_auto_enable=self.read_auto_enable,
+        return dict(read_config=self.read_config, read_lag=self.read_lag,
+                    read_auto_enable=self.read_auto_enable,
                     read_jerk=self.read_jerk, write_jerk=self.write_jerk,
                     writes_allowed=self.writable)
