@@ -215,11 +215,8 @@ class ExcitationPreview(QtWidgets.QWidget):
             v=self.settings()
             if v["Freq"]<=0 or v["Amp"]<=0 or v["RampTime"]<0:
                 raise ValueError("Positive amplitude and frequency required")
-            omega=2*math.pi*v["Freq"]
-            ramp=v["RampTime"] or 1/v["Freq"]
-            d=1.875/ramp
-            vel=v["Amp"]*(omega+d)
-            acc=v["Amp"]*(omega*omega+2*d*omega+6/ramp**2)
+            from autotune.excitation_suggestion import waveform_bounds
+            vel,acc=waveform_bounds(v["Freq"],v["Amp"],v["RampTime"])
             msg=f"Required / allowed: velocity {vel:.4g} / {v['MaxVel']:.4g} EGU/s | acceleration {acc:.4g} / {v['MaxAcc']:.4g} EGU/s²"
             if vel>v["MaxVel"] or acc>v["MaxAcc"]: msg+=" — exceeds entered limits"
             self.validation.setText(msg+"; validate on IOC for full checks.")
