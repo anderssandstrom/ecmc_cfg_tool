@@ -12,6 +12,7 @@ from ecmc_tuning_qt import Trend
 
 
 class ExcitationWorker(QtCore.QThread):
+    progress = Signal(str)
     live = Signal(object, object)
     result = Signal(object)
     failure = Signal(str)
@@ -23,7 +24,7 @@ class ExcitationWorker(QtCore.QThread):
 
     def run(self):
         try:
-            self.result.emit(run_sine(EpicsClient(), *self.args, self.stop, self.live.emit))
+            self.result.emit(run_sine(EpicsClient(), *self.args, self.stop, self.live.emit, self.progress.emit))
         except Exception as ex:
             self.failure.emit(str(ex))
 
@@ -301,6 +302,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.live_plot.clear()
         self.live_plot.history=settings["Duration"]+2*(settings["RampTime"] or 1/max(settings["Freq"],1e-9))+10
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self)
+        self.worker.progress.connect(self.info.setText)
         self.worker.live.connect(self.live_update)
         self.worker.result.connect(self.live_result)
         self.worker.failure.connect(lambda msg:self.info.setText("Excitation failed: "+msg))
