@@ -338,12 +338,15 @@ class ExcitationPreview(QtWidgets.QWidget):
     def suggest_parameters(self):
         if self.worker is not None or self.validator is not None or not self.base:
             return
-        # Do not reuse stale user-entered limits if an axis read fails.
+        # Preserve explicitly entered limits when optional axis readbacks
+        # are unavailable; never invent missing protection values.
         previous={key:field.text() for key,field in self.limits.items()}
         try:
-            for field in self.limits.values(): field.clear()
             self.limits["RampTime"].setText("0")
             self.initialize_limits(overwrite=True)
+            for key,field in self.limits.items():
+                if not field.text().strip():
+                    raise ValueError("Missing "+key+"; enter this limit manually")
             limits={key:float(field.text()) for key,field in self.limits.items()}
             pos=float(EpicsClient().get(self.base+"-PosAct",as_string=False,use_monitor=False))
             config=self.read_config() if self.read_config else {}
@@ -362,7 +365,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             for key,value in values.items():
                 self.fields[key].setText(format(value,".10g"))
             self.settings_changed()
-            self.info.setText("Suggested from axis settings. No motion or IOC writes. Validate on IOC before Start.")
+            self.info.setText("Suggested from axis and entered limits. No motion or IOC writes. Validate on IOC before Start.")
         except Exception as ex:
             for key,value in previous.items(): self.limits[key].setText(value)
             self.info.setText("Cannot suggest parameters: "+str(ex))
