@@ -48,8 +48,7 @@ class AxisTrendInteractionTests(unittest.TestCase):
                     self.assertEqual(float(panel.tweak_value.text()), 0.1)
                     def rect(w):
                         return QtCore.QRect(w.mapTo(panel, QtCore.QPoint()), w.size())
-                    # Move controls and tweak controls occupy distinct rows.
-                    # All controls must be aligned within their row and nonoverlapping.
+                    # All command controls share one row without overlap.
                     tweak = rect(panel.tweak_value)
                     move = rect(panel.move_button)
                     second = list(panel._tweak_buttons) + [
@@ -59,7 +58,7 @@ class AxisTrendInteractionTests(unittest.TestCase):
                         self.assertLess(abs(rect(widget).center().y() - tweak.center().y()), 12)
                     for widget in first:
                         self.assertLess(abs(rect(widget).center().y() - move.center().y()), 12)
-                    self.assertLess(move.bottom(), tweak.top())
+                    self.assertLess(abs(move.center().y()-tweak.center().y()),12)
                     controls = first + [panel.move_button, panel.tweak_value] + second
                     for i, widget in enumerate(controls):
                         for other in controls[i+1:]:
