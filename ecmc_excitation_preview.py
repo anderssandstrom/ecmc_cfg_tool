@@ -11,6 +11,36 @@ Signal = getattr(QtCore, "Signal", None) or QtCore.pyqtSignal
 from ecmc_tuning_qt import Trend
 
 
+REASONS = {0:"Valid",1:"Stopped by operator",2:"Position limit",3:"Invalid feedback",
+    4:"Following error",5:"Stopping clearance",6:"Rejected or aborted",10:"Invalid protection settings",
+    11:"Position outside bounds",12:"Motion limits exceeded",13:"Drive unavailable",
+    14:"Axis busy, blocked or not ready",15:"Encoder feedback not ready",16:"Unsupported drive mode",
+    17:"Not at target",18:"Following error too large",19:"Active interlock",
+    20:"Unsupported trajectory",21:"Insufficient stopping clearance",22:"Axis not homed",
+    23:"Both software limits must be enabled",24:"Waveform rejected (check ramps, limits and cycle count)"}
+
+class ValidationWorker(QtCore.QThread):
+    result = Signal(str)
+    def __init__(self, base, settings, parent):
+        super().__init__(parent)
+        self.base, self.settings = base, settings
+    def run(self):
+        try:
+            client=EpicsClient()
+            pv=lambda suffix:self.base+"-Excite-"+suffix
+            if client.optional_write_access(pv("Validate")) is not True:
+                raise RuntimeError("IOC validation command unavailable")
+            for key,value in self.settings.items():
+                if client.optional_write_access(pv(key)) is not True:
+                    raise RuntimeError("Not writable: "+pv(key))
+                client.put(pv(key),value,wait=True)
+            client.put(pv("Validate"),1,wait=True)
+            client.put(pv("AbortReason")+".PROC",1,wait=True)
+            reason=int(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
+            self.result.emit(REASONS.get(reason,f"Reason {reason}"))
+        except Exception as ex:
+            self.result.emit("Validation failed: "+str(ex))
+
 class ExcitationWorker(QtCore.QThread):
     progress = Signal(str)
     live = Signal(object, object)
@@ -38,6 +68,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.prefix, self.axis, self.base = prefix, axis, base
         self.writes_allowed = writes_allowed or (lambda: False)
         self.worker = None
+        self.validator = None
         self.readbacks = {}
         self.leases = []
         self.notice=QtWidgets.QLabel('Experimental single-sine commissioning. Other waveforms are preview only.')
@@ -85,6 +116,12 @@ class ExcitationPreview(QtWidgets.QWidget):
             limits.addWidget(QtWidgets.QLabel(label),i//3*2,i%3)
             limits.addWidget(edit,i//3*2+1,i%3)
         layout.addLayout(limits)
+        self.validation=QtWidgets.QLabel("Edit settings to review waveform limits.")
+        self.validation.setWordWrap(True)
+        layout.addWidget(self.validation)
+        self.validate_button=QtWidgets.QPushButton("Validate on IOC (no motion)")
+        self.validate_button.clicked.connect(self.validate_on_ioc)
+        layout.addWidget(self.validate_button)
         defaults=QtWidgets.QPushButton("Initialize limits from axis")
         defaults.clicked.connect(self.initialize_limits)
         layout.addWidget(defaults)
@@ -117,8 +154,60 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.mode.setCurrentIndex(self.mode.findData("sine"))
         self._mode_changed()
+        for field in (*self.fields.values(),*self.limits.values()):
+            field.editingFinished.connect(self.settings_changed)
         if self.prefix and self.base:
             QtCore.QTimer.singleShot(0,self.initialize_limits)
+
+    def settings(self):
+        settings={k:float(v.text()) for k,v in self.limits.items()}
+        for name,key in (("Amp","amplitude"),("Freq","frequency"),("Duration","duration")):
+            settings[name]=float(self.fields[key].text())
+        if not all(math.isfinite(v) for v in settings.values()):
+            raise ValueError("Finite settings required")
+        return settings
+
+    def settings_changed(self):
+        if self.mode.currentData()!="sine": return
+        self.preview()
+        try:
+            v=self.settings()
+            if v["Freq"]<=0 or v["Amp"]<=0 or v["RampTime"]<0:
+                raise ValueError("Positive amplitude and frequency required")
+            omega=2*math.pi*v["Freq"]
+            ramp=v["RampTime"] or 1/v["Freq"]
+            d=1.875/ramp
+            vel=v["Amp"]*(omega+d)
+            acc=v["Amp"]*(omega*omega+2*d*omega+6/ramp**2)
+            msg=f"Conservative ramp bounds: velocity {vel:.4g} EGU/s, acceleration {acc:.4g} EGU/s²"
+            if vel>v["MaxVel"] or acc>v["MaxAcc"]: msg+=" — exceeds entered limits"
+            self.validation.setText(msg+"; validate on IOC for full checks.")
+        except Exception as ex:
+            self.validation.setText("Settings incomplete: "+str(ex))
+
+    def validate_on_ioc(self):
+        if self.worker is not None or self.validator is not None or not self.writes_allowed(): return
+        try: settings=self.settings()
+        except ValueError as ex:
+            self.validation.setText(str(ex)); return
+        self.validator=ValidationWorker(self.base,settings,self)
+        self.validator.result.connect(self.validation.setText)
+        self.validator.finished.connect(self.validation_finished)
+        self.validate_button.setEnabled(False)
+        self.start.setEnabled(False)
+        self.enable.setEnabled(False)
+        self.mode.setEnabled(False)
+        for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(False)
+        self.validation.setText("Validating on IOC — no motion requested…")
+        self.validator.start()
+
+    def validation_finished(self):
+        worker=self.validator
+        self.validator=None
+        worker.deleteLater()
+        self.mode.setEnabled(True)
+        for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(True)
+        self.update_axis_status()
 
     def showEvent(self,event):
         super().showEvent(event)
@@ -166,10 +255,11 @@ class ExcitationPreview(QtWidgets.QWidget):
             "  |  Busy: "+flag(bit(3),"yes","no")+
             "  |  Error: "+("unknown" if err is None else f"0x{err:x}")+
             "  |  Excitation: "+phase+
-            "  |  Abort reason: "+str(d.get("Excite-AbortReason","unknown")))
+            "  |  Abort reason: "+REASONS.get(d.get("Excite-AbortReason"),str(d.get("Excite-AbortReason","unknown"))))
+        self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData()=="sine" and state in (0,4,6)))
         self.enable.setEnabled(self.can_enable())
         self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
-                                   self.worker is None and self.writes_allowed() and
+                                   self.worker is None and self.validator is None and self.writes_allowed() and
                                    state in (0,4,6)))
 
     def can_enable(self):
@@ -197,7 +287,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Enable failed: "+str(ex))
 
     def initialize_limits(self):
-        if self.worker is not None or not self.base:
+        if self.worker is not None or self.validator is not None or not self.base:
             return
         client=EpicsClient()
         def read(suffix):
@@ -288,7 +378,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):
-        if self.worker is not None or self.mode.currentData()!="sine":
+        if self.worker is not None or self.validator is not None or self.mode.currentData()!="sine":
             return
         if not self.writes_allowed():
             self.info.setText("Motion writes not permitted for this axis.")
@@ -310,6 +400,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.worker.failure.connect(lambda msg:self.info.setText("Excitation failed: "+msg))
         self.worker.finished.connect(self.live_finished)
         self.start.setEnabled(False)
+        self.validate_button.setEnabled(False)
         self.enable.setEnabled(False)
         self.stop.setEnabled(True)
         self.kill.setEnabled(True)
