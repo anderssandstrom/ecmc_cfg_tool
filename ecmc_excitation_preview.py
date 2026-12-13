@@ -273,7 +273,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             "  |  Excitation: "+phase+
             "  |  Abort reason: "+REASONS.get(d.get("Excite-AbortReason"),str(d.get("Excite-AbortReason","unknown"))))
         self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData()=="sine" and state in (0,4,6)))
-        self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None and state in (0,4,6)))
+        self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None))
         self.enable.setEnabled(self.can_enable())
         self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
                                    self.worker is None and self.validator is None and self.writes_allowed() and
@@ -456,6 +456,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.live_plot.clear()
         self.live_plot.history=settings["Duration"]+1.0
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self)
+        self.suggest.setEnabled(False)
         self.worker.progress.connect(self.info.setText)
         self.worker.live.connect(self.live_update)
         self.worker.result.connect(self.live_result)
