@@ -2,7 +2,7 @@
 import numpy as np
 from .identification import frequency_response
 
-def measurement_response(snapshot, metadata, axis, frequency):
+def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False):
     """Return the single-sine response from a completed, contiguous capture."""
     if metadata.get("missing", 1) or metadata.get("dropped", 1):
         raise ValueError("Incomplete RT stream")
@@ -34,4 +34,14 @@ def measurement_response(snapshot, metadata, axis, frequency):
                                 [(phase[0], phase[-1]+1, frequency)])
     if not result:
         raise ValueError("Insufficient measurement cycles or fit quality")
-    return result[0]
+    if not detailed:
+        return result[0]
+    f, h, ru, ry = result[0]
+    error = arrays[1][phase, 1] - arrays[2][phase, 1]
+    return dict(frequency=float(f), gain=float(abs(h)),
+                gain_db=float(20*np.log10(abs(h))), phase_deg=float(np.angle(h, deg=True)),
+                r2_set=float(ru), r2_actual=float(ry),
+                error_rms=float(np.sqrt(np.mean(error**2))),
+                error_peak=float(np.max(np.abs(error))),
+                samples=int(len(phase)), sample_rate=rate,
+                cycles=float(len(phase)*f/rate))
