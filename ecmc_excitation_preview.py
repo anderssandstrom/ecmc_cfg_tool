@@ -4,6 +4,7 @@ from threading import Event
 import math
 import time
 from ecmc_epics import EpicsClient
+from ecmc_pv_subscriptions import shared_subscriptions
 from autotune.live import run_sine
 
 Signal = getattr(QtCore, "Signal", None) or QtCore.pyqtSignal
@@ -28,6 +29,7 @@ class ExcitationWorker(QtCore.QThread):
 
 
 class ExcitationPreview(QtWidgets.QWidget):
+    axis_sample = Signal(str, object)
     def __init__(self,parent=None, prefix="", axis=1, base="", writes_allowed=None, read_config=None, read_lag=None):
         super().__init__(parent)
         self.read_config, self.read_lag = read_config, read_lag
@@ -35,6 +37,8 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.prefix, self.axis, self.base = prefix, axis, base
         self.writes_allowed = writes_allowed or (lambda: False)
         self.worker = None
+        self.readbacks = {}
+        self.leases = []
         self.notice=QtWidgets.QLabel('Experimental single-sine commissioning. Other waveforms are preview only.')
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet('font-weight: bold;')
@@ -93,17 +97,103 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.kill.clicked.connect(self.kill_live)
         self.stop.setEnabled(False)
         buttons=QtWidgets.QHBoxLayout()
+        self.enable = QtWidgets.QPushButton("Enable drive")
+        self.enable.setEnabled(False)
+        self.enable.clicked.connect(self.enable_drive)
+        buttons.addWidget(self.enable)
         buttons.addWidget(self.start)
         buttons.addWidget(self.stop)
         buttons.addWidget(self.kill)
+        self.axis_status=QtWidgets.QLabel("Axis status unavailable")
+        self.axis_status.setWordWrap(True)
+        layout.addWidget(self.axis_status)
         layout.addLayout(buttons)
         layout.addWidget(self.info)
+        self.axis_sample.connect(self.receive_axis_status)
+        self.destroyed.connect(lambda *_: self.release_status())
         self.start.clicked.connect(self.start_live)
         self.stop.clicked.connect(self.stop_live)
         self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.mode.setCurrentIndex(self.mode.findData("sine"))
         self._mode_changed()
         if self.prefix and self.base:
             QtCore.QTimer.singleShot(0,self.initialize_limits)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.base and not self.leases:
+            for key in ("EnaAct","EnaCmd-RB","ErrId","Stat","Excite-State","Excite-AbortReason"):
+                def cb(value=None,severity=None,_key=key,**kwargs):
+                    self.axis_sample.emit(_key,None if severity==3 else value)
+                try:
+                    self.leases.append(shared_subscriptions.acquire(self.base+"-"+key,callback=cb))
+                except Exception:
+                    pass
+
+    def hideEvent(self,event):
+        self.release_status()
+        super().hideEvent(event)
+
+    def release_status(self):
+        for lease in self.leases:
+            lease.close()
+        self.leases.clear()
+        self.readbacks.clear()
+
+    def receive_axis_status(self,key,value):
+        try:
+            value=float(value)
+            self.readbacks[key]=int(value) if math.isfinite(value) else None
+        except (TypeError,ValueError,OverflowError):
+            self.readbacks[key]=None
+        self.update_axis_status()
+
+    def update_axis_status(self):
+        d=self.readbacks
+        stat=d.get("Stat")
+        def bit(n):
+            return None if stat is None else (stat>>n)&1
+        def flag(value,yes,no):
+            return yes if value==1 else no if value==0 else "unknown"
+        err=d.get("ErrId")
+        state=d.get("Excite-State")
+        phase={0:"Idle",1:"Ramp up",2:"Measurement",3:"Ramp down",4:"Complete",5:"Stopping",6:"Aborted"}.get(state,"Unavailable")
+        self.axis_status.setText(
+            "Drive: "+flag(d.get("EnaAct"),"enabled","disabled")+
+            "  |  Request: "+flag(d.get("EnaCmd-RB"),"ON","OFF")+
+            "  |  Busy: "+flag(bit(3),"yes","no")+
+            "  |  Error: "+("unknown" if err is None else f"0x{err:x}")+
+            "  |  Excitation: "+phase+
+            "  |  Abort reason: "+str(d.get("Excite-AbortReason","unknown")))
+        self.enable.setEnabled(self.can_enable())
+        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
+                                   self.worker is None and self.writes_allowed() and
+                                   d.get("EnaAct")==1 and d.get("EnaCmd-RB")==1 and
+                                   err==0 and bit(3)==0 and state in (0,4,6)))
+
+    def can_enable(self):
+        d=self.readbacks
+        stat=d.get("Stat")
+        return bool(self.base and self.worker is None and self.writes_allowed() and
+                    d.get("ErrId")==0 and d.get("EnaAct")==0 and
+                    d.get("EnaCmd-RB")==0 and stat is not None and
+                    not stat & ((1<<3)|(1<<5)|(1<<23)) and stat & (1<<10))
+
+    def enable_drive(self):
+        if not self.can_enable():
+            return
+        if QtWidgets.QMessageBox.question(self,"Enable drive",f"Enable {self.base}?",
+                QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
+            return
+        if not self.can_enable():
+            self.info.setText("Enable cancelled — axis status changed")
+            return
+        try:
+            EpicsClient().put(self.base+"-EnaCmd",1,wait=True)
+            self.info.setText("Enable requested — waiting for drive readback")
+        except Exception as ex:
+            self.info.setText("Enable failed: "+str(ex))
 
     def initialize_limits(self):
         if self.worker is not None or not self.base:
@@ -150,7 +240,7 @@ class ExcitationPreview(QtWidgets.QWidget):
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
-        self.start.setEnabled(bool(self.base and self.prefix and mode=="sine" and self.worker is None))
+        self.update_axis_status()
         shown={"fs","amplitude"}
         if mode!="stepped": shown.add("duration")
         if mode!="step": shown.add("frequency")
@@ -216,6 +306,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.worker.failure.connect(lambda msg:self.info.setText("Excitation failed: "+msg))
         self.worker.finished.connect(self.live_finished)
         self.start.setEnabled(False)
+        self.enable.setEnabled(False)
         self.stop.setEnabled(True)
         self.kill.setEnabled(True)
         self.mode.setEnabled(False)
