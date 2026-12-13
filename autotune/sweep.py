@@ -38,7 +38,7 @@ def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles
     return plan
 
 
-def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambda msg:None):
+def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambda msg:None, diagnostic=lambda row:None):
     """Keep one sampler session; only accept contiguous per-point captures."""
     if not plan or stop.is_set(): return
     pv=lambda key:base+"-Excite-"+key
@@ -58,6 +58,14 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
     active=False
     stopping=False
     completed=False
+    stage="Starting sampler"
+    def report(state, **extra):
+        nonlocal stage
+        stage=state
+        if index<len(plan):
+            p=settings if settings is not None else plan[index]
+            diagnostic(dict(index=index, frequency=p["Freq"], amplitude=p["Amp"],
+                            status=state, **extra))
     def receive(snapshot,meta):
         nonlocal index,settings,boundary,losses,ready_at,deadline,active,stopping,completed
         now=time.monotonic()
@@ -81,6 +89,7 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
             p=plan[index]
             if abs(p["Duration"]*meta["rate"]-round(p["Duration"]*meta["rate"]))>1e-8 or p["Freq"]>meta["rate"]/10:
                 raise ValueError("Sweep settings incompatible with actual IOC sample rate")
+            report("Validating", rate=meta["rate"])
             progress(f"Point {index+1}/{len(plan)}: {p['Freq']:.5g} Hz — validating")
             state=float(client.get(pv("State"),as_string=False,use_monitor=False))
             if state not in ((0,4,6) if index==0 else (4,)):
@@ -108,6 +117,7 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
             if stop.is_set(): cancel.set(); return
             # Start on the next complete block, after the synchronous writes.
             settings=p
+            report("Validated", rate=meta["rate"])
             boundary=None
             deadline=time.monotonic()+5
             return
@@ -123,9 +133,11 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
             active=False
             deadline=time.monotonic()+settings["Duration"]+10
             client.put(pv("Execute"),1,wait=True)
-            progress(f"Point {index+1}/{len(plan)} — acquiring")
+            report("Acquiring", rate=meta["rate"], missing=0, dropped=0)
+            progress(f"Point {index+1}/{len(plan)}: {settings['Freq']:.5g} Hz — acquiring")
             return
         if (meta["missing"],meta["dropped"])!=losses:
+            report("Stream loss", rate=meta["rate"], missing=meta["missing"]-losses[0], dropped=meta["dropped"]-losses[1])
             raise RuntimeError(f"Point {index+1}: RT stream lost samples (missing {meta['missing']-losses[0]}, dropped {meta['dropped']-losses[1]})")
         capture={name:[row for row in snapshot[name] if row[0]>boundary] for name in sources}
         states=[row[1] for row in capture[sources[-1]]]
@@ -137,15 +149,19 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                     cancel.set()
                     return
                 if states[-1]!=4:
-                    raise RuntimeError(f"Point {index+1} aborted")
+                    reason=client.get(pv("AbortReason"),as_string=False,use_monitor=False)
+                    err=client.get(base+"-ErrId",as_string=False,use_monitor=False)
+                    raise RuntimeError(f"IOC aborted: reason={reason}, axis error={err}")
                 # Discard previous terminal state and idle samples, including
                 # a previous abort; retain the complete ramp/measurement/ramp.
                 first=next(i for i,s in enumerate(states) if s in (1,2,3,5,7))
                 capture={k:v[first:] for k,v in capture.items()}
                 update(capture,meta)
+                report("Analyzing")
                 measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True)
                 measurement["amplitude"]=settings["Amp"]
                 result(measurement)
+                report("Complete", rate=meta["rate"], missing=0, dropped=0)
                 settings=None
                 index+=1
                 ready_at=now+gap
@@ -164,6 +180,13 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                        on_update=receive,history_seconds=window)
         if not completed and not stop.is_set():
             raise RuntimeError("Sweep ended before completion")
+    except Exception as ex:
+        failed_stage=stage
+        report("Failed", detail=f"{failed_stage}: {ex}")
+        f=plan[min(index,len(plan)-1)]["Freq"]
+        raise RuntimeError(f"Point {index+1}/{len(plan)} ({f:.5g} Hz), {failed_stage}: {ex}") from ex
     finally:
+        if stop.is_set() and not completed:
+            report("Stopped")
         if settings is not None and boundary is not None:
             client.put(pv("Stop"),1,wait=True)
