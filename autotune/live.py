@@ -108,7 +108,9 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
             return None
         if not active or completed_at is None or last is None:
             raise RuntimeError("Excitation completion not observed")
-        return measurement_response(*last,axis,v["Freq"])
+        result=measurement_response(*last,axis,v["Freq"],detailed=True)
+        result["amplitude"]=v["Amp"]
+        return result
     finally:
         if started and completed_at is None and not stopped:
             client.put(pv("Stop"),1,wait=True)
