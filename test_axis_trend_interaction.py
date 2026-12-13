@@ -48,13 +48,22 @@ class AxisTrendInteractionTests(unittest.TestCase):
                     self.assertEqual(float(panel.tweak_value.text()), 0.1)
                     def rect(w):
                         return QtCore.QRect(w.mapTo(panel, QtCore.QPoint()), w.size())
-                    # Move, enable and jog share the tweak row; stop/kill remain in the sidebar.
+                    # Move controls and tweak controls occupy distinct rows.
+                    # All controls must be aligned within their row and nonoverlapping.
                     tweak = rect(panel.tweak_value)
-                    buttons = list(panel._tweak_buttons) + [
-                        panel.move_button, panel.enable_button] + list(panel._jog_buttons)
-                    for button in buttons:
-                        self.assertLess(abs(rect(button).center().y() - tweak.center().y()), 12)
-                        self.assertFalse(rect(button).intersects(tweak))
+                    move = rect(panel.move_button)
+                    second = list(panel._tweak_buttons) + [
+                        panel.enable_button] + list(panel._jog_buttons)
+                    first = [panel.move_mode, panel.move_target, panel.move_velocity]
+                    for widget in second:
+                        self.assertLess(abs(rect(widget).center().y() - tweak.center().y()), 12)
+                    for widget in first:
+                        self.assertLess(abs(rect(widget).center().y() - move.center().y()), 12)
+                    self.assertLess(move.bottom(), tweak.top())
+                    controls = first + [panel.move_button, panel.tweak_value] + second
+                    for i, widget in enumerate(controls):
+                        for other in controls[i+1:]:
+                            self.assertFalse(rect(widget).intersects(rect(other)))
                     for button in (panel.stop_button,panel.kill_button):
                         self.assertTrue(button.isVisible())
                         self.assertGreater(rect(button).left(),rect(panel.move_button).right())
