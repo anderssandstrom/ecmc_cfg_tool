@@ -292,6 +292,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 writes_allowed=lambda: not self._tuning.demo and self._tuning.writes_allowed(),
                 read_config=self._tuning.read_config, read_lag=self._tuning.read_lag)
             self._pages.addTab(self._excitation, "Excitation")
+            from ecmc_excitation_analysis import ExcitationAnalysis
+            self._analysis = ExcitationAnalysis(self)
+            self._excitation.analysis_result.connect(self._analysis.add_result)
+            self._pages.addTab(self._analysis, "Analysis")
             self._pages.tabBar().show()
         if expanded:
             self.show_motion()
