@@ -2,19 +2,23 @@
 import math
 
 
-def suggest_sine(room, max_velocity, max_acceleration):
+def suggest_sine(room, max_velocity, max_acceleration, frequency=1.0, ramp=0.0, duration=None):
     if not all(math.isfinite(v) and v > 0 for v in
-               (room, max_velocity, max_acceleration)):
+               (room, max_velocity, max_acceleration, frequency)) or not math.isfinite(ramp) or ramp < 0:
         raise ValueError("Positive finite motion limits required")
-    # One-period quintic ramp, matching the IOC conservative bounds.
-    # Start at 1 Hz with at most 10% of the remaining position window,
-    # and use at most half of the configured derivative limits.
-    omega = 2 * math.pi
-    amplitude = min(0.1 * room, 0.5 * max_velocity / (omega + 1.875),
-                    0.5 * max_acceleration / (omega**2 + 3.75*omega + 6))
+    ramp = ramp or 1/frequency
+    omega = 2*math.pi*frequency
+    d = 1.875/ramp
+    amplitude = min(0.1*room, 0.5*max_velocity/(omega+d),
+                    0.5*max_acceleration/(omega**2+2*d*omega+6/ramp**2))
     if not math.isfinite(amplitude) or amplitude <= 0:
         raise ValueError("No usable excitation amplitude")
-    return dict(amplitude=amplitude, frequency=1.0, duration=10.0)
+    duration = max(10.0, 2*ramp+4/frequency) if duration is None else duration
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Positive duration required")
+    return dict(amplitude=amplitude, frequency=frequency,
+                duration=math.ceil(max(duration,2*ramp+4/frequency)*frequency)/frequency)
+
 
 
 def clearance_summary(values, amplitude):
