@@ -285,7 +285,11 @@ class HardwareTrendWindow(QtWidgets.QDialog):
                 panel.prefix.textChanged.connect(update_motion_shortcut)
                 update_motion_shortcut()
             from ecmc_excitation_preview import ExcitationPreview
-            self._excitation = ExcitationPreview(self)
+            self._excitation = ExcitationPreview(self,
+                prefix=bound_prefix if self._fast_capture is not None else '',
+                axis=panel._source_axis if self._fast_capture is not None else 1,
+                base=self._tuning.base,
+                writes_allowed=lambda: not self._tuning.demo and self._tuning.writes_allowed())
             self._pages.addTab(self._excitation, "Excitation")
             self._pages.tabBar().show()
         if expanded:
@@ -768,6 +772,11 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             (f" | Dropped events: {self._dropped}" if self._dropped else ""))
 
     def closeEvent(self, event):
+        excitation = getattr(self, '_excitation', None)
+        if excitation is not None and excitation.worker is not None:
+            excitation.stop_live()
+            event.ignore()
+            return
         if self._fast_capture is not None and self._fast_capture.worker is not None:
             self._fast_capture._stop()
             event.ignore()
