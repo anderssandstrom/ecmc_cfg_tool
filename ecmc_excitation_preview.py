@@ -128,18 +128,20 @@ class ExcitationPreview(QtWidgets.QWidget):
                 frequency=val("frequency") if mode!="step" else 1.
                 end=val("end") if mode=="chirp" else frequency
                 t,u=waveform(mode,val("fs"),val("amplitude"),val("duration"),frequency,end)
+            self.plot.freeze(False)
             self.plot.clear()
+            origin=time.monotonic()-float(t[-1])
             self.plot.history=max(.001,float(t[-1]))
             # Retain peaks within time buckets for display only; analysis data untouched.
             stride=max(1,int(np.ceil(len(t)/15000)))
             for start in range(0,len(t),stride):
                 block=u[start:start+stride]
                 for i in sorted(set((start+int(np.argmin(block)),start+int(np.argmax(block))))):
-                    self.plot.append("command",float(t[i]),float(u[i]))
+                    self.plot.append("command",origin+float(t[i]),float(u[i]))
             self.plot.freeze(True)
             self.plot.update()
             self.info.setText(f"Offline preview · {len(t)} samples · {len(t)/val('fs'):.3g} s · "
-                              f"range {min(u):.5g} to {max(u):.5g} EGU. Execution backend not connected.")
+                              f"range {min(u):.5g} to {max(u):.5g} EGU. Preview only; no motion sent.")
         except Exception as ex:
             self.info.setText("Preview failed: "+str(ex))
 
