@@ -1,0 +1,80 @@
+"""Single sine commissioning using the existing synchronized streaming sampler."""
+import math
+import time
+from threading import Event
+from ecmc_fast_sampler import FastSampler
+from .stream_capture import measurement_response
+
+def run_sine(client, prefix, axis, base, settings, stop, update):
+    """Blocking worker entry; caller owns worker and explicit operator controls."""
+    required = ("MinPos","MaxPos","MaxVel","MaxAcc","MaxLag","Amp","Freq","Duration","RampTime")
+    v = {k: float(settings[k]) for k in required}
+    if not all(math.isfinite(x) for x in v.values()) or v["MinPos"] >= v["MaxPos"] or any(v[k]<=0 for k in required[2:-1]) or v["RampTime"]<0:
+        raise ValueError("Invalid excitation limits or waveform")
+    if v["Duration"]*v["Freq"]<3:
+        raise ValueError("At least three measurement cycles required")
+    pv=lambda suffix: base+"-Excite-"+suffix
+    sampler=FastSampler(client,prefix)
+    if not sampler.streaming_available():
+        raise RuntimeError("Streaming sampler unavailable")
+    for k in (*required,"Execute","Stop"):
+        if client.optional_write_access(pv(k)) is not True:
+            raise RuntimeError("Excitation PV not writable: "+pv(k))
+    state=float(client.get(pv("State"),as_string=False,use_monitor=False))
+    if state in (1,2,3,5):
+        raise RuntimeError("Excitation already active")
+    sources=tuple(f"ax{axis}.{s}" for s in ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error","exc.state"))
+    ramp=v["RampTime"] or 1/v["Freq"]
+    window=v["Duration"]+2*ramp+10
+    cancel=Event()
+    started=False
+    active=False
+    stopped=False
+    completed_at=None
+    last=None
+    deadline=None
+    def receive(snapshot,meta):
+        nonlocal started,active,stopped,completed_at,last,deadline
+        last=(snapshot,meta)
+        update(snapshot,meta)
+        if meta["missing"] or meta["dropped"]:
+            raise RuntimeError("RT stream lost samples")
+        if window*meta["rate"]>200000:
+            raise ValueError("Experiment exceeds client history capacity")
+        if stop.is_set():
+            if not started:
+                cancel.set()
+                return
+            if not stopped:
+                client.put(pv("Stop"),1,wait=True)
+                stopped=True
+        if not started:
+            for k in required:
+                if stop.is_set():
+                    cancel.set()
+                    return
+                client.put(pv(k),v[k],wait=True)
+            if stop.is_set():
+                cancel.set()
+                return
+            started=True
+            deadline=time.monotonic()+window
+            client.put(pv("Execute"),1,wait=True)
+            return
+        states=[row[1] for row in snapshot[sources[-1]]]
+        active=active or any(s in (1,2,3,5) for s in states)
+        if active and states[-1] in (4,6):
+            if completed_at is None: completed_at=time.monotonic()
+            elif time.monotonic()-completed_at>=.5: cancel.set()
+        if time.monotonic()>deadline:
+            raise TimeoutError("Excitation completion not observed")
+    try:
+        sampler.stream(sources,divisor=1,publish_rate=20,cancel=cancel,on_update=receive,history_seconds=window)
+        if stop.is_set():
+            return None
+        if not active or completed_at is None or last is None:
+            raise RuntimeError("Excitation completion not observed")
+        return measurement_response(*last,axis,v["Freq"])
+    finally:
+        if started and completed_at is None and not stopped:
+            client.put(pv("Stop"),1,wait=True)
