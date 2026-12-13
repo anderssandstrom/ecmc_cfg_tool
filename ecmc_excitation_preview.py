@@ -160,6 +160,10 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.suggest.setToolTip("Use current axis limits to populate a conservative single sine; no IOC writes or motion")
         self.suggest.clicked.connect(self.suggest_parameters)
         actions.addWidget(self.suggest)
+        self.suggest_amp=QtWidgets.QPushButton("Suggest amplitude")
+        self.suggest_amp.setToolTip("Keep selected frequency, ramp, duration and limits; calculate amplitude only")
+        self.suggest_amp.clicked.connect(self.suggest_amplitude)
+        actions.addWidget(self.suggest_amp)
         layout.addLayout(actions)
         self.live_plot=Trend([("set","Set position","#287bc0"),("act","Actual position","#d06d22")])
         layout.addWidget(self.live_plot,1)
@@ -216,7 +220,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             d=1.875/ramp
             vel=v["Amp"]*(omega+d)
             acc=v["Amp"]*(omega*omega+2*d*omega+6/ramp**2)
-            msg=f"Conservative ramp bounds: velocity {vel:.4g} EGU/s, acceleration {acc:.4g} EGU/s²"
+            msg=f"Required / allowed: velocity {vel:.4g} / {v['MaxVel']:.4g} EGU/s | acceleration {acc:.4g} / {v['MaxAcc']:.4g} EGU/s²"
             if vel>v["MaxVel"] or acc>v["MaxAcc"]: msg+=" — exceeds entered limits"
             self.validation.setText(msg+"; validate on IOC for full checks.")
         except Exception as ex:
@@ -232,6 +236,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.validator.finished.connect(self.validation_finished)
         self.validate_button.setEnabled(False)
         self.suggest.setEnabled(False)
+        self.suggest_amp.setEnabled(False)
         self.start.setEnabled(False)
         self.enable.setEnabled(False)
         self.mode.setEnabled(False)
@@ -296,6 +301,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             "  |  Abort reason: "+REASONS.get(d.get("Excite-AbortReason"),str(d.get("Excite-AbortReason","unknown"))))
         self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData()=="sine" and state in (0,4,6)))
         self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None))
+        self.suggest_amp.setEnabled(bool(self.base and self.worker is None and self.validator is None and self.mode.currentData()=="sine"))
         self.enable.setEnabled(self.can_enable())
         self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData()=="sine" and
                                    self.worker is None and self.validator is None and self.writes_allowed() and
@@ -367,6 +373,26 @@ class ExcitationPreview(QtWidgets.QWidget):
             if overwrite or not self.limits[key].text().strip(): self.limits[key].setText(format(value,".10g"))
         missing=[key for key,field in self.limits.items() if not field.text().strip()]
         self.info.setText("Initialized from axis; review limits before Start." if not missing else "Enter missing limits: "+", ".join(missing))
+
+    def suggest_amplitude(self):
+        if self.worker is not None or self.validator is not None or not self.base:
+            return
+        try:
+            from autotune.excitation_suggestion import suggest_sine
+            v=self.settings()
+            pos=float(EpicsClient().get(self.base+"-PosAct",as_string=False,use_monitor=False))
+            config=self.read_config() if self.read_config else {}
+            if config.get("lo_enabled")!=1 or config.get("hi_enabled")!=1:
+                raise ValueError("Both native software limits must be enabled")
+            room=min(pos-max(v["MinPos"],config["lo"]),min(v["MaxPos"],config["hi"])-pos)-v["MaxLag"]
+            if v["MaxLag"]<=0:
+                raise ValueError("Positive following-error allowance required")
+            result=suggest_sine(room,v["MaxVel"],v["MaxAcc"],v["Freq"],v["RampTime"],v["Duration"])
+            self.fields["amplitude"].setText(format(result["amplitude"],".10g"))
+            self.settings_changed()
+            self.info.setText("Amplitude suggested for selected frequency. Validate on IOC before Start.")
+        except Exception as ex:
+            self.info.setText("Cannot suggest amplitude: "+str(ex))
 
     def suggest_parameters(self):
         if self.worker is not None or self.validator is not None or not self.base:
@@ -479,6 +505,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.live_plot.history=settings["Duration"]+1.0
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self)
         self.suggest.setEnabled(False)
+        self.suggest_amp.setEnabled(False)
         self.worker.progress.connect(self.info.setText)
         self.worker.live.connect(self.live_update)
         self.worker.result.connect(self.live_result)
