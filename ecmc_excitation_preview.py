@@ -28,8 +28,9 @@ class ExcitationWorker(QtCore.QThread):
 
 
 class ExcitationPreview(QtWidgets.QWidget):
-    def __init__(self,parent=None, prefix="", axis=1, base="", writes_allowed=None):
+    def __init__(self,parent=None, prefix="", axis=1, base="", writes_allowed=None, read_config=None, read_lag=None):
         super().__init__(parent)
+        self.read_config, self.read_lag = read_config, read_lag
         layout=QtWidgets.QVBoxLayout(self)
         self.prefix, self.axis, self.base = prefix, axis, base
         self.writes_allowed = writes_allowed or (lambda: False)
@@ -80,6 +81,9 @@ class ExcitationPreview(QtWidgets.QWidget):
             limits.addWidget(QtWidgets.QLabel(label),i//3*2,i%3)
             limits.addWidget(edit,i//3*2+1,i%3)
         layout.addLayout(limits)
+        defaults=QtWidgets.QPushButton("Initialize limits from axis")
+        defaults.clicked.connect(self.initialize_limits)
+        layout.addWidget(defaults)
         self.live_plot=Trend([("set","Set position","#287bc0"),("act","Actual position","#d06d22")])
         layout.addWidget(self.live_plot,1)
         self.start=QtWidgets.QPushButton("Start single sine")
@@ -98,6 +102,51 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.stop.clicked.connect(self.stop_live)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self._mode_changed()
+        if self.prefix and self.base:
+            QtCore.QTimer.singleShot(0,self.initialize_limits)
+
+    def initialize_limits(self):
+        if self.worker is not None or not self.base:
+            return
+        client=EpicsClient()
+        def read(suffix):
+            try:
+                value=float(client.get(self.base+"-"+suffix,as_string=False,use_monitor=False))
+                return value if math.isfinite(value) else None
+            except Exception:
+                return None
+        pos,tweak,vel,acc=(read(s) for s in ("PosAct","TwkDstCmd","TgtVelCmd","AccCmd"))
+        if not tweak:
+            try:
+                tweak=float(client.get(self.base+".TWV",as_string=False,use_monitor=False))
+            except Exception:
+                tweak=None
+        values={}
+        try:
+            config=self.read_config() if self.read_config else {}
+        except Exception:
+            config={}
+        if pos is not None and tweak is not None and math.isfinite(tweak) and abs(tweak)>0:
+            lo,hi=pos-abs(tweak),pos+abs(tweak)
+            if config.get("lo_enabled")==1 and config.get("lo") is not None:
+                lo=max(lo,float(config["lo"]))
+            if config.get("hi_enabled")==1 and config.get("hi") is not None:
+                hi=min(hi,float(config["hi"]))
+            if lo<pos<hi: values.update(MinPos=lo,MaxPos=hi)
+        if vel is not None and vel>0:
+            if config.get("vmax_enabled")==1 and config.get("vmax") is not None:
+                vel=min(vel,float(config["vmax"]))
+            if vel>0: values["MaxVel"]=vel
+        if acc is not None and acc>0: values["MaxAcc"]=acc
+        try:
+            lag=float(self.read_lag()) if self.read_lag else None
+            if lag is not None and math.isfinite(lag) and lag>0: values["MaxLag"]=lag
+        except Exception:
+            pass
+        for key,value in values.items():
+            if not self.limits[key].text().strip(): self.limits[key].setText(format(value,".10g"))
+        missing=[key for key,field in self.limits.items() if not field.text().strip()]
+        self.info.setText("Initialized from axis; review limits before Start." if not missing else "Enter missing limits: "+", ".join(missing))
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
@@ -146,7 +195,10 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):
-        if self.worker is not None or not self.writes_allowed() or self.mode.currentData()!="sine":
+        if self.worker is not None or self.mode.currentData()!="sine":
+            return
+        if not self.writes_allowed():
+            self.info.setText("Motion writes not permitted for this axis.")
             return
         try:
             settings={k:float(v.text()) for k,v in self.limits.items()}
