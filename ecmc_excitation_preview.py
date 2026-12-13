@@ -1,13 +1,40 @@
 """Offline excitation preview for the Motion Analysis workspace."""
 from qt_compat import QtCore, QtWidgets
+from threading import Event
+import math
+import time
+from ecmc_epics import EpicsClient
+from autotune.live import run_sine
+
+Signal = getattr(QtCore, "Signal", None) or QtCore.pyqtSignal
 from ecmc_tuning_qt import Trend
 
 
+class ExcitationWorker(QtCore.QThread):
+    live = Signal(object, object)
+    result = Signal(object)
+    failure = Signal(str)
+
+    def __init__(self, prefix, axis, base, settings, parent):
+        super().__init__(parent)
+        self.args = prefix, axis, base, settings
+        self.stop = Event()
+
+    def run(self):
+        try:
+            self.result.emit(run_sine(EpicsClient(), *self.args, self.stop, self.live.emit))
+        except Exception as ex:
+            self.failure.emit(str(ex))
+
+
 class ExcitationPreview(QtWidgets.QWidget):
-    def __init__(self,parent=None):
+    def __init__(self,parent=None, prefix="", axis=1, base="", writes_allowed=None):
         super().__init__(parent)
         layout=QtWidgets.QVBoxLayout(self)
-        self.notice=QtWidgets.QLabel('Under construction — not in use. Offline preview only; no motion execution.')
+        self.prefix, self.axis, self.base = prefix, axis, base
+        self.writes_allowed = writes_allowed or (lambda: False)
+        self.worker = None
+        self.notice=QtWidgets.QLabel('Experimental single-sine commissioning. Other waveforms are preview only.')
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet('font-weight: bold;')
         layout.addWidget(self.notice)
@@ -45,11 +72,31 @@ class ExcitationPreview(QtWidgets.QWidget):
         btn=QtWidgets.QPushButton("Preview waveform")
         btn.clicked.connect(self.preview)
         layout.addWidget(btn)
+        limits=QtWidgets.QGridLayout()
+        self.limits={}
+        for i,(key,label) in enumerate((("MinPos","Min position"),("MaxPos","Max position"),("MaxVel","Max velocity"),("MaxAcc","Max acceleration"),("MaxLag","Max following error"),("RampTime","Ramp [s], 0 = auto"))):
+            edit=QtWidgets.QLineEdit("0" if key=="RampTime" else "")
+            self.limits[key]=edit
+            limits.addWidget(QtWidgets.QLabel(label),i//3*2,i%3)
+            limits.addWidget(edit,i//3*2+1,i%3)
+        layout.addLayout(limits)
+        self.live_plot=Trend([("set","Set position","#287bc0"),("act","Actual position","#d06d22")])
+        layout.addWidget(self.live_plot,1)
+        self.start=QtWidgets.QPushButton("Start single sine")
+        self.stop=QtWidgets.QPushButton("STOP")
+        self.stop.setEnabled(False)
+        buttons=QtWidgets.QHBoxLayout()
+        buttons.addWidget(self.start)
+        buttons.addWidget(self.stop)
+        layout.addLayout(buttons)
+        self.start.clicked.connect(self.start_live)
+        self.stop.clicked.connect(self.stop_live)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self._mode_changed()
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
+        self.start.setEnabled(bool(self.base and self.prefix and mode=="sine" and self.worker is None))
         shown={"fs","amplitude"}
         if mode!="stepped": shown.add("duration")
         if mode!="step": shown.add("frequency")
@@ -90,3 +137,62 @@ class ExcitationPreview(QtWidgets.QWidget):
                               f"range {min(u):.5g} to {max(u):.5g} EGU. Execution backend not connected.")
         except Exception as ex:
             self.info.setText("Preview failed: "+str(ex))
+
+    def start_live(self):
+        if self.worker is not None or not self.writes_allowed() or self.mode.currentData()!="sine":
+            return
+        try:
+            settings={k:float(v.text()) for k,v in self.limits.items()}
+            for name,key in (("Amp","amplitude"),("Freq","frequency"),("Duration","duration")):
+                settings[name]=float(self.fields[key].text())
+            if not all(math.isfinite(v) for v in settings.values()):
+                raise ValueError("Finite settings required")
+        except ValueError as ex:
+            self.info.setText("Invalid settings: "+str(ex)); return
+        self.live_plot.clear()
+        self.live_plot.history=settings["Duration"]+2*(settings["RampTime"] or 1/max(settings["Freq"],1e-9))+10
+        self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self)
+        self.worker.live.connect(self.live_update)
+        self.worker.result.connect(self.live_result)
+        self.worker.failure.connect(lambda msg:self.info.setText("Excitation failed: "+msg))
+        self.worker.finished.connect(self.live_finished)
+        self.start.setEnabled(False)
+        self.stop.setEnabled(True)
+        self.mode.setEnabled(False)
+        for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(False)
+        self.info.setText("Starting synchronized RT streaming…")
+        self.worker.start()
+
+    def stop_live(self):
+        if self.worker:
+            self.worker.stop.set()
+            self.info.setText("Controlled stop requested…")
+
+    def live_update(self,series,meta):
+        self.live_plot.clear()
+        origin=time.monotonic()
+        for key,suffix in (("set","traj.setpos"),("act","enc.actpos")):
+            rows=series.get(f"ax{self.axis}.{suffix}",[])
+            if not rows: continue
+            last=rows[-1][0]
+            stride=max(1,len(rows)//5000)
+            for stamp,value in rows[::stride]:
+                self.live_plot.append(key,origin+stamp-last,value)
+        self.live_plot.update()
+
+    def live_result(self,result):
+        if result is None:
+            self.info.setText("Stopped — no tuning result")
+        else:
+            import cmath
+            f,h,ru,ry=result
+            self.info.setText(f"{f:g} Hz: gain {abs(h):.4g}, phase {math.degrees(cmath.phase(h)):.2f}°, fit R² {min(ru,ry):.3f}")
+
+    def live_finished(self):
+        worker=self.worker
+        self.worker=None
+        worker.deleteLater()
+        self.stop.setEnabled(False)
+        self.mode.setEnabled(True)
+        for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(True)
+        self._mode_changed()
