@@ -84,10 +84,15 @@ class ExcitationPreview(QtWidgets.QWidget):
         layout.addWidget(self.live_plot,1)
         self.start=QtWidgets.QPushButton("Start single sine")
         self.stop=QtWidgets.QPushButton("STOP")
+        self.kill=QtWidgets.QPushButton("KILL")
+        self.kill.setToolTip("Disable drive and request stop; not a safety-rated emergency stop")
+        self.kill.setEnabled(False)
+        self.kill.clicked.connect(self.kill_live)
         self.stop.setEnabled(False)
         buttons=QtWidgets.QHBoxLayout()
         buttons.addWidget(self.start)
         buttons.addWidget(self.stop)
+        buttons.addWidget(self.kill)
         layout.addLayout(buttons)
         self.start.clicked.connect(self.start_live)
         self.stop.clicked.connect(self.stop_live)
@@ -158,6 +163,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.worker.finished.connect(self.live_finished)
         self.start.setEnabled(False)
         self.stop.setEnabled(True)
+        self.kill.setEnabled(True)
         self.mode.setEnabled(False)
         for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(False)
         self.info.setText("Starting synchronized RT streaming…")
@@ -193,6 +199,56 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.worker=None
         worker.deleteLater()
         self.stop.setEnabled(False)
+        self.kill.setEnabled(False)
         self.mode.setEnabled(True)
         for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(True)
         self._mode_changed()
+
+    def kill_live(self):
+        self.stop_live()
+        try:
+            client=EpicsClient()
+            errors=[]
+            for suffix,value in (("EnaCmd",0),("StpCmd",1)):
+                try: client.put(self.base+"-"+suffix,value,wait=False)
+                except Exception as ex: errors.append(str(ex))
+            self.info.setText("KILL requested — verify disabled readback" if not errors else
+                              "KILL write failed — verify locally: "+"; ".join(errors))
+        except Exception as ex:
+            self.info.setText("KILL failed — verify locally: "+str(ex))
+
+class ExcitationDialog(QtWidgets.QDialog):
+    def __init__(self, prefix, axis, base, parent=None, writes_allowed=None):
+        super().__init__(parent)
+        self.setWindowTitle("Excitation — "+base)
+        self.resize(900,800)
+        layout=QtWidgets.QVBoxLayout(self)
+        self.panel=ExcitationPreview(self,prefix,axis,base,writes_allowed)
+        layout.addWidget(self.panel)
+
+    def reject(self):
+        if self.panel.worker is not None:
+            self.panel.stop_live()
+            return
+        super().reject()
+
+    def closeEvent(self,event):
+        if self.panel.worker is not None:
+            self.panel.stop_live()
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+if __name__=="__main__":
+    import argparse
+    import sys
+    parser=argparse.ArgumentParser(description="Experimental ECMC single-sine commissioning")
+    parser.add_argument("--prefix",required=True,help="IOC prefix")
+    parser.add_argument("--axis",type=int,required=True,help="Native axis number")
+    parser.add_argument("--base",required=True,help="Exact native axis PV base")
+    parser.add_argument("--allow-motion",action="store_true",help="Explicitly enable experimental motion commands")
+    args=parser.parse_args()
+    app=QtWidgets.QApplication(sys.argv[:1])
+    dialog=ExcitationDialog(args.prefix,args.axis,args.base,writes_allowed=lambda:args.allow_motion)
+    dialog.show()
+    sys.exit(app.exec_() if hasattr(app,"exec_") else app.exec())
