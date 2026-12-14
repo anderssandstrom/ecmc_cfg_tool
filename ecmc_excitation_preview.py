@@ -68,6 +68,7 @@ class ExcitationWorker(QtCore.QThread):
     live = Signal(object, object)
     result = Signal(object)
     failure = Signal(str)
+    diagnostic = Signal(object)
 
     def __init__(self, prefix, axis, base, settings, parent, sweep=None):
         super().__init__(parent)
@@ -83,7 +84,7 @@ class ExcitationWorker(QtCore.QThread):
                 prefix,axis,base,_=self.args
                 plan,gap=self.sweep
                 run_sweep(EpicsClient(),prefix,axis,base,plan,gap,self.stop,
-                          self.live.emit,self.result.emit,self.progress.emit)
+                          self.live.emit,self.result.emit,self.progress.emit,self.diagnostic.emit)
                 if self.stop.is_set(): self.result.emit(None)
         except Exception as ex:
             self.failure.emit(str(ex))
@@ -127,7 +128,7 @@ class ExcitationPreview(QtWidgets.QWidget):
                 ("fs","Sample rate [Hz]","1000"),("amplitude","Amplitude [EGU]","0.05"),
                 ("duration","Duration [s]","10"),("frequency","Start frequency / bit rate [Hz]","1"),
                 ("end","End frequency [Hz]","40"),("count","Frequency count","10"),
-                ("settle","Ramp cycles","1"),("measure","Measurement cycles","10"),
+                ("settle","Ramp cycles","1"),("measure","Measurement periods","10"),
                 ("gap","Gap [s]","1"))):
             field=QtWidgets.QLineEdit(default)
             caption=QtWidgets.QLabel(label)
@@ -135,6 +136,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             grid.addWidget(field,i//4*2+1,i%4)
             self.fields[key]=field
             self.labels[key]=caption
+        self.fields["measure"].setToolTip("Minimum number of full-amplitude periods per frequency, excluding both ramps. An extra period is included for capture margin.")
         layout.addLayout(grid)
         self.plot=Trend([("command","Relative command","#287bc0")])
         self.plot.setMinimumHeight(145)
@@ -197,6 +199,34 @@ class ExcitationPreview(QtWidgets.QWidget):
         layout.addWidget(self.axis_status)
         layout.addLayout(buttons)
         layout.addWidget(self.info)
+        self.diag_toggle=QtWidgets.QToolButton()
+        self.diag_toggle.setText("Sweep diagnostics")
+        self.diag_toggle.setCheckable(True)
+        self.diag_toggle.setChecked(False)
+        layout.addWidget(self.diag_toggle)
+        self.diag_panel=QtWidgets.QWidget()
+        diag_layout=QtWidgets.QVBoxLayout(self.diag_panel)
+        diag_layout.setContentsMargins(0,0,0,0)
+        diag_layout.setSpacing(2)
+        self.diag_progress=QtWidgets.QProgressBar()
+        self.diag_progress.setFormat("%v / %m points")
+        diag_layout.addWidget(self.diag_progress)
+        self.diag_table=QtWidgets.QTableWidget(0,7)
+        self.diag_table.setHorizontalHeaderLabels(["Hz","Amplitude","Status","Sample Hz","Missing blocks","Dropped","Detail"])
+        self.diag_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.diag_table.verticalHeader().hide()
+        self.diag_table.horizontalHeader().setStretchLastSection(True)
+        self.diag_table.setMaximumHeight(145)
+        diag_layout.addWidget(self.diag_table)
+        self.diag_log=QtWidgets.QPlainTextEdit()
+        self.diag_log.setReadOnly(True)
+        self.diag_log.setMaximumBlockCount(1000)
+        self.diag_log.setMaximumHeight(85)
+        diag_layout.addWidget(self.diag_log)
+        layout.addWidget(self.diag_panel)
+        self.diag_panel.hide()
+        self.diag_toggle.toggled.connect(self.diag_panel.setVisible)
+        self._diag_rows=[]
         self.axis_sample.connect(self.receive_axis_status)
         self.destroyed.connect(lambda *_: self.release_status())
         self.start.clicked.connect(self.start_live)
@@ -343,7 +373,11 @@ class ExcitationPreview(QtWidgets.QWidget):
     def initialize_limits(self, overwrite=False):
         if self.worker is not None or self.validator is not None or not self.base:
             return
-        client=EpicsClient()
+        try:
+            client=EpicsClient()
+        except Exception as ex:
+            self.info.setText("Cannot initialize limits: "+str(ex))
+            return
         def read(suffix):
             try:
                 value=float(client.get(self.base+"-"+suffix,as_string=False,use_monitor=False))
@@ -453,6 +487,12 @@ class ExcitationPreview(QtWidgets.QWidget):
             field.setVisible(key in shown)
             self.labels[key].setVisible(key in shown)
 
+    def make_sweep_plan(self):
+        val=lambda key:float(self.fields[key].text())
+        return sweep_plan({k:float(v.text()) for k,v in self.limits.items()},
+                          val("frequency"),val("end"),int(self.fields["count"].text()),
+                          val("amplitude"),val("settle"),val("measure"),val("gap"),val("fs"))
+
     def preview(self):
         try:
             import numpy as np
@@ -460,12 +500,20 @@ class ExcitationPreview(QtWidgets.QWidget):
             def val(key): return float(self.fields[key].text())
             mode=self.mode.currentData()
             if mode=="stepped":
-                count=int(self.fields["count"].text())
-                start,end=val("frequency"),val("end")
-                if not 1<=count<=1000 or not 0<start<=end:
-                    raise ValueError("Invalid frequency range or count")
-                t,u,_=stepped_sine(val("fs"),np.geomspace(start,end,count),val("amplitude"),
-                                   val("settle"),val("measure"),val("gap"))
+                plan=self.make_sweep_plan()
+                fs=val("fs")
+                gap=round(val("gap")*fs)
+                total=sum(round(p["Duration"]*fs) for p in plan)+gap*(len(plan)-1)
+                if total>2000000:
+                    raise ValueError("Preview exceeds two million samples")
+                chunks=[]
+                for i,p in enumerate(plan):
+                    tt=np.arange(round(p["Duration"]*fs))/fs
+                    x=np.clip(np.minimum(tt,p["Duration"]-tt)/p["RampTime"],0,1)
+                    chunks.append(p["Amp"]*np.sin(2*np.pi*p["Freq"]*tt)*x**3*(10+x*(-15+6*x)))
+                    if gap and i+1<len(plan): chunks.append(np.zeros(gap))
+                u=np.concatenate(chunks)
+                t=np.arange(len(u))/fs
             else:
                 frequency=val("frequency") if mode!="step" else 1.
                 end=val("end") if mode=="chirp" else frequency
@@ -513,9 +561,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             if self.mode.currentData()=="stepped":
                 val=lambda key:float(self.fields[key].text())
                 # Require the operator to enter the actual IOC cycle rate.
-                plan=sweep_plan({k:settings[k] for k in self.limits},val("frequency"),val("end"),
-                                int(self.fields["count"].text()),val("amplitude"),
-                                val("settle"),val("measure"),val("gap"),val("fs"))
+                plan=self.make_sweep_plan()
                 sweep=(plan,val("gap"))
                 msg=(f"Execute {len(plan)} sequential excitations on {self.base}?\n"
                      f"{plan[0]['Freq']:.5g}–{plan[-1]['Freq']:.5g} Hz; "
@@ -527,15 +573,29 @@ class ExcitationPreview(QtWidgets.QWidget):
                     return
         except (ValueError,OverflowError) as ex:
             self.info.setText("Invalid settings: "+str(ex)); return
+        self.live_plot.freeze(False)
         self.live_plot.clear()
+        self.diag_log.clear()
+        self._diag_rows=[]
+        self.diag_table.setRowCount(0)
+        if sweep:
+            self._diag_rows=[dict(frequency=p["Freq"],amplitude=p["Amp"],status="Pending") for p in plan]
+            self.diag_progress.setRange(0,len(plan))
+            self.diag_progress.setValue(0)
+            for i in range(len(plan)): self.render_diagnostic(i)
+            self.diag_toggle.setChecked(True)
+        else:
+            self.diag_progress.setRange(0,1)
+            self.diag_progress.setValue(0)
         self.live_plot.history=settings["Duration"]+1.0
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self,sweep=sweep)
         self.suggest.setEnabled(False)
         self.suggest_amp.setEnabled(False)
-        self.worker.progress.connect(self.info.setText)
+        self.worker.progress.connect(self.log_progress)
+        self.worker.diagnostic.connect(self.receive_diagnostic)
         self.worker.live.connect(self.live_update)
         self.worker.result.connect(self.live_result)
-        self.worker.failure.connect(lambda msg:self.info.setText("Excitation failed: "+msg))
+        self.worker.failure.connect(self.live_failure)
         self.worker.finished.connect(self.live_finished)
         self.start.setEnabled(False)
         self.validate_button.setEnabled(False)
@@ -552,11 +612,38 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.worker.stop.set()
             self.info.setText("Controlled stop requested…")
 
+    def log_progress(self,message):
+        self.info.setText(message)
+        self.diag_log.appendPlainText(time.strftime("%H:%M:%S")+"  "+message)
+
+    def live_failure(self,message):
+        self.log_progress("Excitation failed: "+message)
+        self.diag_toggle.setChecked(True)
+
+    def receive_diagnostic(self,row):
+        i=row["index"]
+        if not 0<=i<len(self._diag_rows): return
+        self._diag_rows[i].update(row)
+        self.render_diagnostic(i)
+        self.diag_progress.setValue(sum(r.get("status")=="Complete" for r in self._diag_rows))
+        if row.get("detail"): self.diag_log.appendPlainText(row["detail"])
+
+    def render_diagnostic(self,i):
+        r=self._diag_rows[i]
+        self.diag_table.setRowCount(len(self._diag_rows))
+        for j,key in enumerate(("frequency","amplitude","status","rate","missing","dropped","detail")):
+            v=r.get(key,"")
+            item=QtWidgets.QTableWidgetItem(f"{v:.6g}" if isinstance(v,(float,int)) else str(v))
+            item.setToolTip(str(v))
+            self.diag_table.setItem(i,j,item)
+
     def live_update(self,series,meta):
-        self.live_plot.clear()
         origin=time.monotonic()
         states=series.get(f"ax{self.axis}.exc.state",[])
         active=[stamp for stamp,value in states if value in (1,2,3,5)]
+        if not active: return
+        self.live_plot.freeze(False)
+        self.live_plot.clear()
         first=active[0]-.25 if active else None
         last_active=active[-1]+.5 if active else None
         end=min(states[-1][0],last_active) if active else None
@@ -572,6 +659,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             stride=max(1,len(rows)//5000)
             for stamp,value in rows[::stride]:
                 self.live_plot.append(key,origin+stamp-last,value)
+        self.live_plot.freeze(True)
         self.live_plot.update()
 
     def live_result(self,result):
@@ -591,13 +679,17 @@ class ExcitationPreview(QtWidgets.QWidget):
         for field in (*self.fields.values(),*self.limits.values()): field.setEnabled(True)
         # RT streaming may observe completion before the EPICS monitor.
         # Refresh authoritative readbacks rather than guessing completion.
-        client=EpicsClient()
+        try:
+            client=EpicsClient()
+        except Exception:
+            client=None
         for key in ("Excite-State","Excite-AbortReason","Stat","EnaAct","EnaCmd-RB","ErrId"):
             try:
                 value=client.get(self.base+"-"+key,as_string=False,use_monitor=False)
                 self.receive_axis_status(key,value)
             except Exception:
                 self.receive_axis_status(key,None)
+        self.live_plot.freeze(True)
         self._mode_changed()
 
     def kill_live(self):
