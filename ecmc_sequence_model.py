@@ -1,5 +1,6 @@
 """Lossless local sequence documents and step-ID remapping."""
 import json
+import math
 
 ACTIONS = ("NOP", "Reset", "Power", "Home", "Move absolute", "Move relative",
            "Wait in position", "Set item", "Wait item", "Wait time", "Run sequence",
@@ -8,16 +9,22 @@ ACTIONS = ("NOP", "Reset", "Power", "Home", "Move absolute", "Move relative",
 FIELDS = ("Enable", "Action", "Axis", "Position", "Velocity", "Acceleration",
           "Deceleration", "TimeoutMs", "Name", "Transition", "OnError", "Args")
 
+TEXT_FIELDS = ("Name", "Transition", "OnError", "Args")
+INT_FIELDS = ("Enable", "Action", "Axis")
+
+
 def new_step(action):
     if not 0 <= action < len(ACTIONS):
         raise ValueError("Unknown action")
-    return dict.fromkeys(FIELDS, 0) | {"Action": action, "Enable": 0, "Name": "", "Args": ""}
+    return dict.fromkeys(FIELDS, 0) | {"Action": action, "Enable": 0, "Axis": -1, **dict.fromkeys(TEXT_FIELDS, "")}
 
 def validate(document):
-    if document.get("version") != 1 or not isinstance(document.get("steps"), list):
+    if not isinstance(document, dict) or document.get("version") != 1 or not isinstance(document.get("steps"), list):
         raise ValueError("Unsupported sequence document")
     ids = set()
     for step in document["steps"]:
+        if not isinstance(step, dict) or "id" not in step:
+            raise ValueError("Invalid step")
         i = step["id"]
         if type(i) is not int or i < 0 or i in ids:
             raise ValueError("Invalid or duplicate step ID")
@@ -26,6 +33,17 @@ def validate(document):
             raise ValueError("Incomplete step")
         if type(step["Action"]) is not int or not 0 <= step["Action"] < len(ACTIONS):
             raise ValueError("Unknown action")
+        for field in TEXT_FIELDS:
+            if not isinstance(step[field], str) or "\x00" in step[field] or len(step[field].encode("utf-8")) > 127:
+                raise ValueError(f"Invalid text field {field}")
+        for field in INT_FIELDS:
+            if type(step[field]) is not int or not -(2**31) <= step[field] < 2**31:
+                raise ValueError(f"Invalid integer {field}")
+        if step["Enable"] not in (0, 1):
+            raise ValueError("Invalid enable flag")
+        for field in set(FIELDS) - set(TEXT_FIELDS) - set(INT_FIELDS):
+            if type(step[field]) not in (int, float) or not math.isfinite(step[field]):
+                raise ValueError(f"Invalid number {field}")
     return document
 
 def dumps(steps):
@@ -39,3 +57,33 @@ def loads(text):
         import yaml
         document = yaml.safe_load(text)
     return validate(document)["steps"]
+
+
+def remap_order(steps, capacity):
+    """Map displayed order to sorted occupied slots, preserving sparse IDs."""
+    validate({"version": 1, "steps": steps})
+    slots = sorted(s["id"] for s in steps)
+    if any(i >= capacity for i in slots):
+        raise ValueError("Step exceeds IOC capacity")
+    mapping = {s["id"]: i for s, i in zip(steps, slots)}
+    enabled = {s["id"] for s in steps if s["Enable"]}
+    result = []
+    for step in steps:
+        row = dict(step, id=mapping[step["id"]])
+        if step["Action"] in (18, 19):
+            keys = {"target"} if step["Action"] == 19 else {"true_step", "false_step", "true", "false"}
+            tokens = []
+            for token in step["Args"].split(";"):
+                key, sep, value = token.partition("=")
+                if sep and key in keys:
+                    target = int(value)
+                    if target >= 0:
+                        if target not in mapping or (step["Enable"] and target not in enabled):
+                            raise ValueError(f"Step {step['id']} targets missing or disabled step {target}")
+                        value = str(mapping[target])
+                    token = key + "=" + value
+                tokens.append(token)
+            row["Args"] = ";".join(tokens)
+        result.append(row)
+    validate({"version": 1, "steps": result})
+    return result
