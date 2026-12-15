@@ -177,6 +177,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                             ("Axis parameter comparison", "axis_compare"),
                             ("Physical EtherCAT port map", "topology")):
             tools_menu.addAction(title, lambda checked=False, kind=kind: self._open_engineering_tool(kind))
+        tools_menu.addAction("Motion sequencer", self._open_sequence_editor)
         tools_menu.addAction("Subscription diagnostics", self._open_subscription_diagnostics)
         self._snapshot = {}
         self._demo=demo
@@ -1879,6 +1880,16 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self.tabs.setCurrentIndex(index)
                 return
         self._add_tool_tab(SubscriptionDiagnostics(),"Subscriptions")
+
+    def _open_sequence_editor(self):
+        from ecmc_sequence_editor import SequenceEditor
+        prefix = self._snapshot.get("prefix") or self._prefix()
+        for index in range(self.tabs.count()):
+            widget = self.tabs.widget(index)
+            if isinstance(widget, SequenceEditor) and widget.prefix == prefix:
+                self.tabs.setCurrentIndex(index)
+                return
+        self._add_tool_tab(SequenceEditor(prefix, demo=self._demo), "Sequencer: " + prefix)
 
     def _open_engineering_tool(self, kind):
         if kind == "dashboard":
