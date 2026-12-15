@@ -1,7 +1,7 @@
 """Offline graphical sequence editor; IOC transport deliberately separate."""
 import json
 from pathlib import Path
-from qt_compat import QtCore, QtWidgets
+from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads
 
 
@@ -33,6 +33,14 @@ class SequenceEditor(QtWidgets.QWidget):
         self.dirty = False
         self.protected = True
         self.current = None
+        self.demo = demo
+        self.sequence_id = None
+        self.sequence_pv_prefix = ''
+        self._monitors = {}
+        self._live_timer = QtCore.QTimer(self)
+        self._live_timer.setInterval(150)
+        self._live_timer.timeout.connect(self._update_execution)
+        self._live_status = 'Offline'
         layout = QtWidgets.QVBoxLayout(self)
         toolbar = QtWidgets.QHBoxLayout()
         for title, callback in (("Load file", self.load_file),
@@ -42,6 +50,9 @@ class SequenceEditor(QtWidgets.QWidget):
             button = QtWidgets.QPushButton(title)
             button.clicked.connect(callback)
             toolbar.addWidget(button)
+        self.follow = QtWidgets.QCheckBox('Follow execution')
+        self.follow.setChecked(True)
+        toolbar.addWidget(self.follow)
         toolbar.addStretch()
         layout.addLayout(toolbar)
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
@@ -69,7 +80,76 @@ class SequenceEditor(QtWidgets.QWidget):
     def refresh_status(self):
         self.status.setText(f"{self.prefix} | {self.flow.count()} steps | "
                             + ("Unsaved changes" if self.dirty else "Saved / unchanged")
-                            + " | Offline editing only")
+                            + " | " + self._live_status)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.sequence_id is None or self.demo:
+            return
+        # Do not guess a record prefix for a custom-configured sequence.
+        base = self.sequence_pv_prefix.rstrip(":-")
+        if not base:
+            self._live_status = "No sequence PV prefix"
+            self.refresh_status()
+            return
+        from ecmc_pv_subscriptions import shared_subscriptions
+        try:
+            for suffix in ("Running", "StepIndex", "State", "ErrorText"):
+                self._monitors[suffix] = shared_subscriptions.acquire(base + "-" + suffix)
+        except Exception:
+            self._release_execution()
+            self._live_status = "Monitor unavailable"
+            self.refresh_status()
+            return
+        self._live_timer.start()
+
+    def _release_execution(self):
+        self._live_timer.stop()
+        for monitor in self._monitors.values():
+            monitor.close()
+        self._monitors.clear()
+        self.highlight_execution(None)
+
+    def hideEvent(self, event):
+        self._release_execution()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self._release_execution()
+        super().closeEvent(event)
+
+    def _update_execution(self):
+        values = {}
+        for key, monitor in self._monitors.items():
+            sample = monitor.snapshot()
+            values[key] = sample.get("value") if sample.get("connected") else None
+        try:
+            running = int(values["Running"]) != 0
+            index = int(values["StepIndex"])
+        except (KeyError, TypeError, ValueError):
+            self.highlight_execution(None)
+            self._live_status = "Execution monitor disconnected"
+            self.refresh_status()
+            return
+        self._live_status = f"IOC state: {values.get('State')} | Step: {index}"
+        if running:
+            self._live_status += " | Running"
+        self.highlight_execution(index if running else None)
+        self.refresh_status()
+
+    def highlight_execution(self, step_id):
+        # Only highlight the observed active step; branches can skip any ID.
+        # A local draft is not necessarily the sequence running on the IOC.
+        active = None
+        for i in range(self.flow.count()):
+            item = self.flow.item(i)
+            match = step_id is not None and not self.dirty and item.data(QtCore.Qt.UserRole)["id"] == step_id
+            item.setBackground(QtGui.QBrush(QtGui.QColor("#b5ebbd")) if match else QtGui.QBrush())
+            item.setForeground(QtGui.QBrush(QtGui.QColor("#173b20")) if match else QtGui.QBrush())
+            if match:
+                active = item
+        if active is not None and self.follow.isChecked():
+            self.flow.scrollToItem(active)
 
     def steps(self):
         return [self.flow.item(i).data(QtCore.Qt.UserRole)
