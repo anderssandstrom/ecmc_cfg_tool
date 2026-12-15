@@ -3,6 +3,30 @@ import json
 from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads
+from ecmc_sequence_io import SequenceIO, waveform_text
+
+
+class TaskSignals(QtCore.QObject):
+    finished = (QtCore.Signal if hasattr(QtCore, "Signal") else QtCore.pyqtSignal)(object, str)
+
+
+class SequenceTask(QtCore.QRunnable):
+    def __init__(self, prefix, operation):
+        super().__init__()
+        self.prefix, self.operation = prefix, operation
+        self.signals = TaskSignals()
+
+    def run(self):
+        io = None
+        try:
+            io = SequenceIO(self.prefix)
+            result = self.operation(io)
+            self.signals.finished.emit(result, "")
+        except Exception as ex:
+            self.signals.finished.emit(None, str(ex))
+        finally:
+            if io is not None:
+                io.close()
 
 
 class SequenceFlow(QtWidgets.QListWidget):
@@ -37,6 +61,14 @@ class SequenceEditor(QtWidgets.QWidget):
         self.sequence_id = None
         self.sequence_pv_prefix = ''
         self._monitors = {}
+        self._baseline = None
+        self._task = None
+        self._attempted_read = False
+        self._running = False
+        self._revision_live = None
+        self._valid = False
+        self._armed = False
+        self._compile_busy = False
         self._live_timer = QtCore.QTimer(self)
         self._live_timer.setInterval(150)
         self._live_timer.timeout.connect(self._update_execution)
@@ -55,6 +87,14 @@ class SequenceEditor(QtWidgets.QWidget):
         toolbar.addWidget(self.follow)
         toolbar.addStretch()
         layout.addLayout(toolbar)
+        online = QtWidgets.QHBoxLayout()
+        self.online_buttons = {}
+        for title in ('Read IOC', 'Apply', 'Compile', 'Arm', 'Start', 'Stop', 'Reset'):
+            button = QtWidgets.QPushButton(title)
+            button.clicked.connect(lambda checked=False, title=title: self.online_action(title))
+            online.addWidget(button)
+            self.online_buttons[title] = button
+        layout.addLayout(online)
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.library = QtWidgets.QListWidget()
         self.library.addItems(ACTIONS)
@@ -76,32 +116,91 @@ class SequenceEditor(QtWidgets.QWidget):
 
     def set_write_protected(self, protected):
         self.protected = bool(protected)
+        self.refresh_status()
 
     def refresh_status(self):
         self.status.setText(f"{self.prefix} | {self.flow.count()} steps | "
                             + ("Unsaved changes" if self.dirty else "Saved / unchanged")
                             + " | " + self._live_status)
+        connected = self.sequence_id is not None and bool(self.sequence_pv_prefix) and not self.demo
+        available = connected and self._task is None
+        synced = self._baseline is not None and self._revision_live == self._baseline[1]
+        for name, button in self.online_buttons.items():
+            allowed = available and (name == 'Read IOC' or (not self.protected and (name == 'Stop' or (synced and not self._running and not self._compile_busy))))
+            if name in ('Compile', 'Arm', 'Start', 'Reset'):
+                allowed = allowed and not self.dirty and self.steps() == self._baseline[2] if self._baseline is not None else False
+            if name == 'Arm': allowed = allowed and self._valid
+            if name == 'Start': allowed = allowed and self._valid and self._armed
+            button.setEnabled(bool(allowed))
+        self.library.setEnabled(self._task is None and not self._running)
+        self.flow.setDragEnabled(self._task is None and not self._running)
+        self.flow.setAcceptDrops(self._task is None and not self._running)
+        self.props.setReadOnly(self._task is not None or self._running)
+
+    def online_action(self, title):
+        if not self.online_buttons[title].isEnabled():
+            return
+        if title == 'Read IOC':
+            if self.dirty and QtWidgets.QMessageBox.question(self, title, 'Discard local edits?') != QtWidgets.QMessageBox.Yes:
+                return
+            operation = lambda io: io.read_table()
+        elif title == 'Apply':
+            if self.props.styleSheet():
+                QtWidgets.QMessageBox.warning(self, title, 'Correct invalid step properties first.')
+                return
+            if QtWidgets.QMessageBox.question(self, title, 'Replace IOC sequence configuration? This does not start motion.') != QtWidgets.QMessageBox.Yes:
+                return
+            capacity, revision, baseline = self._baseline
+            steps = self.steps()
+            operation = lambda io: io.apply(steps, baseline, capacity, revision)
+        else:
+            if title == 'Start' and QtWidgets.QMessageBox.question(self, title, 'Start the armed sequence? Motion may occur.') != QtWidgets.QMessageBox.Yes:
+                return
+            revision = self._baseline[1] if self._baseline else None
+            operation = lambda io: io.command(title, revision)
+        task = SequenceTask(self.sequence_pv_prefix, operation)
+        self._task = task
+        task.signals.finished.connect(lambda result, error: self._online_done(title, result, error))
+        self.refresh_status()
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    def _online_done(self, title, result, error):
+        self._task = None
+        if error:
+            if title == 'Apply': self._baseline = None
+            QtWidgets.QMessageBox.warning(self, title, error)
+        elif title in ('Read IOC', 'Apply'):
+            self._baseline = result
+            self.flow.clear()
+            for step in result[2]: self.insert(step, self.flow.count())
+            self.dirty = False
+            self._revision_live = result[1]
+        self.refresh_status()
 
     def showEvent(self, event):
         super().showEvent(event)
         if self.sequence_id is None or self.demo:
             return
         # Do not guess a record prefix for a custom-configured sequence.
-        base = self.sequence_pv_prefix.rstrip(":-")
+        base = self.sequence_pv_prefix
         if not base:
             self._live_status = "No sequence PV prefix"
             self.refresh_status()
             return
         from ecmc_pv_subscriptions import shared_subscriptions
         try:
-            for suffix in ("Running", "StepIndex", "State", "ErrorText"):
-                self._monitors[suffix] = shared_subscriptions.acquire(base + "-" + suffix)
+            for suffix in ("Running", "StepIndex", "State", "ErrorText", "CfgRevision", "Valid", "Armed", "CompileBusy", "ElapsedMs"):
+                self._monitors[suffix] = shared_subscriptions.acquire(base + suffix)
         except Exception:
             self._release_execution()
             self._live_status = "Monitor unavailable"
             self.refresh_status()
             return
         self._live_timer.start()
+        self.refresh_status()
+        if not self._attempted_read:
+            self._attempted_read = True
+            self.online_action("Read IOC")
 
     def _release_execution(self):
         self._live_timer.stop()
@@ -127,24 +226,36 @@ class SequenceEditor(QtWidgets.QWidget):
             running = int(values["Running"]) != 0
             index = int(values["StepIndex"])
         except (KeyError, TypeError, ValueError):
+            self._revision_live = None
             self.highlight_execution(None)
             self._live_status = "Execution monitor disconnected"
             self.refresh_status()
             return
-        self._live_status = f"IOC state: {values.get('State')} | Step: {index}"
+        self._running = running
+        self._revision_live = values.get("CfgRevision")
+        self._valid = values.get("Valid") == 1
+        self._armed = values.get("Armed") == 1
+        self._compile_busy = values.get("CompileBusy") != 0
+        state = values.get("State")
+        state_name = {0:"Idle",1:"Armed",2:"Running",3:"Done",4:"Error",5:"Stopped"}.get(state, str(state))
+        self._live_status = f"{state_name} | Step: {index} | {values.get('ElapsedMs')} ms"
+        if state == 4 and values.get("ErrorText") is not None:
+            self._live_status += " | " + waveform_text(values["ErrorText"])
+        if self._baseline is not None and self._revision_live != self._baseline[1]:
+            self._live_status += " | IOC configuration changed"
         if running:
             self._live_status += " | Running"
-        self.highlight_execution(index if running else None)
+        self.highlight_execution(index if running or state == 4 else None, error=state == 4)
         self.refresh_status()
 
-    def highlight_execution(self, step_id):
+    def highlight_execution(self, step_id, error=False):
         # Only highlight the observed active step; branches can skip any ID.
         # A local draft is not necessarily the sequence running on the IOC.
         active = None
         for i in range(self.flow.count()):
             item = self.flow.item(i)
-            match = step_id is not None and not self.dirty and item.data(QtCore.Qt.UserRole)["id"] == step_id
-            item.setBackground(QtGui.QBrush(QtGui.QColor("#b5ebbd")) if match else QtGui.QBrush())
+            match = step_id is not None and not self.dirty and self._baseline is not None and self._revision_live == self._baseline[1] and self.steps() == self._baseline[2] and item.data(QtCore.Qt.UserRole)["id"] == step_id
+            item.setBackground(QtGui.QBrush(QtGui.QColor("#f3b1b1" if error else "#b5ebbd")) if match else QtGui.QBrush())
             item.setForeground(QtGui.QBrush(QtGui.QColor("#173b20")) if match else QtGui.QBrush())
             if match:
                 active = item
@@ -167,11 +278,13 @@ class SequenceEditor(QtWidgets.QWidget):
                      f"{step.get('Name', '')}" + ("" if step["Enable"] else " [disabled]"))
 
     def add_step(self, checked=False, index=None):
+        if self._task is not None or self._running: return
         action = self.library.currentRow()
         if action < 0:
             return
         step = new_step(action)
-        step["id"] = max((s["id"] for s in self.steps()), default=-1) + 1
+        step["id"] = next(i for i in range(257) if i not in {s["id"] for s in self.steps()})
+        step["Enable"] = 1
         item = self.insert(step, self.flow.count() if index is None else index)
         self.flow.setCurrentItem(item)
         self.dirty = True
@@ -179,6 +292,7 @@ class SequenceEditor(QtWidgets.QWidget):
 
     def select_step(self, item, previous=None):
         self.current = item
+        self.props.setStyleSheet("")
         self.props.blockSignals(True)
         self.props.setPlainText(json.dumps(item.data(QtCore.Qt.UserRole), indent=2) if item else "")
         self.props.blockSignals(False)
@@ -201,7 +315,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def duplicate(self):
-        if self.current is None:
+        if self.current is None or self._task is not None or self._running:
             return
         step = dict(self.current.data(QtCore.Qt.UserRole))
         step["id"] = max(s["id"] for s in self.steps()) + 1
@@ -210,12 +324,13 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def remove(self):
-        if self.flow.currentRow() >= 0:
+        if self._task is None and not self._running and self.flow.currentRow() >= 0:
             self.flow.takeItem(self.flow.currentRow())
             self.dirty = True
             self.refresh_status()
 
     def load_file(self):
+        if self._task is not None or self._running: return
         if self.dirty and QtWidgets.QMessageBox.question(self, "Load sequence",
                 "Discard unsaved local changes?") != QtWidgets.QMessageBox.Yes:
             return
@@ -234,6 +349,9 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def save_file(self):
+        if self.props.styleSheet():
+            QtWidgets.QMessageBox.warning(self, "Save failed", "Correct invalid step properties first.")
+            return
         filename, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)")
         if not filename:
             return
