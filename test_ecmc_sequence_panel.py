@@ -92,6 +92,33 @@ class SequencePanelTests(unittest.TestCase):
         self.assertTrue(p.dirty)
         self.assertFalse(p._invalid_fields)
 
+    def test_reorder_updates_ids_and_targets_immediately(self):
+        p = self.panel
+        for row in (dict(new_step(4), id=1, Enable=1),
+                    dict(new_step(9), id=4, Enable=1),
+                    dict(new_step(19), id=7, Enable=1, Args="target=1")):
+            p.insert(row, p.flow.count())
+        self.assertTrue(p.reorder_step(0, 2))
+        self.assertEqual([s["id"] for s in p.steps()], [1, 4, 7])
+        self.assertEqual([s["Action"] for s in p.steps()], [9, 4, 19])
+        self.assertEqual(p.steps()[2]["Args"], "target=4")
+        self.assertEqual(p._field_widgets["id"].text(), "4")
+        p.flow.setCurrentRow(1)
+        p.remove()
+        self.assertEqual(len(p.steps()), 3)
+        self.assertIn("referenced", p.validation.text())
+
+    def test_insert_and_duplicate_keep_ascending_ids(self):
+        p = self.panel
+        p.library.setCurrentRow(9)
+        p.add_step()
+        p.add_step()
+        p.flow.setCurrentRow(0)
+        p.duplicate()
+        self.assertEqual([s["id"] for s in p.steps()], [0, 1, 2])
+        p.add_step(index=0)
+        self.assertEqual([s["id"] for s in p.steps()], [0, 1, 2, 3])
+
     def test_execution_highlight_sparse_ids(self):
         p = self.panel
         rows = [dict(new_step(4), id=1, Enable=1), dict(new_step(9), id=7, Enable=1)]

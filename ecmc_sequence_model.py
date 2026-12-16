@@ -120,3 +120,60 @@ def rename_step_id(steps, old_id, new_id, capacity=256):
         result.append(row)
     validate({"version": 1, "steps": result})
     return sorted(result, key=lambda row: row["id"])
+
+
+def validate_execution_order(steps, capacity=256):
+    """Validate the exact displayed configuration without rewriting any IDs."""
+    validate({"version": 1, "steps": steps})
+    ids = [row["id"] for row in steps]
+    if ids != sorted(ids):
+        raise ValueError("Step IDs must be in ascending execution order")
+    if any(i >= capacity for i in ids):
+        raise ValueError("Step exceeds IOC capacity")
+    enabled = {row["id"] for row in steps if row["Enable"]}
+    for row in steps:
+        if not row["Enable"] or row["Action"] not in (18, 19):
+            continue
+        args = {}
+        for token in row["Args"].split(";"):
+            key, sep, value = token.partition("=")
+            if sep and key in ("target", "true_step", "false_step", "true", "false"):
+                if key in args:
+                    raise ValueError(f"Step {row['id']} has duplicate target argument {key}")
+                args[key] = value
+        required = ("target",) if row["Action"] == 19 else ("true_step", "true")
+        if not any(key in args and args[key] != "" for key in required):
+            raise ValueError(f"Step {row['id']} is missing its branch/goto target")
+        if row["Action"] == 18:
+            for canonical, alias in (("true_step", "true"), ("false_step", "false")):
+                if canonical in args and alias in args and args[canonical] != args[alias]:
+                    raise ValueError(f"Step {row['id']} has conflicting branch targets")
+        for key, value in args.items():
+            try:
+                target = int(value)
+            except ValueError:
+                raise ValueError(f"Step {row['id']} has invalid target {value!r}") from None
+            if key in ("false_step", "false") and row["Action"] == 18 and target == -1:
+                continue
+            if target not in enabled:
+                raise ValueError(f"Step {row['id']} targets missing or disabled step {target}")
+    return steps
+
+
+def incoming_references(steps, step_id):
+    """Include disabled steps so a deleted ID cannot silently be reused."""
+    references = []
+    for row in steps:
+        if row["id"] == step_id or row["Action"] not in (18, 19):
+            continue
+        keys = {"target"} if row["Action"] == 19 else {"true_step", "false_step", "true", "false"}
+        for token in row["Args"].split(";"):
+            key, sep, value = token.partition("=")
+            if sep and key in keys:
+                try:
+                    if int(value) == step_id:
+                        references.append(row["id"])
+                        break
+                except ValueError:
+                    pass
+    return references

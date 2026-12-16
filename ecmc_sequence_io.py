@@ -1,5 +1,5 @@
 """Bounded EPICS sequence table access. No motion commands on import."""
-from ecmc_sequence_model import FIELDS, TEXT_FIELDS, INT_FIELDS, new_step, remap_order
+from ecmc_sequence_model import FIELDS, TEXT_FIELDS, INT_FIELDS, new_step, validate_execution_order
 
 def waveform_text(value):
     if isinstance(value, str):
@@ -82,10 +82,10 @@ class SequenceIO:
             raise RuntimeError("Sequence running or compiling")
 
     def apply(self, steps, baseline, capacity, revision):
+        desired = validate_execution_order(steps, capacity)
         self.idle()
         if self.capacity() != capacity or self.revision() != revision:
             raise RuntimeError("IOC sequence changed; read again before applying")
-        desired = remap_order(steps, capacity)
         old = {r["id"]: r for r in baseline}
         new = {r["id"]: r for r in desired}
         for index in sorted(old.keys() | new.keys()):

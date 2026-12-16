@@ -1,6 +1,6 @@
 """Offline tests for the sequence document and EPICS transport."""
 import unittest
-from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order, rename_step_id
+from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order, rename_step_id, validate_execution_order
 from ecmc_sequence_io import SequenceIO, waveform_text
 
 
@@ -123,11 +123,28 @@ class TransportTests(unittest.TestCase):
 
     def test_apply_reorder_delete_and_readback(self):
         cap, rev, baseline = self.io.read_table()
-        desired = [baseline[2], baseline[0]]
+        desired = remap_order([baseline[2], baseline[0]], cap)
         result = self.io.apply(desired, baseline, cap, rev)
-        self.assertEqual(result[2], remap_order(desired, cap))
+        self.assertEqual(result[2], desired)
         self.assertEqual(result[1], rev + 6)
         self.assertFalse(any(k.startswith("Cmd-") for k,v in self.ioc.writes))
+
+    def test_apply_rejects_unsorted_and_invalid_targets_without_writes(self):
+        cap, rev, rows = self.io.read_table()
+        for desired in (list(reversed(rows)),
+                        [step(1, 19, Args="target=99")],
+                        [step(1, 19, Args="")],
+                        [step(1, 18, Args="true_step=-1")]):
+            self.ioc.writes.clear()
+            with self.assertRaises(ValueError):
+                self.io.apply(desired, rows, cap, rev)
+            self.assertEqual(self.ioc.writes, [])
+
+    def test_apply_preserves_exact_target_text(self):
+        cap, rev, rows = self.io.read_table()
+        desired = [step(1), step(7, 19, Args="target=01")]
+        result = self.io.apply(desired, rows, cap, rev)
+        self.assertEqual(result[2], desired)
 
     def test_stale_revision_refuses_edit(self):
         cap, rev, rows = self.io.read_table()

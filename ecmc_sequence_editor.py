@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id
+from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references
 from ecmc_sequence_io import SequenceIO, waveform_text
 from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary
 
@@ -44,9 +44,18 @@ class SequenceFlow(QtWidgets.QListWidget):
             self.owner.add_step(index=index if index >= 0 else self.count())
             event.acceptProposedAction()
         elif event.source() is self:
-            super().dropEvent(event)
-            self.owner.dirty = True
-            self.owner.refresh_status()
+            source = self.currentRow()
+            target = self.indexAt(event.pos()).row()
+            if target < 0:
+                target = self.count()
+            elif self.dropIndicatorPosition() == QtWidgets.QAbstractItemView.BelowItem:
+                target += 1
+            if source >= 0 and self.owner.reorder_step(source, target):
+                # Do not let Qt perform a second implicit move.
+                event.setDropAction(QtCore.Qt.MoveAction)
+                event.accept()
+            else:
+                event.ignore()
         else:
             event.ignore()
 
@@ -180,6 +189,11 @@ class SequenceEditor(QtWidgets.QWidget):
                 return
             capacity, revision, baseline = self._baseline
             steps = self.steps()
+            try:
+                validate_execution_order(steps, capacity)
+            except ValueError as ex:
+                QtWidgets.QMessageBox.warning(self, title, str(ex))
+                return
             operation = lambda io: io.apply(steps, baseline, capacity, revision)
         else:
             if title == 'Start' and QtWidgets.QMessageBox.question(self, title, 'Start the armed sequence? Motion may occur.') != QtWidgets.QMessageBox.Yes:
@@ -305,18 +319,70 @@ class SequenceEditor(QtWidgets.QWidget):
         item.setText(f"{step['id']:03d}  {step_summary(step, self.axes)}  "
                      f"{step.get('Name', '')}" + ("" if step["Enable"] else " [disabled]"))
 
+    def _capacity(self):
+        return self._baseline[0] if self._baseline is not None else 256
+
+    def _editing_ready(self):
+        return self._task is None and not self._running and not self._invalid_fields and not self.props.styleSheet()
+
+    def _replace_draft(self, rows, selected):
+        self.flow.clear()
+        for row in rows:
+            self.insert(row, self.flow.count())
+        if 0 <= selected < self.flow.count():
+            self.flow.setCurrentRow(selected)
+        self.dirty = True
+        self.refresh_status()
+
+    def _commit_order(self, rows, selected):
+        try:
+            # Remapping happens exclusively during the local editing operation.
+            # Incomplete/missing referenced slots are rejected rather than
+            # silently redirected to an unrelated step.
+            rows = remap_order(rows, self._capacity())
+        except (ValueError, TypeError) as ex:
+            self.validation.setText(str(ex))
+            return False
+        self._replace_draft(rows, selected)
+        return True
+
+    def reorder_step(self, source, insertion):
+        if not self._editing_ready():
+            return False
+        rows = self.steps()
+        if not 0 <= source < len(rows) or not 0 <= insertion <= len(rows):
+            return False
+        target = insertion - int(insertion > source)
+        if source == target:
+            return False
+        rows.insert(target, rows.pop(source))
+        return self._commit_order(rows, target)
+
+    def _insert_draft(self, step, index):
+        if not self._editing_ready():
+            return False
+        rows = self.steps()
+        used = {row["id"] for row in rows}
+        slot = next((i for i in range(self._capacity())
+                     if i not in used and not incoming_references(rows, i)), None)
+        if slot is None:
+            self.validation.setText("No free unreferenced step ID within sequence capacity.")
+            return False
+        # Prefer appending at the highest free ID to keep existing slots
+        # stable when adding at the end.
+        last = max(used, default=-1) + 1
+        if last < self._capacity() and not incoming_references(rows, last):
+            slot = last
+        row = dict(step, id=slot)
+        rows.insert(index, row)
+        return self._commit_order(rows, index)
+
     def add_step(self, checked=False, index=None):
-        if self._task is not None or self._running: return
         action = self.library.currentRow()
         if action < 0:
             return
-        step = new_step(action)
-        step["id"] = next(i for i in range(257) if i not in {s["id"] for s in self.steps()})
-        step["Enable"] = 1
-        item = self.insert(step, self.flow.count() if index is None else index)
-        self.flow.setCurrentItem(item)
-        self.dirty = True
-        self.refresh_status()
+        step = dict(new_step(action), Enable=1)
+        self._insert_draft(step, self.flow.count() if index is None else index)
 
     def _toggle_advanced(self, enabled):
         self.props.setVisible(enabled)
@@ -419,7 +485,7 @@ class SequenceEditor(QtWidgets.QWidget):
             steps = self.steps()
             if new_id != old_id:
                 if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
-                    raise ValueError("Apply or undo drag reordering before changing step IDs.")
+                    raise ValueError("Step IDs must be in ascending execution order.")
                 rows = rename_step_id(steps, old_id, new_id, capacity)
         except (ValueError, TypeError) as ex:
             self._invalid_fields.add("id")
@@ -510,19 +576,22 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def duplicate(self):
-        if self.current is None or self._task is not None or self._running:
+        if self.current is None:
             return
-        step = dict(self.current.data(QtCore.Qt.UserRole))
-        step["id"] = max(s["id"] for s in self.steps()) + 1
-        self.flow.setCurrentItem(self.insert(step, self.flow.currentRow()+1))
-        self.dirty = True
-        self.refresh_status()
+        self._insert_draft(dict(self.current.data(QtCore.Qt.UserRole)), self.flow.currentRow()+1)
 
     def remove(self):
-        if self._task is None and not self._running and self.flow.currentRow() >= 0:
-            self.flow.takeItem(self.flow.currentRow())
-            self.dirty = True
-            self.refresh_status()
+        if not self._editing_ready() or self.flow.currentRow() < 0:
+            return
+        slot = self.current.data(QtCore.Qt.UserRole)["id"]
+        references = incoming_references(self.steps(), slot)
+        if references:
+            self.validation.setText(f"Step {slot} is referenced by step(s) "
+                                    + ", ".join(map(str, references)) + ". Change those targets before deleting.")
+            return
+        self.flow.takeItem(self.flow.currentRow())
+        self.dirty = True
+        self.refresh_status()
 
     def load_file(self):
         if self._task is not None or self._running: return
@@ -534,6 +603,8 @@ class SequenceEditor(QtWidgets.QWidget):
             return
         try:
             steps = loads(Path(filename).read_text(encoding="utf-8"))
+            if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
+                raise ValueError("File has conflicting list order and step IDs. Resolve the order before loading.")
         except Exception as ex:
             QtWidgets.QMessageBox.warning(self, "Load failed", str(ex))
             return
@@ -551,7 +622,10 @@ class SequenceEditor(QtWidgets.QWidget):
         if not filename:
             return
         try:
-            Path(filename).write_text(dumps(self.steps()), encoding="utf-8")
+            steps = self.steps()
+            if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
+                raise ValueError("Step IDs must be in ascending execution order")
+            Path(filename).write_text(dumps(steps), encoding="utf-8")
         except Exception as ex:
             QtWidgets.QMessageBox.warning(self, "Save failed", str(ex))
             return
