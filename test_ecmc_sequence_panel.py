@@ -24,6 +24,15 @@ class SequencePanelTests(unittest.TestCase):
         self.panel.deleteLater()
         self.app.processEvents()
 
+    def test_action_help(self):
+        p = self.panel
+        self.assertIn("immediately",p.library.item(13).toolTip())
+        p.library.setCurrentRow(13)
+        p.add_step()
+        self.assertIn("Wait trigger done",p.action_help.text())
+        p.action_combo.setCurrentIndex(14)
+        self.assertIn("axis keeps moving",p.action_help.text())
+
     def test_default_flow_view(self):
         self.assertEqual(self.panel.view_mode.currentText(), 'Flow')
         self.assertIs(self.panel.views.currentWidget(), self.panel.graph)

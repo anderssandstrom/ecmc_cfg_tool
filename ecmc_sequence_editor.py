@@ -5,6 +5,7 @@ from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references, insert_if_else
 from ecmc_sequence_io import SequenceIO, waveform_text
 from ecmc_sequence_graph_view import SequenceGraph
+from ecmc_sequence_help import ACTION_HELP, FIELD_HELP, action_help
 from ecmc_sequence_workflow_view import WorkflowView
 from ecmc_sequence_workflow import workflow_blocks
 from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary, target_caption, named_target
@@ -120,6 +121,8 @@ class SequenceEditor(QtWidgets.QWidget):
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.library = QtWidgets.QListWidget()
         self.library.addItems(ACTIONS)
+        for i, description in ACTION_HELP.items():
+            self.library.item(i).setToolTip(description)
         self.library.setDragEnabled(True)
         self.library.itemDoubleClicked.connect(lambda _: self.add_step())
         split.addWidget(self.library)
@@ -139,8 +142,15 @@ class SequenceEditor(QtWidgets.QWidget):
         properties_layout.addWidget(self.step_title)
         self.action_combo = QtWidgets.QComboBox()
         self.action_combo.addItems(ACTIONS)
+        for i, description in ACTION_HELP.items():
+            self.action_combo.setItemData(i, description, QtCore.Qt.ToolTipRole)
         self.action_combo.currentIndexChanged.connect(self._change_action)
         properties_layout.addWidget(self.action_combo)
+        self.action_help = QtWidgets.QLabel()
+        self.action_help.setWordWrap(True)
+        self.action_help.setTextFormat(QtCore.Qt.PlainText)
+        properties_layout.addWidget(self.action_help)
+        self.action_help.hide()
         self.form_scroll = QtWidgets.QScrollArea()
         self.form_scroll.setWidgetResizable(True)
         properties_layout.addWidget(self.form_scroll, 1)
@@ -543,9 +553,12 @@ class SequenceEditor(QtWidgets.QWidget):
         self.action_combo.setEnabled(self.current is not None and not self._running and self._task is None)
         if self.current is None:
             self.step_title.setText("Select or add a step")
+            self.action_help.hide()
             return
         step = self.current.data(QtCore.Qt.UserRole)
         self.step_title.setText(f"Step {step['id']}")
+        self.action_help.setText(action_help(step))
+        self.action_help.show()
         id_edit = QtWidgets.QLineEdit(str(step["id"]))
         id_edit.setToolTip("Change the execution slot; branch and goto references follow the step.")
         id_edit.editingFinished.connect(lambda w=id_edit: self._rename_id(w))
@@ -565,6 +578,7 @@ class SequenceEditor(QtWidgets.QWidget):
             return False
         structured_if = simple and contains(workflow_blocks(self.steps()))
         if structured_if:
+            self.action_help.setText("Evaluates the condition once. Only the selected Then or Else path executes; both paths normally continue after the conditional.")
             self.step_title.setText("If condition")
             self.action_combo.setEnabled(False)
         elif simple:
@@ -636,6 +650,8 @@ class SequenceEditor(QtWidgets.QWidget):
             else:
                 widget = QtWidgets.QLineEdit(str(value))
                 widget.editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.text()))
+            if key in FIELD_HELP and not widget.toolTip():
+                widget.setToolTip(FIELD_HELP[key])
             self._field_widgets[key] = widget
             form.addRow(label, widget)
 
@@ -721,6 +737,8 @@ class SequenceEditor(QtWidgets.QWidget):
     def _store_step(self, step):
         self.current.setData(QtCore.Qt.UserRole, step)
         self.label(self.current, step)
+        if self.step_title.text() != "If condition":
+            self.action_help.setText(action_help(step))
         self.dirty = True
         self._sync_json()
         self.refresh_status()
