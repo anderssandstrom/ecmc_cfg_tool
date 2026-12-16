@@ -119,6 +119,22 @@ class SequencePanelTests(unittest.TestCase):
         p.add_step(index=0)
         self.assertEqual([s["id"] for s in p.steps()], [0, 1, 2, 3])
 
+    def test_flow_view_and_target_selection(self):
+        p = self.panel
+        for row in (dict(new_step(9), id=1, Enable=1),
+                    dict(new_step(18), id=4, Enable=1, Args="item=foo;true_step=1"),
+                    dict(new_step(9), id=7, Enable=1)):
+            p.insert(row, p.flow.count())
+        p.flow.setCurrentRow(1)
+        p.refresh_status()
+        p.view_mode.setCurrentIndex(1)
+        self.assertEqual(set(p.graph.nodes), {1,4,7})
+        self.assertIn((4,1), p.graph.edges)
+        self.assertIn((4,7), p.graph.edges)
+        self.assertGreaterEqual(p._field_widgets["arg:true_step"].findData("7"), 0)
+        p._select_graph_step(7)
+        self.assertEqual(p.flow.currentRow(), 2)
+
     def test_execution_highlight_sparse_ids(self):
         p = self.panel
         rows = [dict(new_step(4), id=1, Enable=1), dict(new_step(9), id=7, Enable=1)]

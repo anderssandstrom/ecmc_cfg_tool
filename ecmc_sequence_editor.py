@@ -4,6 +4,7 @@ from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references
 from ecmc_sequence_io import SequenceIO, waveform_text
+from ecmc_sequence_graph_view import SequenceGraph
 from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary
 
 
@@ -100,6 +101,9 @@ class SequenceEditor(QtWidgets.QWidget):
         self.follow = QtWidgets.QCheckBox('Follow execution')
         self.follow.setChecked(True)
         toolbar.addWidget(self.follow)
+        self.view_mode = QtWidgets.QComboBox()
+        self.view_mode.addItems(["List", "Flow"])
+        toolbar.addWidget(self.view_mode)
         toolbar.addStretch()
         layout.addLayout(toolbar)
         online = QtWidgets.QHBoxLayout()
@@ -117,7 +121,12 @@ class SequenceEditor(QtWidgets.QWidget):
         self.library.itemDoubleClicked.connect(lambda _: self.add_step())
         split.addWidget(self.library)
         self.flow = SequenceFlow(self)
-        split.addWidget(self.flow)
+        self.views = QtWidgets.QStackedWidget()
+        self.views.addWidget(self.flow)
+        self.graph = SequenceGraph(self._select_graph_step)
+        self.views.addWidget(self.graph)
+        self.view_mode.currentIndexChanged.connect(self.views.setCurrentIndex)
+        split.addWidget(self.views)
         self.properties = QtWidgets.QWidget()
         properties_layout = QtWidgets.QVBoxLayout(self.properties)
         properties_layout.setContentsMargins(4, 4, 4, 4)
@@ -149,11 +158,26 @@ class SequenceEditor(QtWidgets.QWidget):
         layout.addWidget(self.status)
         self.refresh_status()
 
+    def _select_graph_step(self, slot):
+        if slot is None:
+            return
+        for i, row in enumerate(self.steps()):
+            if row["id"] == slot:
+                self.flow.setCurrentRow(i)
+                break
+
+    def _refresh_graph(self):
+        selected = self.current.data(QtCore.Qt.UserRole)["id"] if self.current is not None else None
+        self.graph.set_steps(self.steps(), self.axes, selected)
+        if self.dirty or self._baseline is None or self._revision_live != self._baseline[1]:
+            self.graph.set_execution(None)
+
     def set_write_protected(self, protected):
         self.protected = bool(protected)
         self.refresh_status()
 
     def refresh_status(self):
+        self._refresh_graph()
         self.status.setText(f"{self.prefix} | {self.flow.count()} steps | "
                             + ("Unsaved changes" if self.dirty else "Saved / unchanged")
                             + " | " + self._live_status)
@@ -301,6 +325,7 @@ class SequenceEditor(QtWidgets.QWidget):
             item.setForeground(QtGui.QBrush(QtGui.QColor("#173b20")) if match else QtGui.QBrush())
             if match:
                 active = item
+        self.graph.set_execution(step_id if active is not None else None, error, self.follow.isChecked())
         if active is not None and self.follow.isChecked():
             self.flow.scrollToItem(active)
 
@@ -403,6 +428,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.current = item
         self._sync_json()
         self._rebuild_fields()
+        self._refresh_graph()
 
     def _rebuild_fields(self):
         self._field_widgets = {}
@@ -432,6 +458,22 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget = QtWidgets.QCheckBox()
                 widget.setChecked(str(value) not in ("", "0", "0.0"))
                 widget.toggled.connect(lambda v, f=field: self._edit_field(f, v))
+            elif kind in ("target", "optional_target"):
+                widget = QtWidgets.QComboBox()
+                widget.setEditable(True)
+                widget.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+                if kind == "optional_target":
+                    widget.addItem("Next enabled step", "")
+                for candidate in self.steps():
+                    if candidate["Enable"]:
+                        target = str(candidate["id"])
+                        widget.addItem(f"{target} — {step_summary(candidate, self.axes)}", target)
+                ix = widget.findData("" if kind == "optional_target" and str(value) == "-1" else str(value))
+                widget.setCurrentIndex(ix)
+                if ix < 0:
+                    widget.setEditText(str(value))
+                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)))
+                widget.lineEdit().editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.currentData() if w.currentIndex() >= 0 and w.currentText() == w.itemText(w.currentIndex()) else w.currentText()))
             elif key == "arg:item":
                 widget = QtWidgets.QComboBox()
                 widget.setEditable(True)
