@@ -127,7 +127,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.views = QtWidgets.QStackedWidget()
         self.workflow = WorkflowView(self)
         self.views.addWidget(self.workflow)
-        self.graph = SequenceGraph(self._select_graph_step)
+        self.graph = SequenceGraph(self._select_graph_step, self)
         self.views.addWidget(self.graph)
         self.views.addWidget(self.flow)
         self.view_mode.currentIndexChanged.connect(self._change_view)
@@ -420,6 +420,53 @@ class SequenceEditor(QtWidgets.QWidget):
         row = dict(step, id=slot)
         rows.insert(index, row)
         return self._commit_order(rows, index)
+
+    def _flow_structure(self):
+        protected, forbidden, scopes = set(), set(), {}
+        def visit(blocks, scope=()):
+            for block in blocks:
+                i = block["index"]
+                scopes[i] = scope
+                if block["kind"] == "if":
+                    protected.update((i,block["skip"],block["end"]))
+                    # Keep branch entry targets anchored to their existing rows.
+                    protected.update((block["then"][0]["index"],block["otherwise"][0]["index"]))
+                    forbidden.update((block["then"][0]["index"],block["otherwise"][0]["index"]))
+                    visit(block["then"],scope+((i,"then"),))
+                    visit(block["otherwise"],scope+((i,"else"),))
+                    scopes[block["skip"]] = scope+((i,"then"),)
+                    scopes[block["end"]] = scope+((i,"else"),)
+        visit(workflow_blocks(self.steps()))
+        return protected, forbidden, scopes
+
+    def can_drag_flow_slot(self,slot):
+        rows = self.steps()
+        source = next((i for i,r in enumerate(rows) if r["id"]==slot),-1)
+        protected,_,_ = self._flow_structure()
+        return self._editing_ready() and source >= 0 and source not in protected
+
+    def can_flow_drop(self,source,index):
+        if not self._editing_ready() or not 0 <= index <= self.flow.count():
+            return False
+        protected,forbidden,scopes = self._flow_structure()
+        if index in forbidden:
+            return False
+        if source[0]=="library":
+            return 0 <= source[1] < len(ACTIONS) and self.flow.count()<self._capacity()
+        rows = self.steps()
+        i = next((i for i,r in enumerate(rows) if r["id"]==source[1]),-1)
+        # Moving across branch boundaries changes conditional membership.
+        # Require an explicit insert instead of silently changing membership.
+        return (i >= 0 and i not in protected and index not in (i,i+1)
+                and scopes.get(i,())==scopes.get(index,()))
+
+    def flow_drop(self,source,index):
+        if not self.can_flow_drop(source,index):
+            return False
+        if source[0]=="library":
+            return self._insert_draft(dict(new_step(source[1]),Enable=1),index)
+        i = next(i for i,r in enumerate(self.steps()) if r["id"]==source[1])
+        return self.reorder_step(i,index)
 
     def _workflow_insertion(self):
         if self.view_mode.currentIndex() != 0:

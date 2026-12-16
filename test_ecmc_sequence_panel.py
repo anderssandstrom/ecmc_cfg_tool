@@ -165,6 +165,25 @@ class SequencePanelTests(unittest.TestCase):
         p.view_mode.setCurrentIndex(2)
         self.assertIn("arg:true_step",p._field_widgets)
 
+    def test_flow_drop_into_both_branches(self):
+        p = self.panel
+        p.add_if_else()
+        self.assertTrue(p.flow_drop(("library",9),2))
+        self.assertTrue(p.flow_drop(("library",9),5))
+        rows = p.steps()
+        self.assertEqual([r["Action"] for r in rows],[18,0,9,19,0,9,0])
+        self.assertEqual(len(p.graph.aliases),2)
+        self.assertFalse(p.can_drag_flow_slot(rows[0]["id"]))
+        self.assertFalse(p.can_flow_drop(("library",9),1))
+        self.assertFalse(p.can_flow_drop(("flow",rows[2]["id"]),6))
+
+    def test_flow_drop_reorder_plain_actions(self):
+        p = self.panel
+        for action in (4,9,6):
+            self.assertTrue(p.flow_drop(("library",action),p.flow.count()))
+        self.assertTrue(p.flow_drop(("flow",0),3))
+        self.assertEqual([r["Action"] for r in p.steps()],[9,6,4])
+
     def test_flow_view_and_target_selection(self):
         p = self.panel
         for row in (dict(new_step(9), id=1, Enable=1),

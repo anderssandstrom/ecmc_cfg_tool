@@ -45,7 +45,7 @@ def structured_layout(rows, axes):
     def width(items):
         return max([WIDTH] + [width(b["then"])+GAP+width(b["otherwise"])
                              for b in items if b["kind"]=="if"])
-    nodes, links, labels, aliases = [], [], [], {}
+    nodes, links, labels, aliases, drops = [], [], [], {}, []
     def connect(points, color="next", arrow=True, target=None, key=None):
         links.append(dict(points=points, color=color, arrow=arrow, target=target, key=key))
     def chain(items, center, top):
@@ -57,6 +57,10 @@ def structured_layout(rows, axes):
             row = rows[i]
             slot = row["id"]
             entry = (center,top)
+            # Before the first branch action is intentionally excluded: the
+            # conditional targets its existing first instruction by identity.
+            if previous is not None or items is blocks:
+                drops.append((center,top-SPACE/2,i))
             if first is None:
                 first = entry
             if previous is not None and row["Enable"]:
@@ -84,6 +88,8 @@ def structured_layout(rows, axes):
                 for dest, color, name, target in ((yes_entry,"true","True",yes_slot),(no_entry,"false","False",no_slot)):
                     connect([(center,top+HEIGHT+12),(center,fork),(dest[0],fork),dest],color,target=target,key=(slot,target))
                     labels.append((dest[0],fork+5,name,color))
+                drops.extend([(left,yes_exit[1]+SPACE/2,block['skip']),
+                              (right,no_exit[1]+SPACE/2,block['end'])])
                 merge = max(yes_exit[1],no_exit[1])+SPACE
                 connect([yes_exit,(left,merge),(center,merge)],"true",False)
                 connect([no_exit,(right,merge),(center,merge)],"false",False)
@@ -148,4 +154,5 @@ def structured_layout(rows, axes):
             points.extend([(x,finish[1]),finish])
         connect(points,color,target=dst if valid else None,key=(src,dst) if valid else None)
         labels.append((x,start[1]-18,label if valid else f"{label} → {dst} (invalid)",color))
-    return dict(nodes=nodes,links=links,labels=labels,aliases=aliases,done=done)
+    drops.append((0,done[1]-SPACE/2,len(rows)))
+    return dict(nodes=nodes,links=links,labels=labels,aliases=aliases,done=done,drops=drops)

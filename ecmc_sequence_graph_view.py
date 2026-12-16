@@ -31,9 +31,16 @@ class FlowEdge(QtWidgets.QGraphicsPathItem):
 
 
 class SequenceGraph(QtWidgets.QGraphicsView):
-    def __init__(self, select):
+    def __init__(self, select, owner=None):
         super().__init__()
         self.select = select
+        self.owner = owner
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+        self.drop_points = []
+        self._drop_markers = []
+        self._press = None
+        self._drag_slot = None
         self.setScene(QtWidgets.QGraphicsScene(self))
         self.setRenderHint(QtGui.QPainter.Antialiasing)
         self._key = None
@@ -56,6 +63,8 @@ class SequenceGraph(QtWidgets.QGraphicsView):
     def _draw(self, rows, axes):
         layout = structured_layout(rows, axes)
         self.aliases = {}
+        self.drop_points = []
+        self._drop_markers = []
         if layout is not None:
             self._draw_structured(layout)
             return
@@ -151,6 +160,8 @@ class SequenceGraph(QtWidgets.QGraphicsView):
             node.setToolTip(detail)
         done = scene.addRect(x+75,end_y,110,32,QtGui.QPen(text_color),QtGui.QBrush(base))
         text("Completion",x+88,end_y+6)
+        self.drop_points = [(x+w/2,20+i*stride-18,i) for i in range(len(rows)+1)]
+        self._make_drop_markers()
         scene.setSceneRect(scene.itemsBoundingRect().adjusted(-25,-20,25,20))
 
     def _draw_structured(self, layout):
@@ -209,7 +220,115 @@ class SequenceGraph(QtWidgets.QGraphicsView):
         x,y = layout["done"]
         scene.addRect(x-55,y,110,30,QtGui.QPen(text_color),QtGui.QBrush(base))
         text("Completion",x,y+6,center=True)
-        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-24,-16,24,16))
+        self.drop_points = layout['drops']
+        self._make_drop_markers()
+        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-24,-20,24,20))
+
+    def _make_drop_markers(self):
+        for x,y,index in self.drop_points:
+            item = self.scene().addEllipse(x-7,y-7,14,14,
+                QtGui.QPen(QtGui.QColor("#5289cf"),2),
+                QtGui.QBrush(QtGui.QColor("#dbeafe")))
+            item.setZValue(10)
+            item.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+            item.hide()
+            self._drop_markers.append(item)
+
+    def _drag_position(self,event):
+        return self.mapToScene(event.position().toPoint() if hasattr(event,"position") else event.pos())
+
+    def _source_slot(self,event):
+        if self.owner is None:
+            return None
+        if event.source() is self.owner.library:
+            return ("library", self.owner.library.currentRow())
+        if event.source() is self and self._drag_slot is not None:
+            return ("flow", self._drag_slot)
+        return None
+
+    def _candidate(self,event):
+        source = self._source_slot(event)
+        if source is None or not self.owner._editing_ready():
+            return None
+        pos = self._drag_position(event)
+        choices = [(math.hypot(pos.x()-x,pos.y()-y),i,index)
+                   for i,(x,y,index) in enumerate(self.drop_points)
+                   if self.owner.can_flow_drop(source,index)]
+        if not choices:
+            return None
+        distance,i,index = min(choices)
+        return (i,index) if distance <= 38 else None
+
+    def _show_markers(self,event=None):
+        source = self._source_slot(event) if event is not None else None
+        candidate = self._candidate(event) if source is not None else None
+        for i,marker in enumerate(self._drop_markers):
+            allowed = source is not None and self.owner.can_flow_drop(source,self.drop_points[i][2])
+            marker.setVisible(allowed)
+            marker.setBrush(QtGui.QBrush(QtGui.QColor("#5289cf" if candidate and candidate[0]==i else "#dbeafe")))
+
+    def dragEnterEvent(self,event):
+        if self._source_slot(event) is not None and self.owner._editing_ready():
+            event.acceptProposedAction()
+            self._show_markers(event)
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self,event):
+        self._show_markers(event)
+        if self._candidate(event) is not None:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self,event):
+        self._show_markers()
+        event.accept()
+
+    def dropEvent(self,event):
+        candidate = self._candidate(event)
+        source = self._source_slot(event)
+        self._show_markers()
+        if candidate is not None and self.owner.flow_drop(source,candidate[1]):
+            # Copy action prevents QListWidget from removing library entries.
+            event.setDropAction(QtCore.Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def mousePressEvent(self,event):
+        self._press = event.pos()
+        self._drag_slot = None
+        item = self.itemAt(event.pos())
+        while item is not None and not isinstance(item,FlowNode):
+            item = item.parentItem()
+        if isinstance(item,FlowNode) and event.button()==QtCore.Qt.LeftButton:
+            self._drag_slot = item.slot
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if (self.owner is not None and self._drag_slot is not None and self._press is not None
+                and event.buttons() & QtCore.Qt.LeftButton
+                and (event.pos()-self._press).manhattanLength() >= QtWidgets.QApplication.startDragDistance()):
+            if not self.owner.can_drag_flow_slot(self._drag_slot):
+                return
+            drag = QtGui.QDrag(self)
+            mime = QtCore.QMimeData()
+            mime.setText("ECMC sequence action")
+            drag.setMimeData(mime)
+            if hasattr(drag,"exec_"):
+                drag.exec_(QtCore.Qt.CopyAction)
+            else:
+                drag.exec(QtCore.Qt.CopyAction)
+            self._drag_slot = None
+            self._press = None
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        self._press = None
+        self._drag_slot = None
+        super().mouseReleaseEvent(event)
 
     def set_selected(self, slot):
         self.selected = self.aliases.get(slot,slot)
