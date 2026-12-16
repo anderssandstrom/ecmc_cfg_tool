@@ -119,6 +119,18 @@ class SequencePanelTests(unittest.TestCase):
         p.add_step(index=0)
         self.assertEqual([s["id"] for s in p.steps()], [0, 1, 2, 3])
 
+    def test_if_else_template_and_named_targets(self):
+        p = self.panel
+        p.add_if_else()
+        rows = p.steps()
+        self.assertEqual([r["Action"] for r in rows], [18,0,19,0,0])
+        self.assertEqual(rows[0]["Args"], "op=eq;value=0;true_step=1;false_step=3")
+        self.assertEqual(rows[2]["Args"], "target=4")
+        self.assertIn("If 1 - Then", p._field_widgets["arg:true_step"].currentText())
+        self.assertIn("If 1 - Else", p._field_widgets["arg:false_step"].currentText())
+        p.flow.setCurrentRow(2)
+        self.assertIn("If 1 - End", p._field_widgets["arg:target"].currentText())
+
     def test_flow_view_and_target_selection(self):
         p = self.panel
         for row in (dict(new_step(9), id=1, Enable=1),

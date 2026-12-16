@@ -1,6 +1,6 @@
 """Offline tests for the sequence document and EPICS transport."""
 import unittest
-from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order, rename_step_id, validate_execution_order
+from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order, rename_step_id, validate_execution_order, insert_if_else
 from ecmc_sequence_io import SequenceIO, waveform_text
 
 
@@ -97,6 +97,19 @@ class DocumentTests(unittest.TestCase):
         for invalid in (-1, 3, 8):
             with self.assertRaises(ValueError):
                 rename_step_id(rows, 1, invalid, 8)
+
+    def test_if_else_paths(self):
+        from ecmc_sequence_graph import flow_edges
+        rows = insert_if_else([step(10,9)], 0, 16)
+        edges = {(a,b,label) for a,b,label,valid in flow_edges(rows) if valid}
+        ids = [r["id"] for r in rows]
+        self.assertIn((ids[0],ids[1],"True"), edges)
+        self.assertIn((ids[0],ids[3],"False"), edges)
+        self.assertIn((ids[2],ids[4],"Goto"), edges)
+        self.assertIn((ids[3],ids[4],""), edges)
+        self.assertNotIn((ids[2],ids[3],""), edges)
+        with self.assertRaises(ValueError):
+            insert_if_else([], 0, 4)
 
     def test_missing_target_and_capacity(self):
         with self.assertRaises(ValueError): remap_order([step(0, 19, Args="target=3")], 8)

@@ -2,10 +2,10 @@
 import json
 from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references
+from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references, insert_if_else
 from ecmc_sequence_io import SequenceIO, waveform_text
 from ecmc_sequence_graph_view import SequenceGraph
-from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary
+from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary, target_caption, named_target
 
 
 class TaskSignals(QtCore.QObject):
@@ -93,6 +93,7 @@ class SequenceEditor(QtWidgets.QWidget):
         toolbar = QtWidgets.QHBoxLayout()
         for title, callback in (("Load file", self.load_file),
                                 ("Save file", self.save_file),
+                                ("If / Else", self.add_if_else),
                                 ("Duplicate", self.duplicate),
                                 ("Delete", self.remove)):
             button = QtWidgets.QPushButton(title)
@@ -177,6 +178,9 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def refresh_status(self):
+        for i in range(self.flow.count()):
+            item = self.flow.item(i)
+            self.label(item, item.data(QtCore.Qt.UserRole))
         self._refresh_graph()
         self.status.setText(f"{self.prefix} | {self.flow.count()} steps | "
                             + ("Unsaved changes" if self.dirty else "Saved / unchanged")
@@ -341,8 +345,12 @@ class SequenceEditor(QtWidgets.QWidget):
         return item
 
     def label(self, item, step):
-        item.setText(f"{step['id']:03d}  {step_summary(step, self.axes)}  "
-                     f"{step.get('Name', '')}" + ("" if step["Enable"] else " [disabled]"))
+        detail = step_summary(step, self.axes)
+        if step["Action"] == 19:
+            detail = "Goto " + named_target(self.steps(), field_value(step, SCHEMA[19][0]), self.axes)
+        item.setText(f"{step['id']:03d}  {step.get('Name', '') or detail}"
+                     + (f" — {detail}" if step.get("Name") and step["Name"] != detail else "")
+                     + ("" if step["Enable"] else " [disabled]"))
 
     def _capacity(self):
         return self._baseline[0] if self._baseline is not None else 256
@@ -409,6 +417,18 @@ class SequenceEditor(QtWidgets.QWidget):
         step = dict(new_step(action), Enable=1)
         self._insert_draft(step, self.flow.count() if index is None else index)
 
+    def add_if_else(self, checked=False):
+        if not self._editing_ready():
+            return
+        index = self.flow.currentRow() + 1 if self.flow.currentRow() >= 0 else self.flow.count()
+        try:
+            rows = insert_if_else(self.steps(), index, self._capacity())
+        except (ValueError, TypeError) as ex:
+            self.validation.setText(str(ex))
+            return
+        self._replace_draft(rows, index)
+        self.validation.setText("Choose a condition, then change the Then and Else placeholders to actions. Keep the skip and end steps.")
+
     def _toggle_advanced(self, enabled):
         self.props.setVisible(enabled)
         self.form_scroll.setVisible(not enabled)
@@ -460,20 +480,24 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget.toggled.connect(lambda v, f=field: self._edit_field(f, v))
             elif kind in ("target", "optional_target"):
                 widget = QtWidgets.QComboBox()
-                widget.setEditable(True)
-                widget.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+                widget.setEditable(False)
                 if kind == "optional_target":
                     widget.addItem("Next enabled step", "")
+                else:
+                    widget.addItem("Select destination…", None)
                 for candidate in self.steps():
                     if candidate["Enable"]:
                         target = str(candidate["id"])
-                        widget.addItem(f"{target} — {step_summary(candidate, self.axes)}", target)
+                        widget.addItem(f"{target_caption(candidate, self.axes)} [#{target}]", target)
                 ix = widget.findData("" if kind == "optional_target" and str(value) == "-1" else str(value))
-                widget.setCurrentIndex(ix)
                 if ix < 0:
-                    widget.setEditText(str(value))
-                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)))
-                widget.lineEdit().editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.currentData() if w.currentIndex() >= 0 and w.currentText() == w.itemText(w.currentIndex()) else w.currentText()))
+                    if str(value):
+                        widget.addItem(f"Invalid destination [#{value}]", str(value))
+                        ix = widget.count()-1
+                    else:
+                        ix = 0
+                widget.setCurrentIndex(ix)
+                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)) if w.itemData(i) is not None else None)
             elif key == "arg:item":
                 widget = QtWidgets.QComboBox()
                 widget.setEditable(True)

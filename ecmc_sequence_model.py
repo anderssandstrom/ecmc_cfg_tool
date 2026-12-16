@@ -177,3 +177,38 @@ def incoming_references(steps, step_id):
                 except ValueError:
                     pass
     return references
+
+
+def insert_if_else(steps, index, capacity=256):
+    """Insert a safe, explicit branch skeleton using ordinary ECMC steps.
+
+    Both paths are NOP placeholders. The condition is intentionally incomplete
+    until the user selects a data item. No motion is generated automatically.
+    """
+    if not 0 <= index <= len(steps):
+        raise ValueError("Invalid insertion position")
+    validate({"version": 1, "steps": steps})
+    used = {row["id"] for row in steps}
+    free = [i for i in range(capacity) if i not in used
+            and not incoming_references(steps, i)]
+    if len(free) < 5:
+        raise ValueError("If/Else requires five free step slots")
+    # Prefer new slots above the existing range, preserving IDs on append.
+    free.sort(key=lambda i: (i <= max(used, default=-1), i))
+    cond, yes, jump, no, end = free[:5]
+    prefix = "If"
+    names = {row["Name"] for row in steps}
+    n = 1
+    while any(f"{prefix} {n}{suffix}" in names
+              for suffix in ("", " - Then", " - Skip else", " - Else", " - End")):
+        n += 1
+    prefix += f" {n}"
+    block = [
+        dict(new_step(18), id=cond, Enable=1, Name=prefix,
+             Args=f"op=eq;value=0;true_step={yes};false_step={no}"),
+        dict(new_step(0), id=yes, Enable=1, Name=prefix+" - Then"),
+        dict(new_step(19), id=jump, Enable=1, Name=prefix+" - Skip else", Args=f"target={end}"),
+        dict(new_step(0), id=no, Enable=1, Name=prefix+" - Else"),
+        dict(new_step(0), id=end, Enable=1, Name=prefix+" - End"),
+    ]
+    return remap_order(steps[:index] + block + steps[index:], capacity)

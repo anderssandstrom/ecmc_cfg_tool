@@ -1,7 +1,7 @@
 """Qt control-flow view; no IOC writes or independent configuration."""
 import math
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_sequence_fields import step_summary, arg_value
+from ecmc_sequence_fields import step_summary, arg_value, named_target
 from ecmc_sequence_graph import flow_edges
 
 
@@ -133,6 +133,8 @@ class SequenceGraph(QtWidgets.QGraphicsView):
             scene.addItem(node)
             self.nodes[slot] = (node, bool(row["Enable"]), action)
             detail = step_summary(row, axes)
+            if action == 19:
+                detail = 'Goto ' + named_target(rows, arg_value(row, 'target'), axes)
             if action in (16,18):
                 detail = f"{arg_value(row,'item')} {arg_value(row,'op','eq')} {arg_value(row,'value','0')}"
             font = QtGui.QFontMetrics(self.font())

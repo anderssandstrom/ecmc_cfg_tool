@@ -124,3 +124,19 @@ def step_summary(step, axes=None):
     if action == 19:
         return f"Goto step {arg_value(step, 'target')}"
     return ACTIONS[action]
+
+
+def target_caption(step, axes=None):
+    """Names are presentation only; stable numeric references remain on wire."""
+    return step["Name"].strip() or step_summary(step, axes)
+
+
+def named_target(rows, value, axes=None):
+    try:
+        slot = int(value)
+    except (TypeError, ValueError):
+        return str(value) or "Not selected"
+    for row in rows:
+        if row["id"] == slot:
+            return target_caption(row, axes)
+    return f"Missing step {slot}"
