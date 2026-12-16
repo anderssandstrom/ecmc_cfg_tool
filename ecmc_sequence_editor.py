@@ -52,11 +52,12 @@ class SequenceFlow(QtWidgets.QListWidget):
 
 
 class SequenceEditor(QtWidgets.QWidget):
-    def __init__(self, prefix="", demo=False, axes=(), sequences=()):
+    def __init__(self, prefix="", demo=False, axes=(), sequences=(), data_items=()):
         super().__init__()
         self.prefix = prefix
         self.axes = {str(a["id"]): a.get("name", str(a["id"])) for a in axes}
         self.sequences = {str(s["id"]): s.get("name", str(s["id"])) for s in sequences}
+        self.data_items = dict(data_items)
         self._field_widgets = {}
         self._invalid_fields = set()
         self.dirty = False
@@ -365,6 +366,26 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget = QtWidgets.QCheckBox()
                 widget.setChecked(str(value) not in ("", "0", "0.0"))
                 widget.toggled.connect(lambda v, f=field: self._edit_field(f, v))
+            elif key == "arg:item":
+                widget = QtWidgets.QComboBox()
+                widget.setEditable(True)
+                widget.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+                choices = dict(self.data_items)
+                if step["Action"] in (11, 13):
+                    choices = {"soft": "Software trigger", **choices}
+                for descriptor, description in sorted(choices.items()):
+                    widget.addItem(descriptor, descriptor)
+                    widget.setItemData(widget.count() - 1, description, QtCore.Qt.ToolTipRole)
+                widget.setCurrentIndex(-1)
+                widget.setEditText(str(value))
+                widget.setToolTip("Suggestions from configured axes and slave types; custom items can be typed. IOC Compile validates the actual item and access.")
+                completer = widget.completer()
+                if completer is not None:
+                    completer.setCaseSensitivity(QtCore.Qt.CaseInsensitive)
+                    completer.setFilterMode(QtCore.Qt.MatchContains)
+                    completer.setCompletionMode(QtWidgets.QCompleter.PopupCompletion)
+                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)))
+                widget.lineEdit().editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.currentText().strip()))
             elif kind in ("axis", "sequence", "op"):
                 widget = QtWidgets.QComboBox()
                 choices = self.axes if kind == "axis" else self.sequences if kind == "sequence" else {

@@ -1905,8 +1905,20 @@ class IocNavigator(QtWidgets.QMainWindow):
             if getattr(widget, "_sequence_key", None) == key:
                 self.tabs.setCurrentIndex(index)
                 return
-        pane = SequenceEditor(prefix, demo=self._demo, axes=self._snapshot.get("axes", []),
-                              sequences=self._snapshot.get("sequences", []))
+        from ecmc_fast_source_discovery import axis_sources, catalog_ethercat_sources
+        axes = self._snapshot.get("axes", [])
+        suggestions = list(axis_sources(axes))
+        # Bit-qualified fast sampler sources are not necessarily scalar
+        # sequencer data items; suggest the underlying word instead.
+        suggestions = [(name, label) for name, label in suggestions
+                       if not name.rsplit(".", 1)[-1].isdigit()]
+        try:
+            suggestions.extend(catalog_ethercat_sources(self._snapshot))
+        except (OSError, ValueError, KeyError):
+            pass  # Offline or missing catalog: manual entry still works.
+        pane = SequenceEditor(prefix, demo=self._demo, axes=axes,
+                              sequences=self._snapshot.get("sequences", []),
+                              data_items=suggestions)
         pane._sequence_key = key
         pane.sequence_id = sequence_id
         pane.sequence_pv_prefix = data.get("pv_prefix", "")

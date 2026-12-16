@@ -57,6 +57,23 @@ class SequencePanelTests(unittest.TestCase):
         p.advanced.setChecked(True)
         self.assertTrue(p.props.isVisible())
 
+    def test_data_item_suggestions(self):
+        p = self.panel
+        p.data_items = {"ec0.s3.binaryInput01": "EL1008", "ax1.enc.actpos": "X"}
+        p.library.setCurrentRow(8)
+        p.add_step()
+        widget = p._field_widgets["arg:item"]
+        self.assertEqual(widget.findText("soft"), -1)
+        self.assertGreaterEqual(widget.findText("ec0.s3.binaryInput01"), 0)
+        widget.setEditText("ec0.s3.binaryInput01")
+        widget.lineEdit().editingFinished.emit()
+        self.assertIn("item=ec0.s3.binaryInput01", p.steps()[0]["Args"])
+        widget.setEditText("custom.signal")
+        widget.lineEdit().editingFinished.emit()
+        self.assertIn("item=custom.signal", p.steps()[0]["Args"])
+        p.action_combo.setCurrentIndex(13)
+        self.assertGreaterEqual(p._field_widgets["arg:item"].findText("soft"), 0)
+
     def test_edit_step_id(self):
         p = self.panel
         first = p.insert(dict(new_step(9), id=1, Enable=1), 0)
