@@ -1,7 +1,7 @@
-#!/usr/bin/env python3
-
-from ecmc_daq_qt import main
-
-
+"""Compatibility entry point for apps.ecmc_fft_qt."""
+import sys
+from apps import ecmc_fft_qt as _implementation
 if __name__ == "__main__":
-    main()
+    _implementation.main()
+else:
+    sys.modules[__name__] = _implementation
