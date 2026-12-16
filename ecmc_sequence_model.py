@@ -87,3 +87,36 @@ def remap_order(steps, capacity):
         result.append(row)
     validate({"version": 1, "steps": result})
     return result
+
+
+def rename_step_id(steps, old_id, new_id, capacity=256):
+    """Rename a slot and its incoming references; return steps in ID order."""
+    validate({"version": 1, "steps": steps})
+    ids = {s["id"] for s in steps}
+    if old_id not in ids:
+        raise ValueError("Unknown step ID")
+    if type(new_id) is not int or not 0 <= new_id < capacity:
+        raise ValueError(f"Step ID must be between 0 and {capacity - 1}")
+    if new_id == old_id:
+        return steps
+    if new_id in ids:
+        raise ValueError(f"Step ID {new_id} already exists")
+    result = []
+    for step in steps:
+        row = dict(step, id=new_id if step["id"] == old_id else step["id"])
+        keys = ({ "target" } if row["Action"] == 19 else
+                {"true_step", "false_step", "true", "false"} if row["Action"] == 18 else set())
+        tokens = []
+        for token in row["Args"].split(";"):
+            key, sep, value = token.partition("=")
+            if sep and key in keys:
+                try:
+                    if int(value) == old_id:
+                        token = key + "=" + str(new_id)
+                except ValueError:
+                    pass  # Preserve incomplete draft arguments.
+            tokens.append(token)
+        row["Args"] = ";".join(tokens)
+        result.append(row)
+    validate({"version": 1, "steps": result})
+    return sorted(result, key=lambda row: row["id"])

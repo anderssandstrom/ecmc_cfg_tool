@@ -42,7 +42,7 @@ class SequencePanelTests(unittest.TestCase):
         p.library.setCurrentRow(9)
         p.add_step()
         self.assertFalse(p.props.isVisible())
-        self.assertEqual(set(p._field_widgets), {"Name", "Enable", "TimeoutMs"})
+        self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs"})
         duration = p._field_widgets["TimeoutMs"]
         duration.setText("500")
         duration.editingFinished.emit()
@@ -56,6 +56,24 @@ class SequencePanelTests(unittest.TestCase):
         self.assertNotIn("Axis", p._field_widgets)
         p.advanced.setChecked(True)
         self.assertTrue(p.props.isVisible())
+
+    def test_edit_step_id(self):
+        p = self.panel
+        first = p.insert(dict(new_step(9), id=1, Enable=1), 0)
+        p.insert(dict(new_step(19), id=3, Enable=1, Args="target=1"), 1)
+        p.flow.setCurrentItem(first)
+        widget = p._field_widgets["id"]
+        widget.setText("3")
+        widget.editingFinished.emit()
+        self.assertIn("id", p._invalid_fields)
+        self.assertEqual(p.steps()[0]["id"], 1)
+        widget.setText("7")
+        widget.editingFinished.emit()
+        self.app.processEvents()
+        self.assertEqual([s["id"] for s in p.steps()], [3, 7])
+        self.assertEqual(p.steps()[0]["Args"], "target=7")
+        self.assertTrue(p.dirty)
+        self.assertFalse(p._invalid_fields)
 
     def test_execution_highlight_sparse_ids(self):
         p = self.panel

@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
-from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads
+from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id
 from ecmc_sequence_io import SequenceIO, waveform_text
 from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary
 
@@ -353,6 +353,11 @@ class SequenceEditor(QtWidgets.QWidget):
             return
         step = self.current.data(QtCore.Qt.UserRole)
         self.step_title.setText(f"Step {step['id']}")
+        id_edit = QtWidgets.QLineEdit(str(step["id"]))
+        id_edit.setToolTip("Change the execution slot; branch and goto references follow the step.")
+        id_edit.editingFinished.connect(lambda w=id_edit: self._rename_id(w))
+        self._field_widgets["id"] = id_edit
+        form.addRow("Step ID", id_edit)
         for field in COMMON + SCHEMA[step["Action"]]:
             key, label, kind, default = field
             value = field_value(step, field)
@@ -380,6 +385,49 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget.editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.text()))
             self._field_widgets[key] = widget
             form.addRow(label, widget)
+
+    def _rename_id(self, widget):
+        if self.current is None or self._running or self._task is not None:
+            return
+        if widget is not self._field_widgets.get("id"):
+            return
+        old_id = self.current.data(QtCore.Qt.UserRole)["id"]
+        try:
+            new_id = int(widget.text())
+            capacity = self._baseline[0] if self._baseline is not None else 256
+            steps = self.steps()
+            if new_id != old_id:
+                if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
+                    raise ValueError("Apply or undo drag reordering before changing step IDs.")
+                rows = rename_step_id(steps, old_id, new_id, capacity)
+        except (ValueError, TypeError) as ex:
+            self._invalid_fields.add("id")
+            widget.setStyleSheet("border: 1px solid red")
+            self.validation.setText(str(ex))
+            return
+        self._invalid_fields.discard("id")
+        widget.setStyleSheet("")
+        if not self._invalid_fields:
+            self.validation.clear()
+        if new_id == old_id:
+            return
+        # Do not rebuild the form while its editingFinished signal is running.
+        # Update items in place, then sort by their zero-padded ID label.
+        by_id = {row["id"]: row for row in rows}
+        for i in range(self.flow.count()):
+            item = self.flow.item(i)
+            slot = item.data(QtCore.Qt.UserRole)["id"]
+            row = by_id[new_id if slot == old_id else slot]
+            item.setData(QtCore.Qt.UserRole, row)
+            self.label(item, row)
+        self.flow.sortItems()
+        self.step_title.setText(f"Step {new_id}")
+        self.dirty = True
+        self._sync_json()
+        self.refresh_status()
+        # Refresh any self-reference fields after the signal returns.
+        current = self.current
+        QtCore.QTimer.singleShot(0, lambda: self._rebuild_fields() if self.current is current else None)
 
     def _change_action(self, action):
         if self.current is None or action < 0 or self._running or self._task is not None:

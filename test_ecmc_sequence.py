@@ -1,6 +1,6 @@
 """Offline tests for the sequence document and EPICS transport."""
 import unittest
-from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order
+from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order, rename_step_id
 from ecmc_sequence_io import SequenceIO, waveform_text
 
 
@@ -84,6 +84,19 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in result], [1, 4, 7])
         self.assertEqual(result[0]["Args"], "target=4")
         self.assertEqual(result[2]["Args"], "item=foo;true_step=1;false_step=4")
+
+    def test_rename_step_id(self):
+        rows = [step(1), step(3, 19, Args="target=1"),
+                step(5, 18, Args="item=foo;true=1;false_step=3")]
+        renamed = rename_step_id(rows, 1, 6, 8)
+        self.assertEqual([s["id"] for s in renamed], [3, 5, 6])
+        self.assertEqual(renamed[0]["Args"], "target=6")
+        self.assertEqual(renamed[1]["Args"], "item=foo;true=6;false_step=3")
+        self.assertEqual(remap_order(renamed, 8), renamed)
+        self.assertEqual(rows[0]["id"], 1)
+        for invalid in (-1, 3, 8):
+            with self.assertRaises(ValueError):
+                rename_step_id(rows, 1, invalid, 8)
 
     def test_missing_target_and_capacity(self):
         with self.assertRaises(ValueError): remap_order([step(0, 19, Args="target=3")], 8)
