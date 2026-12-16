@@ -93,6 +93,12 @@ JSON file, then **Apply**, **Compile**, **Arm** and **Start**. Apply changes the
 IOC configuration; it does not start execution. Review the exact Instructions
 before applying motion changes. Online writes require write access.
 
+**Export IOC commands** previews the current draft and can copy or save a `.cmd`
+file. Replace the existing definition of that sequence ID before application
+mode; the export does not compile, arm or start motion. Empty name, transition
+and error labels use conventional defaults. Unsupported text delimiters are
+rejected rather than silently corrupted. JSON/YAML remains the lossless format.
+
 **Move velocity** normally advances after issuing the command; with Wait for
 target velocity enabled it waits for the actual velocity within tolerance.
 Motion continues afterwards. **Arm time trigger** and **Arm position trigger**

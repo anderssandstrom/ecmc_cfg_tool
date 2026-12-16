@@ -4,6 +4,7 @@ from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
 from .ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references, insert_if_else
 from .ecmc_sequence_io import SequenceIO, waveform_text
+from .ecmc_sequence_export import startup_commands
 from .ecmc_sequence_graph_view import SequenceGraph
 from .ecmc_sequence_help import ACTION_HELP, FIELD_HELP, action_help
 from .ecmc_sequence_workflow_view import WorkflowView
@@ -96,6 +97,7 @@ class SequenceEditor(QtWidgets.QWidget):
         toolbar = QtWidgets.QHBoxLayout()
         for title, callback in (("Load file", self.load_file),
                                 ("Save file", self.save_file),
+                                ("Export IOC commands", self.export_startup),
                                 ("If / Else", self.add_if_else),
                                 ("Duplicate", self.duplicate),
                                 ("Delete", self.remove)):
@@ -823,3 +825,49 @@ class SequenceEditor(QtWidgets.QWidget):
             return
         self.dirty = False
         self.refresh_status()
+
+    def export_startup(self):
+        if self.props.styleSheet() or self._invalid_fields:
+            QtWidgets.QMessageBox.warning(self, "Export failed", "Correct invalid step properties first.")
+            return
+        sequence_id = int(self.sequence_id) if self.sequence_id is not None else 0
+        prefix = self.prefix.rstrip(":") + ":"
+        record_prefix = (self.sequence_pv_prefix[len(prefix):]
+                         if self.sequence_pv_prefix.startswith(prefix) else f"Seq{sequence_id}-")
+        record_prefix = record_prefix or f"Seq{sequence_id}-"
+        try:
+            commands = startup_commands(self.steps(), sequence_id, self._capacity(), record_prefix)
+        except Exception as ex:
+            QtWidgets.QMessageBox.warning(self, "Export failed", str(ex))
+            return
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Export IOC startup commands")
+        layout = QtWidgets.QVBoxLayout(dialog)
+        label = QtWidgets.QLabel("Export of the current editor draft. Replace the existing sequence definition; "
+                                 "do not append a duplicate ID. Empty text labels use standard defaults. "
+                                 "Review before using. No motion is started.")
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        preview = QtWidgets.QPlainTextEdit(commands)
+        preview.setReadOnly(True)
+        layout.addWidget(preview)
+        buttons = QtWidgets.QHBoxLayout()
+        for title, callback in (("Copy to clipboard", lambda: QtWidgets.QApplication.clipboard().setText(commands)),
+                                ("Save .cmd", lambda: save()), ("Close", dialog.accept)):
+            button = QtWidgets.QPushButton(title)
+            button.clicked.connect(callback)
+            buttons.addWidget(button)
+        def save():
+            filename, _ = QtWidgets.QFileDialog.getSaveFileName(dialog, "Save startup commands",
+                                                               f"sequence{sequence_id}.cmd", "IOC startup (*.cmd)")
+            if filename:
+                try:
+                    path = Path(filename)
+                    if not path.suffix:
+                        path = path.with_suffix(".cmd")
+                    path.write_text(commands, encoding="utf-8")
+                except OSError as ex:
+                    QtWidgets.QMessageBox.warning(dialog, "Save failed", str(ex))
+        layout.addLayout(buttons)
+        dialog.resize(850, 480)
+        dialog.exec_()
