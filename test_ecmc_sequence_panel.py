@@ -121,6 +121,7 @@ class SequencePanelTests(unittest.TestCase):
 
     def test_if_else_template_and_named_targets(self):
         p = self.panel
+        p.view_mode.setCurrentIndex(2)
         p.add_if_else()
         rows = p.steps()
         self.assertEqual([r["Action"] for r in rows], [18,0,19,0,0])
@@ -130,6 +131,20 @@ class SequencePanelTests(unittest.TestCase):
         self.assertIn("If 1 - Else", p._field_widgets["arg:false_step"].currentText())
         p.flow.setCurrentRow(2)
         self.assertIn("If 1 - End", p._field_widgets["arg:target"].currentText())
+
+    def test_simple_workflow_hides_generated_instructions(self):
+        p = self.panel
+        p.add_if_else()
+        self.assertEqual(p.workflow.topLevelItemCount(), 1)
+        node = p.workflow.topLevelItem(0)
+        self.assertEqual(node.childCount(), 2)
+        self.assertEqual(node.child(0).text(0), "THEN")
+        self.assertEqual(node.child(1).text(0), "ELSE")
+        self.assertNotIn("arg:true_step", p._field_widgets)
+        self.assertFalse(p.action_combo.isEnabled())
+        p.view_mode.setCurrentIndex(2)
+        self.assertIn("arg:true_step", p._field_widgets)
+        self.assertEqual(p.flow.count(), 5)
 
     def test_flow_view_and_target_selection(self):
         p = self.panel

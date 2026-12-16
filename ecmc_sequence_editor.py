@@ -5,6 +5,8 @@ from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads, rename_step_id, remap_order, validate_execution_order, incoming_references, insert_if_else
 from ecmc_sequence_io import SequenceIO, waveform_text
 from ecmc_sequence_graph_view import SequenceGraph
+from ecmc_sequence_workflow_view import WorkflowView
+from ecmc_sequence_workflow import workflow_blocks
 from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary, target_caption, named_target
 
 
@@ -103,7 +105,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.follow.setChecked(True)
         toolbar.addWidget(self.follow)
         self.view_mode = QtWidgets.QComboBox()
-        self.view_mode.addItems(["List", "Flow"])
+        self.view_mode.addItems(["Workflow", "Flow", "Instructions"])
         toolbar.addWidget(self.view_mode)
         toolbar.addStretch()
         layout.addLayout(toolbar)
@@ -123,10 +125,12 @@ class SequenceEditor(QtWidgets.QWidget):
         split.addWidget(self.library)
         self.flow = SequenceFlow(self)
         self.views = QtWidgets.QStackedWidget()
-        self.views.addWidget(self.flow)
+        self.workflow = WorkflowView(self)
+        self.views.addWidget(self.workflow)
         self.graph = SequenceGraph(self._select_graph_step)
         self.views.addWidget(self.graph)
-        self.view_mode.currentIndexChanged.connect(self.views.setCurrentIndex)
+        self.views.addWidget(self.flow)
+        self.view_mode.currentIndexChanged.connect(self._change_view)
         split.addWidget(self.views)
         self.properties = QtWidgets.QWidget()
         properties_layout = QtWidgets.QVBoxLayout(self.properties)
@@ -159,6 +163,11 @@ class SequenceEditor(QtWidgets.QWidget):
         layout.addWidget(self.status)
         self.refresh_status()
 
+    def _change_view(self,index):
+        self.views.setCurrentIndex(index)
+        self._rebuild_fields()
+        self._refresh_graph()
+
     def _select_graph_step(self, slot):
         if slot is None:
             return
@@ -170,6 +179,7 @@ class SequenceEditor(QtWidgets.QWidget):
     def _refresh_graph(self):
         selected = self.current.data(QtCore.Qt.UserRole)["id"] if self.current is not None else None
         self.graph.set_steps(self.steps(), self.axes, selected)
+        self.workflow.set_steps(self.steps(), self.axes, selected)
         if self.dirty or self._baseline is None or self._revision_live != self._baseline[1]:
             self.graph.set_execution(None)
 
@@ -200,7 +210,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.flow.setAcceptDrops(self._task is None and not self._running)
         self.props.setReadOnly(self._task is not None or self._running)
         self.form_scroll.setEnabled(self._task is None and not self._running)
-        self.action_combo.setEnabled(self.current is not None and self._task is None and not self._running)
+        self.action_combo.setEnabled(self.current is not None and self._task is None and not self._running and not (self.view_mode.currentIndex() == 0 and self.step_title.text() == 'If condition'))
 
     def online_action(self, title):
         if not self.online_buttons[title].isEnabled():
@@ -410,24 +420,46 @@ class SequenceEditor(QtWidgets.QWidget):
         rows.insert(index, row)
         return self._commit_order(rows, index)
 
+    def _workflow_insertion(self):
+        if self.view_mode.currentIndex() != 0:
+            return self.flow.currentRow()+1 if self.flow.currentRow() >= 0 else self.flow.count()
+        item = self.workflow.currentItem()
+        if item is not None:
+            index = item.data(0,QtCore.Qt.UserRole+1)
+            if index is not None:
+                return index
+        selected = self.flow.currentRow()
+        def find(blocks):
+            for block in blocks:
+                if block["kind"] == "if":
+                    if block["index"] == selected:
+                        return block["end"]+1
+                    nested = find(block["then"]+block["otherwise"])
+                    if nested is not None:
+                        return nested
+            return None
+        after = find(workflow_blocks(self.steps()))
+        return after if after is not None else selected+1 if selected >= 0 else self.flow.count()
+
     def add_step(self, checked=False, index=None):
         action = self.library.currentRow()
         if action < 0:
             return
         step = dict(new_step(action), Enable=1)
-        self._insert_draft(step, self.flow.count() if index is None else index)
+        self._insert_draft(step, self._workflow_insertion() if index is None else index)
 
-    def add_if_else(self, checked=False):
+    def add_if_else(self, checked=False, index=None):
         if not self._editing_ready():
             return
-        index = self.flow.currentRow() + 1 if self.flow.currentRow() >= 0 else self.flow.count()
+        if index is None:
+            index = self._workflow_insertion()
         try:
             rows = insert_if_else(self.steps(), index, self._capacity())
         except (ValueError, TypeError) as ex:
             self.validation.setText(str(ex))
             return
         self._replace_draft(rows, index)
-        self.validation.setText("Choose a condition, then change the Then and Else placeholders to actions. Keep the skip and end steps.")
+        self.validation.setText("Choose a condition. Select a Then or Else action to edit it; right-click a branch to add more actions.")
 
     def _toggle_advanced(self, enabled):
         self.props.setVisible(enabled)
@@ -471,7 +503,27 @@ class SequenceEditor(QtWidgets.QWidget):
         id_edit.editingFinished.connect(lambda w=id_edit: self._rename_id(w))
         self._field_widgets["id"] = id_edit
         form.addRow("Step ID", id_edit)
+        simple = self.view_mode.currentIndex() == 0
+        id_edit.setVisible(not simple)
+        id_label = form.labelForField(id_edit)
+        if id_label is not None:
+            id_label.setVisible(not simple)
+        structured_if = False
+        def contains(blocks):
+            for block in blocks:
+                if block["kind"] == "if":
+                    if block["index"] == self.flow.currentRow() or contains(block["then"]+block["otherwise"]):
+                        return True
+            return False
+        structured_if = simple and contains(workflow_blocks(self.steps()))
+        if structured_if:
+            self.step_title.setText("If condition")
+            self.action_combo.setEnabled(False)
+        elif simple:
+            self.step_title.setText("Action properties")
         for field in COMMON + SCHEMA[step["Action"]]:
+            if structured_if and field[2] in ("target","optional_target"):
+                continue
             key, label, kind, default = field
             value = field_value(step, field)
             if kind == "bool":
@@ -583,6 +635,8 @@ class SequenceEditor(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, lambda: self._rebuild_fields() if self.current is current else None)
 
     def _change_action(self, action):
+        if self.view_mode.currentIndex() == 0 and self.step_title.text() == 'If condition':
+            return
         if self.current is None or action < 0 or self._running or self._task is not None:
             return
         old = self.current.data(QtCore.Qt.UserRole)
@@ -642,12 +696,18 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def duplicate(self):
+        if self.view_mode.currentIndex() == 0 and self.step_title.text() == 'If condition':
+            self.validation.setText('Use Instructions to duplicate low-level conditional instructions.')
+            return
         if self.current is None:
             return
         self._insert_draft(dict(self.current.data(QtCore.Qt.UserRole)), self.flow.currentRow()+1)
 
     def remove(self):
         if not self._editing_ready() or self.flow.currentRow() < 0:
+            return
+        if self.view_mode.currentIndex() == 0 and self.step_title.text() == "If condition":
+            self.validation.setText("Use Instructions to edit or remove a complete low-level conditional.")
             return
         slot = self.current.data(QtCore.Qt.UserRole)["id"]
         references = incoming_references(self.steps(), slot)
