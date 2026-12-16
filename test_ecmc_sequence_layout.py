@@ -34,3 +34,17 @@ class LayoutTests(unittest.TestCase):
         layout = structured_layout(rows,{})
         self.assertIsNotNone(layout)
         self.assertEqual(len(layout["aliases"]),4)
+
+
+    def test_exit_condition_inside_else_keeps_structured_layout(self):
+        from ecmc_sequence_model import remap_order
+        rows = insert_if_else([],0)
+        rows.insert(4,dict(new_step(16),id=5,Enable=1,Args="item=ax1.enc.actvel;op=eq;value=0"))
+        rows = remap_order(rows,256)
+        layout = structured_layout(rows,{})
+        self.assertIsNotNone(layout)
+        self.assertEqual(set(n["slot"] for n in layout["nodes"]),{0,1,3,4})
+        self.assertTrue(any(e["key"]==(4,None) for e in layout["links"]))
+        self.assertFalse(any(e["key"]==(4,5) for e in layout["links"]))
+        self.assertTrue(any(e["points"][0]==(134,layout["nodes"][-1]["y"]+52)
+                            for e in layout["links"]))

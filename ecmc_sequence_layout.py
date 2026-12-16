@@ -36,7 +36,7 @@ def structured_layout(rows, axes):
             if block["kind"] == "if":
                 if not safe(block["then"], True) or not safe(block["otherwise"], True):
                     return False
-            elif inside and (not row["Enable"] or row["Action"] in (16,18,19)):
+            elif inside and (not row["Enable"] or row["Action"] in (18,19)):
                 return False
         return True
     if not safe(blocks):
@@ -71,7 +71,7 @@ def structured_layout(rows, axes):
                              (side,previous[1]+12),(side,entry[1]-12),
                              (center,entry[1]-12),entry],target=slot)
                 else:
-                    connect([previous,entry],target=slot)
+                    connect([previous,entry], "false" if previous_slot is not None and next((r["Action"] for r in rows if r["id"]==previous_slot),-1)==16 else "next",target=slot)
             if block["kind"] == "if":
                 condition = f"{arg_value(row,'item','Choose data item')} {arg_value(row,'op','eq')} {arg_value(row,'value','0')}"
                 nodes.append(dict(slot=slot,x=center-WIDTH/2,y=top,w=WIDTH,h=HEIGHT+12,
@@ -115,7 +115,7 @@ def structured_layout(rows, axes):
                                   title=name or detail,detail=detail if name else "",action=row["Action"],
                                   enabled=bool(row["Enable"])))
                 if row["Enable"]:
-                    previous = None if row["Action"] in (16,18,19) else (center,top+HEIGHT)
+                    previous = None if row["Action"] in (18,19) else (center,top+HEIGHT)
                     previous_slot = slot
                 top += HEIGHT+SPACE
         return first,previous
@@ -135,7 +135,9 @@ def structured_layout(rows, axes):
            if row["Enable"] and row["Action"] in (16,18,19)
            and i not in conditions and i not in hidden}
     outer = max(n["x"]+n["w"] for n in nodes)+32
-    for lane,(src,dst,label,valid) in enumerate(e for e in flow_edges(rows) if e[0] in raw):
+    for lane,(src,dst,label,valid) in enumerate(e for e in flow_edges(rows) if e[0] in raw and not (e[2]=="False" and by_slot[e[0]]["action"]==16)):
+        # Exit false follows the local chain, including its hidden merge.
+        # Only its true/exit edge needs separate routing.
         node = by_slot[src]
         start = (node["x"]+node["w"],node["y"]+node["h"]/2)
         x = outer+lane*25
