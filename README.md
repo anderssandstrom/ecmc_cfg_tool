@@ -27,6 +27,14 @@ Remote SDO tools require SSH and EtherCAT tools on the remote host.
 - Trends, waveform inspection, fast capture, DAQ/FFT and RT timing diagnostics.
 - Hardware diagnostics and remote SDO access; optional caQtDM panels.
 
+## Source layout
+
+- `sequencer/`: sequence model, EPICS transport, graphical editor and help.
+- `autotune/`: autotuning implementation.
+- `docs/`: technical documentation.
+- Root launch scripts and legacy sequence module imports remain compatible.
+  Other modules remain in the root during the staged migration.
+
 ## Documentation and tests
 
 - [Application guide and launch commands](README_qt_app.md)
