@@ -20,7 +20,7 @@ This folder now contains:
 ### IOC navigator
 
 The IOC navigator follows the configuration PV linked lists and presents
-Hardware, Motion, PLCs, Plugins, Data Storage, CppLogic, and SafetyPlugin in one
+Hardware, Motion, PLCs, Sequences, Plugins, Data Storage, CppLogic, and SafetyPlugin in one
 filterable tree. Double-click opens the default tool; right-click exposes all
 actions valid for that object.
 When present, Axis Groups and Master/Slave State Machines are shown as their own
@@ -70,6 +70,35 @@ for the SSH server/host and pre-fills it from the optional hostname PV or the
 last used value. The default hostname PV suffix is `MCU-Cfg-Hostname`; change it in
 the window if another name is introduced later. A missing hostname PV does not
 prevent IOC discovery.
+
+### Motion sequence editor
+
+Open a sequence under **Sequences** in the IOC navigator (also available in
+Engineering Studio). The IOC must expose the ECMC motion sequence PVs.
+
+- **Flow** (default): graphical actions, side-by-side True/False paths for
+  recognized If/Else blocks, drag-and-drop insertion and reordering, and live
+  execution highlighting.
+- **Workflow**: nested action tree; **Instructions**: exact ECMC step IDs and
+  jump destinations.
+- Select an action for its parameters and contextual help, including when the
+  step completes. Data-item suggestions are available for supported sources.
+- Add If/Else blocks with the toolbar. Internal skip/join instructions and
+  branch entry targets are protected during Flow drag-and-drop. Existing
+  actions cannot be dragged across branch boundaries; arbitrary control flow
+  may use the detailed diagram instead.
+
+Use **Read IOC** to load the configured sequence, edit locally or load/save a
+JSON file, then **Apply**, **Compile**, **Arm** and **Start**. Apply changes the
+IOC configuration; it does not start execution. Review the exact Instructions
+before applying motion changes. Online writes require write access.
+
+**Move velocity** normally advances after issuing the command; with Wait for
+target velocity enabled it waits for the actual velocity within tolerance.
+Motion continues afterwards. **Arm time trigger** and **Arm position trigger**
+advance after arming; use **Wait trigger done** with the same trigger ID to
+wait for all pulses and the final pulse end. Outstanding triggers are cleared
+when the sequence finishes. Use an explicit Halt when the axis should stop.
 
 ### Stream
 
