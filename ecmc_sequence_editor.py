@@ -211,7 +211,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.flow.setAcceptDrops(self._task is None and not self._running)
         self.props.setReadOnly(self._task is not None or self._running)
         self.form_scroll.setEnabled(self._task is None and not self._running)
-        self.action_combo.setEnabled(self.current is not None and self._task is None and not self._running and not (self.view_mode.currentIndex() == 0 and self.step_title.text() == 'If condition'))
+        self.action_combo.setEnabled(self.current is not None and self._task is None and not self._running and not (self.view_mode.currentIndex() != 2 and self.step_title.text() == 'If condition'))
 
     def online_action(self, title):
         if not self.online_buttons[title].isEnabled():
@@ -504,7 +504,7 @@ class SequenceEditor(QtWidgets.QWidget):
         id_edit.editingFinished.connect(lambda w=id_edit: self._rename_id(w))
         self._field_widgets["id"] = id_edit
         form.addRow("Step ID", id_edit)
-        simple = self.view_mode.currentIndex() == 0
+        simple = self.view_mode.currentIndex() != 2
         id_edit.setVisible(not simple)
         id_label = form.labelForField(id_edit)
         if id_label is not None:
@@ -636,7 +636,7 @@ class SequenceEditor(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, lambda: self._rebuild_fields() if self.current is current else None)
 
     def _change_action(self, action):
-        if self.view_mode.currentIndex() == 0 and self.step_title.text() == 'If condition':
+        if self.view_mode.currentIndex() != 2 and self.step_title.text() == 'If condition':
             return
         if self.current is None or action < 0 or self._running or self._task is not None:
             return
@@ -697,7 +697,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def duplicate(self):
-        if self.view_mode.currentIndex() == 0 and self.step_title.text() == 'If condition':
+        if self.view_mode.currentIndex() != 2 and self.step_title.text() == 'If condition':
             self.validation.setText('Use Instructions to duplicate low-level conditional instructions.')
             return
         if self.current is None:
@@ -707,7 +707,7 @@ class SequenceEditor(QtWidgets.QWidget):
     def remove(self):
         if not self._editing_ready() or self.flow.currentRow() < 0:
             return
-        if self.view_mode.currentIndex() == 0 and self.step_title.text() == "If condition":
+        if self.view_mode.currentIndex() != 2 and self.step_title.text() == "If condition":
             self.validation.setText("Use Instructions to edit or remove a complete low-level conditional.")
             return
         slot = self.current.data(QtCore.Qt.UserRole)["id"]

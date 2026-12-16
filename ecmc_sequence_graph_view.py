@@ -3,6 +3,7 @@ import math
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_fields import step_summary, arg_value, named_target
 from ecmc_sequence_graph import flow_edges
+from ecmc_sequence_layout import structured_layout
 
 
 class FlowNode(QtWidgets.QGraphicsRectItem):
@@ -41,6 +42,7 @@ class SequenceGraph(QtWidgets.QGraphicsView):
         self.active = None
         self.error = False
         self.observed = None
+        self.aliases = {}
 
     def set_steps(self, rows, axes, selected):
         key = (repr(rows), repr(axes))
@@ -52,6 +54,11 @@ class SequenceGraph(QtWidgets.QGraphicsView):
         self.set_selected(selected)
 
     def _draw(self, rows, axes):
+        layout = structured_layout(rows, axes)
+        self.aliases = {}
+        if layout is not None:
+            self._draw_structured(layout)
+            return
         scene = self.scene()
         scene.clear()
         self.nodes, self.edges = {}, {}
@@ -146,8 +153,66 @@ class SequenceGraph(QtWidgets.QGraphicsView):
         text("Completion",x+88,end_y+6)
         scene.setSceneRect(scene.itemsBoundingRect().adjusted(-25,-20,25,20))
 
+    def _draw_structured(self, layout):
+        scene = self.scene()
+        scene.clear()
+        self.nodes, self.edges = {}, {}
+        self.aliases = layout["aliases"]
+        text_color = self.palette().color(QtGui.QPalette.Text)
+        base = self.palette().color(QtGui.QPalette.Base)
+        colors = {"true": "#27875c", "false": "#b16c39", "next": "#82909c"}
+
+        def text(value, x, y, color=text_color, parent=None, center=False):
+            item = QtWidgets.QGraphicsSimpleTextItem(str(value),parent)
+            if parent is None:
+                scene.addItem(item)
+            item.setBrush(QtGui.QBrush(color))
+            item.setPos(x-item.boundingRect().width()/2 if center else x,y)
+            item.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+            return item
+
+        for link in layout["links"]:
+            points = link["points"]
+            color = QtGui.QColor(colors[link["color"]])
+            path = QtGui.QPainterPath(QtCore.QPointF(*points[0]))
+            for p in points[1:]:
+                path.lineTo(*p)
+            edge = FlowEdge(path,link["target"],self.select)
+            edge.setPen(QtGui.QPen(color,2))
+            edge.setZValue(-2)
+            scene.addItem(edge)
+            if link["key"] is not None:
+                self.edges.setdefault(link["key"],[]).append((edge,color,True))
+            if link["arrow"]:
+                tip,prev = points[-1],points[-2]
+                angle = math.atan2(tip[1]-prev[1],tip[0]-prev[0])
+                polygon = QtGui.QPolygonF([QtCore.QPointF(*tip),
+                    QtCore.QPointF(tip[0]-8*math.cos(angle-.45),tip[1]-8*math.sin(angle-.45)),
+                    QtCore.QPointF(tip[0]-8*math.cos(angle+.45),tip[1]-8*math.sin(angle+.45))])
+                arrow = scene.addPolygon(polygon,QtGui.QPen(color),QtGui.QBrush(color))
+                arrow.setZValue(-1)
+                arrow.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+        for x,y,label,color in layout["labels"]:
+            text(label,x,y,QtGui.QColor(colors[color]),center=True)
+        metrics = QtGui.QFontMetrics(self.font())
+        for spec in layout["nodes"]:
+            slot,x,y,w,h = (spec[k] for k in ("slot","x","y","w","h"))
+            node = FlowNode(QtCore.QRectF(x,y,w,h),slot,self.select)
+            scene.addItem(node)
+            self.nodes[slot] = (node,True,spec["action"])
+            title = metrics.elidedText(spec["title"],QtCore.Qt.ElideRight,int(w-16))
+            detail = metrics.elidedText(spec["detail"],QtCore.Qt.ElideRight,int(w-16))
+            text(title,x+w/2,y+(8 if detail else 17),parent=node,center=True)
+            if detail:
+                text(detail,x+w/2,y+30,parent=node,center=True)
+            node.setToolTip(spec["title"]+"\n"+spec["detail"])
+        x,y = layout["done"]
+        scene.addRect(x-55,y,110,30,QtGui.QPen(text_color),QtGui.QBrush(base))
+        text("Completion",x,y+6,center=True)
+        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-24,-16,24,16))
+
     def set_selected(self, slot):
-        self.selected = slot
+        self.selected = self.aliases.get(slot,slot)
         self._style()
 
     def set_execution(self, slot, error=False, follow=False):

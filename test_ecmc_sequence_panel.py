@@ -151,6 +151,20 @@ class SequencePanelTests(unittest.TestCase):
         self.assertIn("arg:true_step", p._field_widgets)
         self.assertEqual(p.flow.count(), 5)
 
+    def test_structured_flow_hides_internal_jumps(self):
+        p = self.panel
+        p.add_if_else()
+        self.assertEqual(set(p.graph.nodes), {0,1,3})
+        self.assertEqual(p.graph.aliases, {2:0,4:0})
+        yes = p.graph.nodes[1][0].rect()
+        no = p.graph.nodes[3][0].rect()
+        self.assertLess(yes.x(),no.x())
+        self.assertEqual(yes.y(),no.y())
+        self.assertEqual(len(p.steps()),5)
+        self.assertNotIn("arg:true_step",p._field_widgets)
+        p.view_mode.setCurrentIndex(2)
+        self.assertIn("arg:true_step",p._field_widgets)
+
     def test_flow_view_and_target_selection(self):
         p = self.panel
         for row in (dict(new_step(9), id=1, Enable=1),
