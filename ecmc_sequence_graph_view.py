@@ -160,7 +160,7 @@ class SequenceGraph(QtWidgets.QGraphicsView):
         self.aliases = layout["aliases"]
         text_color = self.palette().color(QtGui.QPalette.Text)
         base = self.palette().color(QtGui.QPalette.Base)
-        colors = {"true": "#27875c", "false": "#b16c39", "next": "#82909c"}
+        colors = {"true": "#27875c", "false": "#b16c39", "next": "#82909c", "goto": "#527ec0", "invalid": "#bc5656"}
 
         def text(value, x, y, color=text_color, parent=None, center=False):
             item = QtWidgets.QGraphicsSimpleTextItem(str(value),parent)
@@ -199,7 +199,7 @@ class SequenceGraph(QtWidgets.QGraphicsView):
             slot,x,y,w,h = (spec[k] for k in ("slot","x","y","w","h"))
             node = FlowNode(QtCore.QRectF(x,y,w,h),slot,self.select)
             scene.addItem(node)
-            self.nodes[slot] = (node,True,spec["action"])
+            self.nodes[slot] = (node,spec.get("enabled",True),spec["action"])
             title = metrics.elidedText(spec["title"],QtCore.Qt.ElideRight,int(w-16))
             detail = metrics.elidedText(spec["detail"],QtCore.Qt.ElideRight,int(w-16))
             text(title,x+w/2,y+(8 if detail else 17),parent=node,center=True)

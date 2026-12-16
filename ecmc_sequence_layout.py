@@ -4,7 +4,8 @@ Keep the raw graph for arbitrary control flow. A structured projection is
 only used when every branch is a recognized block and no other jumps exist.
 """
 from ecmc_sequence_workflow import workflow_blocks
-from ecmc_sequence_fields import step_summary, arg_value
+from ecmc_sequence_fields import step_summary, arg_value, named_target
+from ecmc_sequence_graph import flow_edges
 
 WIDTH = 220
 GAP = 48
@@ -26,9 +27,19 @@ def structured_layout(rows, axes):
     inspect(blocks)
     if not conditions:
         return None
-    # No misleading abstraction of arbitrary jumps or disabled instructions.
-    if any(not row["Enable"] or (row["Action"] in (16,18,19)
-           and i not in conditions and i not in hidden) for i,row in enumerate(rows)):
+    # A raw jump elsewhere must not destroy the structured layout. Only
+    # collapse blocks whose bodies have ordinary fallthrough or nested
+    # recognized conditionals; otherwise retain the exact raw graph.
+    def safe(items, inside=False):
+        for block in items:
+            row = rows[block["index"]]
+            if block["kind"] == "if":
+                if not safe(block["then"], True) or not safe(block["otherwise"], True):
+                    return False
+            elif inside and (not row["Enable"] or row["Action"] in (16,18,19)):
+                return False
+        return True
+    if not safe(blocks):
         return None
 
     def width(items):
@@ -40,6 +51,7 @@ def structured_layout(rows, axes):
     def chain(items, center, top):
         first = None
         previous = None
+        previous_slot = None
         for block in items:
             i = block["index"]
             row = rows[i]
@@ -47,8 +59,15 @@ def structured_layout(rows, axes):
             entry = (center,top)
             if first is None:
                 first = entry
-            if previous is not None:
-                connect([previous,entry],target=slot)
+            if previous is not None and row["Enable"]:
+                # Disabled nodes occupy space but never receive a normal edge.
+                if entry[1]-previous[1] > SPACE*2:
+                    side = center-WIDTH/2-18
+                    connect([previous,(previous[0],previous[1]+12),
+                             (side,previous[1]+12),(side,entry[1]-12),
+                             (center,entry[1]-12),entry],target=slot)
+                else:
+                    connect([previous,entry],target=slot)
             if block["kind"] == "if":
                 condition = f"{arg_value(row,'item','Choose data item')} {arg_value(row,'op','eq')} {arg_value(row,'value','0')}"
                 nodes.append(dict(slot=slot,x=center-WIDTH/2,y=top,w=WIDTH,h=HEIGHT+12,
@@ -73,6 +92,7 @@ def structured_layout(rows, axes):
                 aliases[rows[block["skip"]]["id"]] = slot
                 aliases[rows[block["end"]]["id"]] = slot
                 previous = (center,merge)
+                previous_slot = rows[block["end"]]["id"]
                 top = merge+SPACE
             else:
                 name = row["Name"]
@@ -81,12 +101,51 @@ def structured_layout(rows, axes):
                     name = ""
                     if row["Action"] == 0:
                         detail = "Choose action…"
+                if row["Action"] == 19:
+                    detail = "Goto " + named_target(rows,arg_value(row,"target"),axes)
+                if row["Action"] in (16,18):
+                    detail = f"{arg_value(row,'item','Choose data item')} {arg_value(row,'op','eq')} {arg_value(row,'value','0')}"
                 nodes.append(dict(slot=slot,x=center-WIDTH/2,y=top,w=WIDTH,h=HEIGHT,
-                                  title=name or detail,detail=detail if name else "",action=row["Action"]))
-                previous = (center,top+HEIGHT)
+                                  title=name or detail,detail=detail if name else "",action=row["Action"],
+                                  enabled=bool(row["Enable"])))
+                if row["Enable"]:
+                    previous = None if row["Action"] in (16,18,19) else (center,top+HEIGHT)
+                    previous_slot = slot
                 top += HEIGHT+SPACE
         return first,previous
     _,last = chain(blocks,0,20)
-    done = (0,last[1]+SPACE)
-    connect([last,done])
+    done = (0,max([n["y"]+n["h"] for n in nodes]+[last[1] if last else 0])+SPACE)
+    if last is not None:
+        if done[1]-last[1] > SPACE*2:
+            side = -WIDTH/2-18
+            connect([last,(last[0],last[1]+12),(side,last[1]+12),
+                     (side,done[1]-12),(0,done[1]-12),done])
+        else:
+            connect([last,done])
+    # Explicit low-level jumps outside the recognized blocks retain their
+    # actual destinations, including loops, exits and invalid targets.
+    by_slot = {n["slot"]:n for n in nodes}
+    raw = {row["id"] for i,row in enumerate(rows)
+           if row["Enable"] and row["Action"] in (16,18,19)
+           and i not in conditions and i not in hidden}
+    outer = max(n["x"]+n["w"] for n in nodes)+32
+    for lane,(src,dst,label,valid) in enumerate(e for e in flow_edges(rows) if e[0] in raw):
+        node = by_slot[src]
+        start = (node["x"]+node["w"],node["y"]+node["h"]/2)
+        x = outer+lane*25
+        color = "invalid" if not valid else "true" if label.startswith("True") else "false" if label=="False" else "goto"
+        points = [start,(x,start[1])]
+        if valid:
+            if dst is None:
+                finish = (55,done[1]+15)
+            else:
+                dest = by_slot.get(dst)
+                if dest is None:
+                    return None  # Never guess a hidden destination.
+                finish = (dest["x"]+dest["w"],dest["y"]+dest["h"]/2)
+                if dst == src:
+                    finish = (finish[0],finish[1]-12)
+            points.extend([(x,finish[1]),finish])
+        connect(points,color,target=dst if valid else None,key=(src,dst) if valid else None)
+        labels.append((x,start[1]-18,label if valid else f"{label} → {dst} (invalid)",color))
     return dict(nodes=nodes,links=links,labels=labels,aliases=aliases,done=done)
