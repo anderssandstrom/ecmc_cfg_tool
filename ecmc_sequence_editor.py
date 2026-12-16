@@ -4,6 +4,7 @@ from pathlib import Path
 from qt_compat import QtCore, QtGui, QtWidgets
 from ecmc_sequence_model import ACTIONS, FIELDS, new_step, dumps, loads
 from ecmc_sequence_io import SequenceIO, waveform_text
+from ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary
 
 
 class TaskSignals(QtCore.QObject):
@@ -51,9 +52,13 @@ class SequenceFlow(QtWidgets.QListWidget):
 
 
 class SequenceEditor(QtWidgets.QWidget):
-    def __init__(self, prefix="", demo=False):
+    def __init__(self, prefix="", demo=False, axes=(), sequences=()):
         super().__init__()
         self.prefix = prefix
+        self.axes = {str(a["id"]): a.get("name", str(a["id"])) for a in axes}
+        self.sequences = {str(s["id"]): s.get("name", str(s["id"])) for s in sequences}
+        self._field_widgets = {}
+        self._invalid_fields = set()
         self.dirty = False
         self.protected = True
         self.current = None
@@ -103,10 +108,30 @@ class SequenceEditor(QtWidgets.QWidget):
         split.addWidget(self.library)
         self.flow = SequenceFlow(self)
         split.addWidget(self.flow)
+        self.properties = QtWidgets.QWidget()
+        properties_layout = QtWidgets.QVBoxLayout(self.properties)
+        properties_layout.setContentsMargins(4, 4, 4, 4)
+        self.step_title = QtWidgets.QLabel("Select a step")
+        properties_layout.addWidget(self.step_title)
+        self.action_combo = QtWidgets.QComboBox()
+        self.action_combo.addItems(ACTIONS)
+        self.action_combo.currentIndexChanged.connect(self._change_action)
+        properties_layout.addWidget(self.action_combo)
+        self.form_scroll = QtWidgets.QScrollArea()
+        self.form_scroll.setWidgetResizable(True)
+        properties_layout.addWidget(self.form_scroll, 1)
+        self.advanced = QtWidgets.QCheckBox("Advanced JSON")
+        self.advanced.toggled.connect(self._toggle_advanced)
+        properties_layout.addWidget(self.advanced)
         self.props = QtWidgets.QPlainTextEdit()
         self.props.setPlaceholderText("Select a step to edit its properties")
-        split.addWidget(self.props)
-        split.setSizes([150, 320, 240])
+        self.props.hide()
+        properties_layout.addWidget(self.props, 1)
+        self.validation = QtWidgets.QLabel()
+        self.validation.setWordWrap(True)
+        properties_layout.addWidget(self.validation)
+        split.addWidget(self.properties)
+        split.setSizes([150, 320, 340])
         layout.addWidget(split, 1)
         self.flow.currentItemChanged.connect(self.select_step)
         self.props.textChanged.connect(self.edit_properties)
@@ -136,6 +161,8 @@ class SequenceEditor(QtWidgets.QWidget):
         self.flow.setDragEnabled(self._task is None and not self._running)
         self.flow.setAcceptDrops(self._task is None and not self._running)
         self.props.setReadOnly(self._task is not None or self._running)
+        self.form_scroll.setEnabled(self._task is None and not self._running)
+        self.action_combo.setEnabled(self.current is not None and self._task is None and not self._running)
 
     def online_action(self, title):
         if not self.online_buttons[title].isEnabled():
@@ -145,7 +172,7 @@ class SequenceEditor(QtWidgets.QWidget):
                 return
             operation = lambda io: io.read_table()
         elif title == 'Apply':
-            if self.props.styleSheet():
+            if self.props.styleSheet() or self._invalid_fields:
                 QtWidgets.QMessageBox.warning(self, title, 'Correct invalid step properties first.')
                 return
             if QtWidgets.QMessageBox.question(self, title, 'Replace IOC sequence configuration? This does not start motion.') != QtWidgets.QMessageBox.Yes:
@@ -274,7 +301,7 @@ class SequenceEditor(QtWidgets.QWidget):
         return item
 
     def label(self, item, step):
-        item.setText(f"{step['id']:03d}  {ACTIONS[step['Action']]}  "
+        item.setText(f"{step['id']:03d}  {step_summary(step, self.axes)}  "
                      f"{step.get('Name', '')}" + ("" if step["Enable"] else " [disabled]"))
 
     def add_step(self, checked=False, index=None):
@@ -290,15 +317,113 @@ class SequenceEditor(QtWidgets.QWidget):
         self.dirty = True
         self.refresh_status()
 
-    def select_step(self, item, previous=None):
-        self.current = item
+    def _toggle_advanced(self, enabled):
+        self.props.setVisible(enabled)
+        self.form_scroll.setVisible(not enabled)
+        self.action_combo.setVisible(not enabled)
+        if not enabled and self.props.styleSheet():
+            self._sync_json()
+        if enabled and self._invalid_fields:
+            self._rebuild_fields()
+
+    def _sync_json(self):
         self.props.setStyleSheet("")
         self.props.blockSignals(True)
-        self.props.setPlainText(json.dumps(item.data(QtCore.Qt.UserRole), indent=2) if item else "")
+        self.props.setPlainText(json.dumps(self.current.data(QtCore.Qt.UserRole), indent=2) if self.current else "")
         self.props.blockSignals(False)
 
-    def edit_properties(self):
+    def select_step(self, item, previous=None):
+        self.current = item
+        self._sync_json()
+        self._rebuild_fields()
+
+    def _rebuild_fields(self):
+        self._field_widgets = {}
+        self._invalid_fields.clear()
+        self.validation.clear()
+        body = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(body)
+        self.form_scroll.setWidget(body)
+        self.action_combo.blockSignals(True)
+        self.action_combo.setCurrentIndex(self.current.data(QtCore.Qt.UserRole)["Action"] if self.current else -1)
+        self.action_combo.blockSignals(False)
+        self.action_combo.setEnabled(self.current is not None and not self._running and self._task is None)
         if self.current is None:
+            self.step_title.setText("Select or add a step")
+            return
+        step = self.current.data(QtCore.Qt.UserRole)
+        self.step_title.setText(f"Step {step['id']}")
+        for field in COMMON + SCHEMA[step["Action"]]:
+            key, label, kind, default = field
+            value = field_value(step, field)
+            if kind == "bool":
+                widget = QtWidgets.QCheckBox()
+                widget.setChecked(str(value) not in ("", "0", "0.0"))
+                widget.toggled.connect(lambda v, f=field: self._edit_field(f, v))
+            elif kind in ("axis", "sequence", "op"):
+                widget = QtWidgets.QComboBox()
+                choices = self.axes if kind == "axis" else self.sequences if kind == "sequence" else {
+                    "eq": "Equal", "ne": "Not equal", "gt": "Greater than",
+                    "gte": "Greater or equal", "lt": "Less than", "lte": "Less or equal"}
+                widget.setEditable(True)
+                for k, name in choices.items():
+                    widget.addItem(f"{k} — {name}", k)
+                ix = widget.findData(str(value))
+                if ix >= 0:
+                    widget.setCurrentIndex(ix)
+                else:
+                    widget.setEditText(str(value))
+                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)))
+                widget.lineEdit().editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.currentData() if w.currentIndex() >= 0 and w.currentText() == w.itemText(w.currentIndex()) else w.currentText()))
+            else:
+                widget = QtWidgets.QLineEdit(str(value))
+                widget.editingFinished.connect(lambda w=widget, f=field: self._edit_field(f, w.text()))
+            self._field_widgets[key] = widget
+            form.addRow(label, widget)
+
+    def _change_action(self, action):
+        if self.current is None or action < 0 or self._running or self._task is not None:
+            return
+        old = self.current.data(QtCore.Qt.UserRole)
+        if action == old["Action"]:
+            return
+        self._store_step(change_action(old, action))
+        self._rebuild_fields()
+
+    def _edit_field(self, field, value):
+        if self.current is None or self._running or self._task is not None:
+            return
+        key = field[0]
+        widget = self._field_widgets.get(key)
+        try:
+            old = self.current.data(QtCore.Qt.UserRole)
+            if str(field_value(old, field)) == str(value):
+                row = old
+            else:
+                row = edit_field(old, field, value)
+        except (ValueError, TypeError, KeyError) as ex:
+            self._invalid_fields.add(key)
+            if widget:
+                widget.setStyleSheet("border: 1px solid red")
+            self.validation.setText(str(ex))
+            return
+        self._invalid_fields.discard(key)
+        if widget:
+            widget.setStyleSheet("")
+        if not self._invalid_fields:
+            self.validation.clear()
+        if row != old:
+            self._store_step(row)
+
+    def _store_step(self, step):
+        self.current.setData(QtCore.Qt.UserRole, step)
+        self.label(self.current, step)
+        self.dirty = True
+        self._sync_json()
+        self.refresh_status()
+
+    def edit_properties(self):
+        if self.current is None or self._running or self._task is not None:
             return
         try:
             step = json.loads(self.props.toPlainText())
@@ -312,6 +437,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.current.setData(QtCore.Qt.UserRole, step)
         self.label(self.current, step)
         self.dirty = True
+        self._rebuild_fields()
         self.refresh_status()
 
     def duplicate(self):
@@ -349,7 +475,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def save_file(self):
-        if self.props.styleSheet():
+        if self.props.styleSheet() or self._invalid_fields:
             QtWidgets.QMessageBox.warning(self, "Save failed", "Correct invalid step properties first.")
             return
         filename, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)")

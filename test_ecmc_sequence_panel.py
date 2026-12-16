@@ -37,6 +37,26 @@ class SequencePanelTests(unittest.TestCase):
         self.assertEqual(len(p.steps()), 1)
         self.assertFalse(any(b.isEnabled() for b in p.online_buttons.values()))
 
+    def test_action_specific_form(self):
+        p = self.panel
+        p.library.setCurrentRow(9)
+        p.add_step()
+        self.assertFalse(p.props.isVisible())
+        self.assertEqual(set(p._field_widgets), {"Name", "Enable", "TimeoutMs"})
+        duration = p._field_widgets["TimeoutMs"]
+        duration.setText("500")
+        duration.editingFinished.emit()
+        self.assertEqual(p.steps()[0]["TimeoutMs"], 500)
+        p.action_combo.setCurrentIndex(4)
+        self.assertIn("Axis", p._field_widgets)
+        self.assertIn("Position", p._field_widgets)
+        self.assertNotIn("arg:item", p._field_widgets)
+        p.action_combo.setCurrentIndex(8)
+        self.assertIn("arg:item", p._field_widgets)
+        self.assertNotIn("Axis", p._field_widgets)
+        p.advanced.setChecked(True)
+        self.assertTrue(p.props.isVisible())
+
     def test_execution_highlight_sparse_ids(self):
         p = self.panel
         rows = [dict(new_step(4), id=1, Enable=1), dict(new_step(9), id=7, Enable=1)]

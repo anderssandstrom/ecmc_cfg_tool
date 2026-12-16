@@ -1,0 +1,27 @@
+import unittest
+from ecmc_sequence_fields import SCHEMA, edit_field, field_value, change_action
+from ecmc_sequence_model import ACTIONS, new_step
+
+
+class FieldTests(unittest.TestCase):
+    def test_schema_covers_all_actions(self):
+        self.assertEqual(set(SCHEMA), set(range(len(ACTIONS))))
+
+    def test_preserve_unknown_args_and_hidden_fields(self):
+        row = dict(new_step(18), id=2, Position=7, Args="item=foo;true=3;custom=keep")
+        field = next(f for f in SCHEMA[18] if f[0] == "arg:true_step")
+        self.assertEqual(field_value(row, field), "3")
+        changed = edit_field(row, field, "4")
+        self.assertEqual(changed["Args"], "item=foo;custom=keep;true_step=4")
+        self.assertEqual(changed["Position"], 7)
+        self.assertEqual(change_action(changed, 9)["Args"], "")
+
+    def test_invalid_numeric(self):
+        row = dict(new_step(9), id=0)
+        for value in ("-1", "nan", "abc"):
+            with self.assertRaises(ValueError):
+                edit_field(row, SCHEMA[9][0], value)
+
+
+if __name__ == "__main__":
+    unittest.main()

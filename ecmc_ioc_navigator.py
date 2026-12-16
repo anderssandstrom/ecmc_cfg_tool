@@ -1905,7 +1905,8 @@ class IocNavigator(QtWidgets.QMainWindow):
             if getattr(widget, "_sequence_key", None) == key:
                 self.tabs.setCurrentIndex(index)
                 return
-        pane = SequenceEditor(prefix, demo=self._demo)
+        pane = SequenceEditor(prefix, demo=self._demo, axes=self._snapshot.get("axes", []),
+                              sequences=self._snapshot.get("sequences", []))
         pane._sequence_key = key
         pane.sequence_id = sequence_id
         pane.sequence_pv_prefix = data.get("pv_prefix", "")
