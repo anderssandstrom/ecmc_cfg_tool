@@ -4,7 +4,7 @@ import math
 
 ACTIONS = ("NOP", "Reset", "Power", "Home", "Move absolute", "Move relative",
            "Wait in position", "Set item", "Wait item", "Wait time", "Run sequence",
-           "Position trigger", "Wait trigger done", "Time trigger", "Move velocity",
+           "Arm position trigger", "Wait trigger done", "Arm time trigger", "Move velocity",
            "Halt", "Exit item", "Set encoder homed", "Branch item", "Goto step")
 FIELDS = ("Enable", "Action", "Axis", "Position", "Velocity", "Acceleration",
           "Deceleration", "TimeoutMs", "Name", "Transition", "OnError", "Args")

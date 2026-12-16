@@ -1,5 +1,5 @@
 import unittest
-from ecmc_sequence_fields import SCHEMA, edit_field, field_value, change_action
+from ecmc_sequence_fields import SCHEMA, edit_field, field_value, change_action, step_summary
 from ecmc_sequence_model import ACTIONS, new_step
 
 
@@ -15,6 +15,15 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(changed["Args"], "item=foo;custom=keep;true_step=4")
         self.assertEqual(changed["Position"], 7)
         self.assertEqual(change_action(changed, 9)["Args"], "")
+
+    def test_trigger_labels_preserve_action_ids(self):
+        self.assertEqual(ACTIONS[11], "Arm position trigger")
+        self.assertEqual(ACTIONS[13], "Arm time trigger")
+        self.assertEqual(ACTIONS[12], "Wait trigger done")
+        for action in (11, 12, 13):
+            row = dict(new_step(action), id=0, Args="id=7")
+            self.assertEqual(step_summary(row), ACTIONS[action] + " 7")
+            self.assertEqual(row["Action"], action)
 
     def test_invalid_numeric(self):
         row = dict(new_step(9), id=0)

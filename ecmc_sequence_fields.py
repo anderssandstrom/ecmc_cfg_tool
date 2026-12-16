@@ -117,6 +117,8 @@ def step_summary(step, axes=None):
         return f"{ACTIONS[action]} {axis}: {step['Position']:g}"
     if action == 9:
         return f"Wait {step['TimeoutMs']:g} ms"
+    if action in (11, 13, 12):
+        return f"{ACTIONS[action]} {arg_value(step, 'id', '0')}"
     if action == 14:
         return f"Move {axis} at {step['Velocity']:g}"
     if action in (7, 8, 16, 18):
