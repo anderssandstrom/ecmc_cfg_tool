@@ -177,6 +177,7 @@ class IocNavigator(QtWidgets.QMainWindow):
                             ("Axis parameter comparison", "axis_compare"),
                             ("Physical EtherCAT port map", "topology")):
             tools_menu.addAction(title, lambda checked=False, kind=kind: self._open_engineering_tool(kind))
+        tools_menu.addAction("Motion sequencer", self._open_sequence_editor)
         tools_menu.addAction("Subscription diagnostics", self._open_subscription_diagnostics)
         self._snapshot = {}
         self._demo=demo
@@ -508,6 +509,7 @@ class IocNavigator(QtWidgets.QMainWindow):
             ("Motion", "axes", "axis"),
             ("Axis Groups", "axis_groups", "axis_group"),
             ("State Machines", "state_machines", "state_machine"),
+            ("Sequences", "sequences", "sequence"),
             ("PLCs", "plcs", "plc"),
             ("Plugins", "plugins", "plugin"),
             ("Data Storage", "data_storages", "data_storage"),
@@ -517,6 +519,8 @@ class IocNavigator(QtWidgets.QMainWindow):
         total = 0
         for title, key, kind in specs:
             objects = snapshot.get(key, [])
+            if kind == "sequence" and not objects:
+                continue
             parent = QtWidgets.QTreeWidgetItem([f"{title} ({len(objects)})", "", "", ""])
             font = parent.font(0)
             font.setBold(True)
@@ -533,6 +537,8 @@ class IocNavigator(QtWidgets.QMainWindow):
                     columns = [obj["name"], obj["id"], "Axis Group", obj.get("axes", "")]
                 elif kind == "state_machine":
                     columns = [obj["name"], obj["id"], "State Machine", ""]
+                elif kind == "sequence":
+                    columns = [obj["name"], obj["id"], "Sequence", obj.get("pv_prefix", "")]
                 elif kind == "cpp_logic":
                     columns = [obj["name"], obj["id"], "C++ Logic", f"{obj.get('rate_ms', '')} ms"]
                 elif kind == "safety_plugin":
@@ -892,6 +898,10 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._menu_action(menu, "Open Remote SDO Browser", lambda: self._open_sdo(data))
             menu.addSeparator()
             self._menu_action(menu, "Open Hardware Panel", lambda: self._open_hardware_panel(data))
+        elif kind == "sequence":
+            self._menu_action(menu, "Open sequence editor", lambda: self._open_sequence_editor(data))
+        elif kind == "sequence_group":
+            self._menu_action(menu, "Offline sequence editor", self._open_sequence_editor)
         elif kind == "snapshot_compare":
             self._menu_action(menu,"Compare snapshots",self._open_snapshot_compare)
         elif kind == "event_history":
@@ -1044,6 +1054,10 @@ class IocNavigator(QtWidgets.QMainWindow):
             self._open_native_group("axes")
         elif kind == "axis_group_group":
             self._open_native_group("axis_groups")
+        elif kind == "sequence":
+            self._open_sequence_editor(data)
+        elif kind == "sequence_group":
+            item.setExpanded(not item.isExpanded())
         elif kind == "state_machine":
             self._open_native_diagnostic("state_machine",data)
         elif kind == "state_machine_group":
@@ -1879,6 +1893,24 @@ class IocNavigator(QtWidgets.QMainWindow):
                 self.tabs.setCurrentIndex(index)
                 return
         self._add_tool_tab(SubscriptionDiagnostics(),"Subscriptions")
+
+    def _open_sequence_editor(self, data=None):
+        from ecmc_sequence_editor import SequenceEditor
+        data = data if isinstance(data, dict) else {}
+        prefix = self._snapshot.get("prefix") or self._prefix()
+        sequence_id = str(data["id"]) if "id" in data else None
+        key = (prefix, sequence_id)
+        for index in range(self.tabs.count()):
+            widget = self.tabs.widget(index)
+            if getattr(widget, "_sequence_key", None) == key:
+                self.tabs.setCurrentIndex(index)
+                return
+        pane = SequenceEditor(prefix, demo=self._demo)
+        pane._sequence_key = key
+        pane.sequence_id = sequence_id
+        pane.sequence_pv_prefix = data.get("pv_prefix", "")
+        title = ("Sequence " + sequence_id + ": " + data.get("name", "")) if sequence_id is not None else "Offline sequencer: " + prefix
+        self._add_tool_tab(pane, title)
 
     def _open_engineering_tool(self, kind):
         if kind == "dashboard":

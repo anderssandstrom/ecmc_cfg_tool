@@ -1,0 +1,80 @@
+"""Offscreen tests for sequence editor and Navigator integration."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import unittest
+from qt_compat import QtCore, QtWidgets
+from ecmc_sequence_editor import SequenceEditor
+from ecmc_sequence_model import new_step
+from ecmc_ioc_navigator import IocNavigator
+
+
+class SequencePanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        self.panel = SequenceEditor("DEMO", demo=True)
+        self.panel.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.panel.close()
+        self.panel.deleteLater()
+        self.app.processEvents()
+
+    def test_offline_edit(self):
+        p = self.panel
+        p.library.setCurrentRow(4)
+        p.add_step()
+        self.assertEqual(p.steps()[0]["Action"], 4)
+        self.assertTrue(p.dirty)
+        p.duplicate()
+        self.assertEqual(len(p.steps()), 2)
+        self.assertNotEqual(p.steps()[0]["id"], p.steps()[1]["id"])
+        p.remove()
+        self.assertEqual(len(p.steps()), 1)
+        self.assertFalse(any(b.isEnabled() for b in p.online_buttons.values()))
+
+    def test_execution_highlight_sparse_ids(self):
+        p = self.panel
+        rows = [dict(new_step(4), id=1, Enable=1), dict(new_step(9), id=7, Enable=1)]
+        for row in rows:
+            p.insert(row, p.flow.count())
+        p._baseline = (8, 12, rows)
+        p._revision_live = 12
+        p.highlight_execution(7)
+        self.assertEqual(p.flow.item(1).background().color().name(), "#b5ebbd")
+        p.highlight_execution(1, error=True)
+        self.assertEqual(p.flow.item(0).background().color().name(), "#f3b1b1")
+        self.assertEqual(p.flow.item(1).background().style(), QtCore.Qt.NoBrush)
+        p._revision_live = 13
+        p.highlight_execution(1)
+        self.assertEqual(p.flow.item(0).background().style(), QtCore.Qt.NoBrush)
+
+    def test_navigator_sequence_tabs(self):
+        nav = IocNavigator(prefix="DEMO", demo=True)
+        try:
+            nav.show()
+            self.app.processEvents()
+            group = next(nav.tree.topLevelItem(i) for i in range(nav.tree.topLevelItemCount())
+                         if nav.tree.topLevelItem(i).text(0).startswith("Sequences"))
+            self.assertEqual(group.childCount(), 2)
+            nav._default_action(group.child(0), 0)
+            first = nav.tabs.currentWidget()
+            self.assertIsInstance(first, SequenceEditor)
+            self.assertEqual(first.sequence_id, "0")
+            nav._default_action(group.child(0), 0)
+            self.assertIs(nav.tabs.currentWidget(), first)
+            nav._default_action(group.child(1), 0)
+            self.assertEqual(nav.tabs.currentWidget().sequence_id, "3")
+            self.assertIsNot(nav.tabs.currentWidget(), first)
+        finally:
+            nav.close()
+            nav.deleteLater()
+            self.app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

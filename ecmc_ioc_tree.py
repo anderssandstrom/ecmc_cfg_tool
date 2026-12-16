@@ -83,7 +83,7 @@ def discover_ioc(client, prefix: str, ssh_host_pv: str = "") -> dict:
     snapshot = {
         "prefix": prefix, "master": "0", "ec_rows": "1", "ssh_host": "", "ecmc": [], "axes": [],
         "axis_groups": [], "state_machines": [], "hardware": [], "plcs": [], "plugins": [],
-        "data_storages": [], "cpp_logic": [], "safety_plugins": []
+        "data_storages": [], "cpp_logic": [], "safety_plugins": [], "sequences": []
     }
     if ssh_host_pv:
         pv = ssh_host_pv if ":" in ssh_host_pv else join_pv(prefix, ssh_host_pv)
@@ -176,6 +176,15 @@ def discover_ioc(client, prefix: str, ssh_host_pv: str = "") -> dict:
         snapshot["axis_groups"].append(
             {"id": str(item_id), "name": name or f"Axis Group {item_id}", "axes": axes}
         )
+
+    # Optional linked list: older IOCs return no first object.
+    first = join_pv(prefix, "MCU-Cfg-SEQ-FrstObjId")
+    if text_value(client, first, optional=True):
+        for item_id in linked_ids(client, first,
+                lambda i: join_pv(prefix, f"MCU-Cfg-SEQ{i}-NxtObjId")):
+            name = text_value(client, join_pv(prefix, f"MCU-Cfg-SEQ{item_id}-Nam"), optional=True)
+            pv_prefix = text_value(client, join_pv(prefix, f"MCU-Cfg-SEQ{item_id}-Pfx"), optional=True)
+            snapshot["sequences"].append({"id": item_id, "name": name or f"Sequence {item_id}", "pv_prefix": pv_prefix})
 
     sm_ids = linked_ids(
         client,
@@ -349,6 +358,7 @@ def demo_ioc(prefix="DEMO:ECMC") -> dict:
         ],
         "axis_groups": [{"id": "0", "name": "Demo group", "axes": "1,2"}],
         "state_machines": [{"id": "0", "name": "State Machine 0"}],
+        "sequences": [{"id": "0", "name": "Demo sequence"}, {"id": "3", "name": "Demo sparse sequence"}],
         "plcs": [{"id": "0", "name": "Main PLC"}],
         "plugins": [{"id": "0", "name": "Plugin 0"}],
         "data_storages": [{"id": "0", "name": "Position capture"}],

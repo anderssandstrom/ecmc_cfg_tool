@@ -1,0 +1,155 @@
+"""Offline tests for the sequence document and EPICS transport."""
+import unittest
+from ecmc_sequence_model import ACTIONS, FIELDS, TEXT_FIELDS, new_step, dumps, loads, remap_order
+from ecmc_sequence_io import SequenceIO, waveform_text
+
+
+def step(index, action=4, **fields):
+    return dict(new_step(action), id=index, Enable=1, **fields)
+
+
+class FakeIOC:
+    def __init__(self):
+        self.capacity = 8
+        self.revision = 12
+        self.rows = {1: step(1, Position=-0.5), 4: dict(step(4, 9, Name="disabled wait"), Enable=0),
+                     7: step(7, 19, Args="target=1")}
+        self.cursor = 0
+        self.edit = {}
+        self.running = 0
+        self.busy = 0
+        self.valid = 1
+        self.armed = 1
+        self.writes = []
+        self.conflict = False
+        self.corrupt = False
+
+    def factory(self, name, auto_monitor=False):
+        ioc = self
+        suffix = name.removeprefix("CUSTOM:Sequence-")
+        class PV:
+            write_access = True
+            def wait_for_connection(self, timeout): return True
+            def disconnect(self): pass
+            def get(self, **kw):
+                scalars = {"MaxSteps": ioc.capacity, "CfgRevision": ioc.revision,
+                           "Read-Index": ioc.cursor, "Running": ioc.running,
+                           "CompileBusy": ioc.busy, "Valid": ioc.valid, "Armed": ioc.armed}
+                if suffix in scalars: return scalars[suffix]
+                if suffix.startswith("Read-"):
+                    field = suffix[5:]
+                    value = ioc.rows.get(ioc.cursor, new_step(0))[field]
+                    return list(value.encode() + b"\0") if field in TEXT_FIELDS else value
+                raise AssertionError(suffix)
+            def put(self, value, **kw):
+                ioc.writes.append((suffix, value))
+                if suffix.endswith(".PROC"): return 1
+                if suffix == "Read-Index":
+                    assert 0 <= value < ioc.capacity
+                    ioc.cursor = value
+                elif suffix == "Read-Cmd":
+                    if ioc.conflict:
+                        ioc.revision += 1
+                        ioc.conflict = False
+                elif suffix == "Edit-Index": ioc.edit = {"id": value}
+                elif suffix == "Edit-Apply":
+                    row = dict(ioc.edit)
+                    if ioc.corrupt: row["Position"] += 1
+                    ioc.rows[row["id"]] = row
+                    ioc.revision += 2
+                    ioc.valid = ioc.armed = 0
+                elif suffix.startswith("Edit-"):
+                    field = suffix[5:]
+                    ioc.edit[field] = waveform_text(value) if field in TEXT_FIELDS else value
+                elif suffix.startswith("Cmd-"): pass
+                else: raise AssertionError(suffix)
+                return 1
+        return PV()
+
+
+class DocumentTests(unittest.TestCase):
+    def test_all_actions_and_disabled_roundtrip(self):
+        rows = [dict(new_step(a), id=2*a, Name=f"Step {a}", Args="x=1;y=2") for a in range(len(ACTIONS))]
+        self.assertEqual(loads(dumps(rows)), rows)
+
+    def test_bad_documents(self):
+        for row in (dict(step(0), Action=20), dict(step(0), Position=float("nan")),
+                    dict(step(0), Name="x"*128), dict(step(0), Enable=2)):
+            with self.assertRaises(ValueError): dumps([row])
+        with self.assertRaises(ValueError): dumps([step(1), step(1)])
+
+    def test_sparse_reorder_and_branch_targets(self):
+        rows = [step(7, 19, Args="target=1"), step(1), step(4, 18, Args="item=foo;true_step=7;false_step=1")]
+        result = remap_order(rows, 8)
+        self.assertEqual([r["id"] for r in result], [1, 4, 7])
+        self.assertEqual(result[0]["Args"], "target=4")
+        self.assertEqual(result[2]["Args"], "item=foo;true_step=1;false_step=4")
+
+    def test_missing_target_and_capacity(self):
+        with self.assertRaises(ValueError): remap_order([step(0, 19, Args="target=3")], 8)
+        with self.assertRaises(ValueError): remap_order([step(8)], 8)
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.ioc = FakeIOC()
+        self.io = SequenceIO("CUSTOM:Sequence-", factory=self.ioc.factory)
+        self.addCleanup(self.io.close)
+
+    def test_read_all_slots_no_motion_or_config_write(self):
+        capacity, revision, rows = self.io.read_table()
+        self.assertEqual((capacity, revision), (8, 12))
+        self.assertEqual([r["id"] for r in rows], [1, 4, 7])
+        self.assertEqual(rows[1]["Enable"], 0)
+        self.assertEqual([v for k,v in self.ioc.writes if k=="Read-Index"], list(range(8)))
+        self.assertFalse(any(k.startswith(("Edit-", "Cmd-")) for k,v in self.ioc.writes))
+
+    def test_concurrent_read(self):
+        self.ioc.conflict = True
+        with self.assertRaisesRegex(RuntimeError, "changed during read"): self.io.read_table()
+
+    def test_apply_reorder_delete_and_readback(self):
+        cap, rev, baseline = self.io.read_table()
+        desired = [baseline[2], baseline[0]]
+        result = self.io.apply(desired, baseline, cap, rev)
+        self.assertEqual(result[2], remap_order(desired, cap))
+        self.assertEqual(result[1], rev + 6)
+        self.assertFalse(any(k.startswith("Cmd-") for k,v in self.ioc.writes))
+
+    def test_stale_revision_refuses_edit(self):
+        cap, rev, rows = self.io.read_table()
+        self.ioc.revision += 1
+        with self.assertRaisesRegex(RuntimeError, "changed"): self.io.apply(rows, rows, cap, rev)
+        self.assertFalse(any(k.startswith("Edit-") for k,v in self.ioc.writes))
+
+    def test_running_or_compiling_refuses_edit(self):
+        cap, rev, rows = self.io.read_table()
+        for running,busy in ((1,0),(0,1)):
+            self.ioc.running, self.ioc.busy = running,busy
+            with self.assertRaisesRegex(RuntimeError, "running or compiling"): self.io.apply(rows, rows, cap, rev)
+        self.assertFalse(any(k.startswith("Edit-") for k,v in self.ioc.writes))
+
+    def test_readback_mismatch(self):
+        cap, rev, rows = self.io.read_table()
+        desired = [dict(r) for r in rows]
+        desired[0]["Position"] = 3
+        self.ioc.corrupt = True
+        with self.assertRaisesRegex(RuntimeError, "mismatch"): self.io.apply(desired, rows, cap, rev)
+
+    def test_start_requires_valid_and_armed(self):
+        for valid,armed in ((0,1),(1,0)):
+            self.ioc.valid,self.ioc.armed = valid,armed
+            with self.assertRaisesRegex(RuntimeError, "Compile and arm"): self.io.command("Start", 12)
+        self.assertNotIn(("Cmd-Start",1), self.ioc.writes)
+        self.ioc.valid = self.ioc.armed = 1
+        self.io.command("Start",12)
+        self.assertIn(("Cmd-Start",1), self.ioc.writes)
+
+    def test_stop_allowed_running(self):
+        self.ioc.running = 1
+        self.io.command("Stop")
+        self.assertIn(("Cmd-Stop",1), self.ioc.writes)
+
+
+if __name__ == "__main__":
+    unittest.main()
