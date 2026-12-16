@@ -161,6 +161,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.props.textChanged.connect(self.edit_properties)
         self.status = QtWidgets.QLabel()
         layout.addWidget(self.status)
+        self.view_mode.setCurrentIndex(1)  # Flow is the default view.
         self.refresh_status()
 
     def _change_view(self,index):

@@ -24,6 +24,10 @@ class SequencePanelTests(unittest.TestCase):
         self.panel.deleteLater()
         self.app.processEvents()
 
+    def test_default_flow_view(self):
+        self.assertEqual(self.panel.view_mode.currentText(), 'Flow')
+        self.assertIs(self.panel.views.currentWidget(), self.panel.graph)
+
     def test_offline_edit(self):
         p = self.panel
         p.library.setCurrentRow(4)
@@ -134,6 +138,7 @@ class SequencePanelTests(unittest.TestCase):
 
     def test_simple_workflow_hides_generated_instructions(self):
         p = self.panel
+        p.view_mode.setCurrentIndex(0)
         p.add_if_else()
         self.assertEqual(p.workflow.topLevelItemCount(), 1)
         node = p.workflow.topLevelItem(0)
