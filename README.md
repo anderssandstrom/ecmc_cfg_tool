@@ -29,11 +29,19 @@ Remote SDO tools require SSH and EtherCAT tools on the remote host.
 
 ## Source layout
 
-- `sequencer/`: sequence model, EPICS transport, graphical editor and help.
-- `autotune/`: autotuning implementation.
+- `apps/`: IOC navigator and standalone Qt applications.
+- `core/`: EPICS access, discovery and shared infrastructure.
+- `motion/`, `hardware/`: axis and EtherCAT tools.
+- `sequencer/`: sequence model, transport, editor and help.
+- `analysis/`: acquisition, trends, waveforms and ISO230.
+- `tuning/`, `autotune/`: controller tuning and identification tools.
+- `widgets/`: reusable Qt components.
 - `docs/`: technical documentation.
-- Root launch scripts and legacy sequence module imports remain compatible.
-  Other modules remain in the root during the staged migration.
+
+Root launch scripts, legacy Python module names, catalogs and test paths
+are retained for compatibility with existing installations, caQtDM panels
+and Engineering Studio. New implementation code belongs in the appropriate
+package; root compatibility modules delegate to that implementation.
 
 ## Documentation and tests
 
