@@ -49,6 +49,7 @@ SCHEMA = {
     18: (ITEM, OP, VALUE, ("arg:true_step", "True step", "target", ""),
          ("arg:false_step", "False step (optional)", "optional_target", "")),
     19: (("arg:target", "Target step", "target", ""),),
+    20: (TO,),
 }
 ALIASES = {"true_step": ("true",), "false_step": ("false",)}
 COMMON = (("Name", "Name (optional)", "text", ""), ("Enable", "Step enabled", "bool", ""))

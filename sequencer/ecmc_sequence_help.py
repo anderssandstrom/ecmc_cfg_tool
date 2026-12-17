@@ -21,6 +21,7 @@ ACTION_HELP = {
     16: "Checks the data item once. If the comparison is true, finishes the entire sequence; otherwise continues to the next enabled step. Does not itself command a halt.",
     17: "Sets or clears the encoder homed flag without performing a homing movement. Continues after the flag is set successfully.",
     18: "Checks the data item once and jumps to the True or False destination. If no False destination is specified, continues to the next enabled step. A raw branch is a jump, not an automatic If/Else block.",
+    20: "Executes the currently bound PVT profile and waits for completion. Prepare the profile separately; this step does not build or select a named trajectory. Stop or timeout aborts the group.",
     19: "Jumps directly to the selected enabled step. A backward jump creates a loop; no automatic repetition limit is imposed.",
 }
 
