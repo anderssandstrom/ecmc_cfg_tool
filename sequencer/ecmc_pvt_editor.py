@@ -26,10 +26,10 @@ class PVTEditor(QtWidgets.QDialog):
         for title, cb in [("Add point",self.add_point),("Remove point",self.remove_point),
                           ("Load file",self.open_file),("Save JSON",self.save_file),
                           ("Export IOC commands",self.export),("Preview",self.show_preview),
-                          ("Load to IOC",self.load_ioc)]:
+                          ("Load to IOC",self.load_ioc),("Read acquisition",self.read_acquisition)]:
             b=QtWidgets.QPushButton(title)
             b.clicked.connect(cb)
-            if title=="Load to IOC":
+            if title in ("Load to IOC","Read acquisition"):
                 b.setEnabled(bool(prefix) and not protected)
             buttons.addWidget(b)
         layout.addLayout(buttons)
@@ -131,4 +131,44 @@ class PVTEditor(QtWidgets.QDialog):
                 if status: raise RuntimeError(f"IOC rejected profile: {status}")
                 self.status.setText("Profile loaded successfully")
             finally: io.close()
+        self.guarded(work)
+
+    def read_acquisition(self):
+        def work():
+            if self.protected or not self.prefix:
+                raise ValueError("Writes are protected")
+            import pyqtgraph as pg
+            io=SequenceIO(self.prefix,timeout=10)
+            try:
+                io.put("PVT-DAQ-Profile", self.ident.value())
+                io.put("PVT-DAQ-Read", 1)
+                run=int(io.fresh("PVT-DAQ-Run"))
+                count=int(io.fresh("PVT-DAQ-Count"))
+                axes_count=int(io.fresh("PVT-DAQ-AxisCount"))
+                valid=int(io.fresh("PVT-DAQ-Valid"))
+                times=list(io.fresh("PVT-DAQ-Time"))
+                axes=list(io.fresh("PVT-DAQ-Axes"))
+                pos=list(io.fresh("PVT-DAQ-PosAct"))
+                err=list(io.fresh("PVT-DAQ-PosErr"))
+                if run!=int(io.fresh("PVT-DAQ-Run")):
+                    raise RuntimeError("Snapshot changed during read")
+            finally:
+                io.close()
+            if not run or count<=0 or axes_count<=0:
+                raise ValueError("No acquisition samples")
+            if len(times)!=count or len(axes)!=axes_count or len(pos)!=count*axes_count or len(err)!=count*axes_count:
+                raise ValueError("Incomplete acquisition: check waveform capacities")
+            dialog=QtWidgets.QDialog(self)
+            dialog.setWindowTitle(f"PVT acquisition — run {run}" + ("" if valid else " (invalid/partial)"))
+            dialog.resize(800,600)
+            layout=QtWidgets.QVBoxLayout(dialog)
+            for title,values in (("Actual position",pos),("Following error",err)):
+                plot=pg.PlotWidget(title=title)
+                layout.addWidget(plot)
+                plot.addLegend()
+                plot.setLabel("bottom","Trajectory time","s")
+                for i,axis in enumerate(axes):
+                    plot.plot(times,values[i*count:(i+1)*count],pen=pg.intColor(i),name=f"Axis {axis}")
+            self.status.setText(f"Run {run}: {count} samples per axis, " + ("valid" if valid else "invalid/partial"))
+            (getattr(dialog,"exec",None) or dialog.exec_)()
         self.guarded(work)

@@ -601,6 +601,17 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget = QtWidgets.QCheckBox()
                 widget.setChecked(str(value) not in ("", "0", "0.0"))
                 widget.toggled.connect(lambda v, f=field: self._edit_field(f, v))
+            elif kind == "profile":
+                widget = QtWidgets.QComboBox()
+                widget.addItem("asyn ProfileMove", "")
+                for profile in range(32):
+                    widget.addItem(f"Profile {profile}", str(profile))
+                ix = widget.findData(str(value))
+                if ix < 0:
+                    widget.addItem(f"Invalid profile {value}", str(value))
+                    ix = widget.count()-1
+                widget.setCurrentIndex(ix)
+                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)))
             elif kind in ("target", "optional_target"):
                 widget = QtWidgets.QComboBox()
                 widget.setEditable(False)

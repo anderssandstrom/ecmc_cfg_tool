@@ -25,6 +25,18 @@ class FieldTests(unittest.TestCase):
             self.assertEqual(step_summary(row), ACTIONS[action] + " 7")
             self.assertEqual(row["Action"], action)
 
+    def test_pvt_profile_selector(self):
+        row = dict(new_step(20), id=0, Args="wait=0")
+        field = SCHEMA[20][0]
+        self.assertEqual(field_value(row, field), "")
+        changed = edit_field(row, field, "31")
+        self.assertEqual(changed["Args"], "wait=0;profile=31")
+        self.assertEqual(step_summary(changed), "Move PVT profile 31")
+        self.assertEqual(edit_field(changed, field, "")["Args"], "wait=0")
+        for invalid in ("-1", "32", "1.5"):
+            with self.assertRaises(ValueError):
+                edit_field(row, field, invalid)
+
     def test_invalid_numeric(self):
         row = dict(new_step(9), id=0)
         for value in ("-1", "nan", "abc"):
