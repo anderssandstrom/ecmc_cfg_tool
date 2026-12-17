@@ -67,13 +67,30 @@ class SequencePanelTests(unittest.TestCase):
         p.library.setCurrentRow(20)
         p.add_step()
         self.assertEqual(p.steps()[0]["Action"], 20)
-        self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs"})
+        self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs", "arg:wait"})
         p._field_widgets["TimeoutMs"].setText("10000")
         p._field_widgets["TimeoutMs"].editingFinished.emit()
         self.assertEqual(p.steps()[0]["TimeoutMs"], 10000)
         self.assertEqual(loads(dumps(p.steps())), p.steps())
         self.assertIn("SetMotionSeqStep(0,0,", startup_commands(p.steps(), 0, 32))
         self.assertIn("currently bound PVT profile", p.action_help.text())
+
+    def test_pvt_trigger_and_wait_steps(self):
+        from sequencer.ecmc_sequence_model import dumps, loads
+        from sequencer.ecmc_sequence_export import startup_commands
+        p = self.panel
+        p.library.setCurrentRow(21)
+        p.add_step()
+        self.assertEqual(set(p._field_widgets),
+                         {"id", "Name", "Enable", "Position", "Velocity", "Acceleration", "Deceleration"})
+        for action in (22, 23, 24):
+            p.library.setCurrentRow(action)
+            p.add_step()
+            self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs"})
+        rows = p.steps()
+        self.assertEqual([row["Action"] for row in rows], [21, 22, 23, 24])
+        self.assertEqual(loads(dumps(rows)), rows)
+        self.assertIn("SetMotionSeqStep(", startup_commands(rows, 0, 32))
 
     def test_action_help(self):
         p = self.panel

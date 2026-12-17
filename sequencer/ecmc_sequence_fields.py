@@ -49,7 +49,13 @@ SCHEMA = {
     18: (ITEM, OP, VALUE, ("arg:true_step", "True step", "target", ""),
          ("arg:false_step", "False step (optional)", "optional_target", "")),
     19: (("arg:target", "Target step", "target", ""),),
-    20: (TO,),
+    20: (TO, WAIT),
+    21: (("Position", "Start (ms)", "nonnegative", ""),
+         ("Velocity", "Period (ms)", "positive", ""),
+         ("Acceleration", "Pulse count", "positive_int", ""), ("Deceleration", "Pulse duration (ms)", "positive", "")),
+    22: (TO,),
+    23: (TO,),
+    24: (TO,),
 }
 ALIASES = {"true_step": ("true",), "false_step": ("false",)}
 COMMON = (("Name", "Name (optional)", "text", ""), ("Enable", "Step enabled", "bool", ""))

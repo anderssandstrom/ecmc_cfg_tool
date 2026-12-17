@@ -73,7 +73,7 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(loads(dumps(rows)), rows)
 
     def test_bad_documents(self):
-        for row in (dict(step(0), Action=21), dict(step(0), Position=float("nan")),
+        for row in (dict(step(0), Action=25), dict(step(0), Position=float("nan")),
                     dict(step(0), Name="x"*128), dict(step(0), Enable=2)):
             with self.assertRaises(ValueError): dumps([row])
         with self.assertRaises(ValueError): dumps([step(1), step(1)])
