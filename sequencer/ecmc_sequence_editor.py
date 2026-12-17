@@ -812,19 +812,32 @@ class SequenceEditor(QtWidgets.QWidget):
         if self.props.styleSheet() or self._invalid_fields:
             QtWidgets.QMessageBox.warning(self, "Save failed", "Correct invalid step properties first.")
             return
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)")
-        if not filename:
-            return
+        # Snapshot the local draft before entering a nested Qt event loop.
+        # Live subscriptions continue collecting samples, but do not rebuild
+        # the graph or update selection behind the file chooser.
+        was_active = self._live_timer.isActive()
+        self._live_timer.stop()
         try:
             steps = self.steps()
             if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
                 raise ValueError("Step IDs must be in ascending execution order")
-            Path(filename).write_text(dumps(steps), encoding="utf-8")
+            payload = dumps(steps)
+            filename, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)",
+                options=QtWidgets.QFileDialog.DontUseNativeDialog)
+            if not filename:
+                return
+            Path(filename).write_text(payload, encoding="utf-8")
+            # A queued IOC read/apply completion may have replaced the draft
+            # while the dialog was open. Do not mark a different draft saved.
+            if self.steps() == steps:
+                self.dirty = False
+            self.refresh_status()
         except Exception as ex:
             QtWidgets.QMessageBox.warning(self, "Save failed", str(ex))
-            return
-        self.dirty = False
-        self.refresh_status()
+        finally:
+            if was_active and self.isVisible() and self._monitors:
+                self._live_timer.start()
 
     def export_startup(self):
         if self.props.styleSheet() or self._invalid_fields:

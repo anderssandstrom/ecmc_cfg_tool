@@ -2,6 +2,9 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from qt_compat import QtCore, QtWidgets
 from ecmc_sequence_editor import SequenceEditor
 from ecmc_sequence_model import new_step
@@ -23,6 +26,39 @@ class SequencePanelTests(unittest.TestCase):
         self.panel.close()
         self.panel.deleteLater()
         self.app.processEvents()
+
+    def test_save_during_triggered_motion(self):
+        p = self.panel
+        p.insert(dict(new_step(13), id=0, Enable=1), 0)
+        p.insert(dict(new_step(4), id=1, Enable=1), 1)
+        p._running = True
+        p.dirty = True
+        p.refresh_status()
+        p._monitors = {"Running": object()}
+        p._live_timer.start()
+        try:
+            with TemporaryDirectory() as tmp:
+                path = Path(tmp) / "sequence.json"
+                def choose(*args, **kwargs):
+                    self.assertFalse(p._live_timer.isActive())
+                    self.assertTrue(p._running)
+                    return str(path), ""
+                with patch.object(QtWidgets.QFileDialog, "getSaveFileName", side_effect=choose), \
+                     patch.object(p, "online_action", side_effect=AssertionError("Save must not touch IOC")):
+                    p.save_file()
+                self.assertTrue(path.exists())
+                self.assertFalse(p.dirty)
+                self.assertTrue(p._running)
+                self.assertTrue(p._live_timer.isActive())
+                self.assertFalse(p.online_buttons["Apply"].isEnabled())
+                p.dirty = True
+                with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=("", "")):
+                    p.save_file()
+                self.assertTrue(p.dirty)
+                self.assertTrue(p._live_timer.isActive())
+        finally:
+            p._live_timer.stop()
+            p._monitors.clear()
 
     def test_action_help(self):
         p = self.panel
