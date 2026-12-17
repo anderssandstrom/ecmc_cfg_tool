@@ -67,13 +67,26 @@ class SequencePanelTests(unittest.TestCase):
         p.library.setCurrentRow(20)
         p.add_step()
         self.assertEqual(p.steps()[0]["Action"], 20)
-        self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs", "arg:wait"})
+        self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs", "arg:wait", "arg:profile"})
         p._field_widgets["TimeoutMs"].setText("10000")
         p._field_widgets["TimeoutMs"].editingFinished.emit()
         self.assertEqual(p.steps()[0]["TimeoutMs"], 10000)
         self.assertEqual(loads(dumps(p.steps())), p.steps())
         self.assertIn("SetMotionSeqStep(0,0,", startup_commands(p.steps(), 0, 32))
-        self.assertIn("currently bound PVT profile", p.action_help.text())
+        self.assertIn("asyn ProfileMove", p.action_help.text())
+        profile = p._field_widgets["arg:profile"]
+        self.assertEqual(profile.currentData(), "")
+        index = profile.findData("31")
+        self.assertGreaterEqual(index, 0)
+        profile.setCurrentIndex(index)
+        profile.activated.emit(index)
+        self.assertIn("profile=31", p.steps()[0]["Args"])
+        self.assertEqual(loads(dumps(p.steps())), p.steps())
+        self.assertIn("profile=31", startup_commands(p.steps(), 0, 32))
+        profile = p._field_widgets["arg:profile"]
+        profile.setCurrentIndex(0)
+        profile.activated.emit(0)
+        self.assertNotIn("profile=", p.steps()[0]["Args"])
 
     def test_pvt_trigger_and_wait_steps(self):
         from sequencer.ecmc_sequence_model import dumps, loads
