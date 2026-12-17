@@ -98,6 +98,7 @@ class SequenceEditor(QtWidgets.QWidget):
         for title, callback in (("Load file", self.load_file),
                                 ("Save file", self.save_file),
                                 ("Export IOC commands", self.export_startup),
+                                ("PVT profiles", self.open_pvt_editor),
                                 ("If / Else", self.add_if_else),
                                 ("Duplicate", self.duplicate),
                                 ("Delete", self.remove)):
@@ -175,6 +176,12 @@ class SequenceEditor(QtWidgets.QWidget):
         layout.addWidget(self.status)
         self.view_mode.setCurrentIndex(1)  # Flow is the default view.
         self.refresh_status()
+
+    def open_pvt_editor(self):
+        from .ecmc_pvt_editor import PVTEditor
+        dialog = PVTEditor(self.prefix if not self.demo else "", self.axes,
+                           self.protected or self._running or self._task is not None, self)
+        (getattr(dialog,"exec",None) or dialog.exec_)()
 
     def _change_view(self,index):
         self.views.setCurrentIndex(index)
