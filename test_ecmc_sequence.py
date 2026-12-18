@@ -134,6 +134,12 @@ class TransportTests(unittest.TestCase):
         self.ioc.conflict = True
         with self.assertRaisesRegex(RuntimeError, "changed during read"): self.io.read_table()
 
+    def test_unchanged_apply_does_not_scan_or_write_steps(self):
+        cap, rev, rows = self.io.read_table()
+        self.ioc.writes.clear()
+        self.assertEqual(self.io.apply(rows, rows, cap, rev), (cap, rev, rows))
+        self.assertFalse(any(k.startswith(("Read-", "Edit-")) for k, v in self.ioc.writes))
+
     def test_apply_reorder_delete_and_readback(self):
         cap, rev, baseline = self.io.read_table()
         desired = remap_order([baseline[2], baseline[0]], cap)
