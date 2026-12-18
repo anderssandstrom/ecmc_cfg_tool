@@ -70,6 +70,35 @@ class SequencePanelTests(unittest.TestCase):
         p.advanced.setChecked(True)
         self.assertTrue(p.props.isVisible())
 
+    def test_motion_defaults_and_trigger_zero(self):
+        p = self.panel
+        p.library.setCurrentRow(4)
+        p.add_step()
+        velocity = p._field_widgets["Velocity"]
+        velocity.setText("7")
+        velocity.editingFinished.emit()
+        p._field_widgets["arg:defaults"].setChecked(True)
+        self.assertIn("defaults=1", p.steps()[0]["Args"])
+        for key in ("Velocity", "Acceleration", "Deceleration"):
+            self.assertFalse(p._field_widgets[key].isEnabled())
+        p._field_widgets["arg:defaults"].setChecked(False)
+        self.assertTrue(velocity.isEnabled())
+        self.assertEqual(p.steps()[0]["Velocity"], 7)
+        p.action_combo.setCurrentIndex(13)
+        self.assertIn("id=0", p.steps()[0]["Args"])
+        count = p._field_widgets["Acceleration"]
+        for value in ("100.0", "-1"):
+            count.setText(value)
+            count.editingFinished.emit()
+            self.assertEqual(p.steps()[0]["Acceleration"], int(float(value)))
+        count.setText("0")
+        count.editingFinished.emit()
+        self.assertIn("Acceleration", p._invalid_fields)
+        item = p._field_widgets["arg:item"]
+        item.setEditText("ec0.s2.value.0")
+        item.lineEdit().editingFinished.emit()
+        self.assertIn("item=ec0.s2.value.0", p.steps()[0]["Args"])
+
     def test_data_item_suggestions(self):
         p = self.panel
         p.data_items = {"ec0.s3.binaryInput01": "EL1008", "ax1.enc.actpos": "X"}

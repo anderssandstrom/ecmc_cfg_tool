@@ -16,7 +16,9 @@ POS = ("Position", "Target position", "number", "")
 ITEM = ("arg:item", "Data item", "text", "")
 VALUE = ("arg:value", "Value", "number", "0")
 OP = ("arg:op", "Comparison", "op", "eq")
-TRIG = ("arg:id", "Trigger ID", "integer", "0")
+TRIG = ("arg:id", "Trigger ID", "trigger_id", "")
+DEFAULTS = ("arg:defaults", "Use axis defaults", "bool", "0")
+REVERSE = ("arg:reverse", "Reverse default velocity", "bool", "0")
 PULSE = ("Deceleration", "Pulse duration (ms)", "nonnegative", "")
 SCHEMA = {
     0: (),
@@ -27,8 +29,8 @@ SCHEMA = {
         ("Acceleration", "Velocity off cam", "number", ""),
         ("Deceleration", "Acceleration", "nonnegative", ""),
         ("arg:dec", "Deceleration", "nonnegative", ""), TO, WAIT),
-    4: (AX, POS, VEL, ACC, DEC, TO, WAIT),
-    5: (AX, ("Position", "Distance", "number", ""), VEL, ACC, DEC, TO, WAIT),
+    4: (AX, POS, DEFAULTS, VEL, ACC, DEC, TO, WAIT),
+    5: (AX, ("Position", "Distance", "number", ""), DEFAULTS, VEL, ACC, DEC, TO, WAIT),
     6: (AX, TO),
     7: (ITEM, VALUE, TO),
     8: (ITEM, OP, VALUE, TO),
@@ -40,8 +42,8 @@ SCHEMA = {
     12: (TRIG, TO),
     13: (TRIG, ITEM, ("Position", "Delay (ms)", "nonnegative", ""),
          ("Velocity", "Period (ms)", "positive", ""),
-         ("Acceleration", "Pulse count", "positive_int", ""), VALUE, PULSE),
-    14: (AX, VEL, ACC, DEC, ("arg:wait", "Wait for target velocity", "bool", "0"),
+         ("Acceleration", "Pulse count (-1 = continuous)", "pulse_count", ""), VALUE, PULSE),
+    14: (AX, DEFAULTS, REVERSE, VEL, ACC, DEC, ("arg:wait", "Wait for target velocity", "bool", "0"),
          ("arg:tol", "Velocity tolerance", "nonnegative", "0"), TO),
     15: (AX, TO, WAIT),
     16: (ITEM, OP, VALUE, TO),
@@ -78,6 +80,15 @@ def edit_field(step, field, value):
     row = dict(step)
     if kind == "bool":
         value = int(value)
+    elif kind == "pulse_count":
+        value = float(value)
+        if not math.isfinite(value) or not value.is_integer() or not (value == -1 or 1 <= value <= 2147483647):
+            raise ValueError("Pulse count must be -1 or a positive integer")
+        value = int(value)
+    elif kind == "trigger_id":
+        value = int(value)
+        if not 0 <= value <= 2147483647:
+            raise ValueError("Trigger ID must be a nonnegative integer")
     elif kind in ("integer", "axis", "sequence", "target", "optional_target", "positive_int"):
         if kind == "optional_target" and str(value).strip() == "":
             value = ""
@@ -118,8 +129,11 @@ def step_summary(step, axes=None):
     if action == 9:
         return f"Wait {step['TimeoutMs']:g} ms"
     if action in (11, 13, 12):
-        return f"{ACTIONS[action]} {arg_value(step, 'id', '0')}"
+        return f"{ACTIONS[action]} {arg_value(step, 'id', '?')}"
     if action == 14:
+        if arg_value(step, "defaults") == "1":
+            direction = " (reverse)" if arg_value(step, "reverse") == "1" else ""
+            return f"Move {axis} at axis default{direction}"
         return f"Move {axis} at {step['Velocity']:g}"
     if action in (7, 8, 16, 18):
         return f"{ACTIONS[action]} {arg_value(step, 'item')}"

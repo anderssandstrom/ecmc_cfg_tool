@@ -16,7 +16,12 @@ INT_FIELDS = ("Enable", "Action", "Axis")
 def new_step(action):
     if not 0 <= action < len(ACTIONS):
         raise ValueError("Unknown action")
-    return dict.fromkeys(FIELDS, 0) | {"Action": action, "Enable": 0, "Axis": -1, **dict.fromkeys(TEXT_FIELDS, "")}
+    row = dict.fromkeys(FIELDS, 0) | {"Action": action, "Enable": 0, "Axis": -1, **dict.fromkeys(TEXT_FIELDS, "")}
+    if action in (11, 13):
+        row["Args"] = "id=0;value=0"
+    elif action == 12:
+        row["Args"] = "id=0"
+    return row
 
 def validate(document):
     if not isinstance(document, dict) or document.get("version") != 1 or not isinstance(document.get("steps"), list):

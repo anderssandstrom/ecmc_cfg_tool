@@ -9,7 +9,7 @@ from .ecmc_sequence_graph_view import SequenceGraph
 from .ecmc_sequence_help import ACTION_HELP, FIELD_HELP, action_help
 from .ecmc_sequence_workflow_view import WorkflowView
 from .ecmc_sequence_workflow import workflow_blocks
-from .ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary, target_caption, named_target
+from .ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary, target_caption, named_target, arg_value
 
 
 class TaskSignals(QtCore.QObject):
@@ -665,7 +665,7 @@ class SequenceEditor(QtWidgets.QWidget):
                     widget.setItemData(widget.count() - 1, description, QtCore.Qt.ToolTipRole)
                 widget.setCurrentIndex(-1)
                 widget.setEditText(str(value))
-                widget.setToolTip("Suggestions from configured axes and slave types; custom items can be typed. IOC Compile validates the actual item and access.")
+                widget.setToolTip("Suggestions from configured axes and slave types; custom items and integer bit selectors (e.g. ec0.s2.value.0) can be typed. IOC Compile validates the actual item and access.")
                 completer = widget.completer()
                 if completer is not None:
                     completer.setCaseSensitivity(QtCore.Qt.CaseInsensitive)
@@ -695,6 +695,17 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget.setToolTip(FIELD_HELP[key])
             self._field_widgets[key] = widget
             form.addRow(label, widget)
+        self._refresh_motion_default_fields(step)
+
+    def _refresh_motion_default_fields(self, step):
+        if step["Action"] not in (4, 5, 14):
+            return
+        defaults = arg_value(step, "defaults") == "1"
+        for key in ("Velocity", "Acceleration", "Deceleration"):
+            if key in self._field_widgets:
+                self._field_widgets[key].setEnabled(not defaults)
+        if "arg:reverse" in self._field_widgets:
+            self._field_widgets["arg:reverse"].setEnabled(defaults)
 
     def _rename_id(self, widget):
         if self.current is None or not self._local_edit_enabled():
@@ -757,7 +768,9 @@ class SequenceEditor(QtWidgets.QWidget):
         widget = self._field_widgets.get(key)
         try:
             old = self.current.data(QtCore.Qt.UserRole)
-            if str(field_value(old, field)) == str(value):
+            missing_required = (key in ("arg:id", "arg:value")
+                                and arg_value(old, key[4:], None) is None)
+            if not missing_required and str(field_value(old, field)) == str(value):
                 row = old
             else:
                 row = edit_field(old, field, value)
@@ -778,6 +791,7 @@ class SequenceEditor(QtWidgets.QWidget):
     def _store_step(self, step):
         self.current.setData(QtCore.Qt.UserRole, step)
         self.label(self.current, step)
+        self._refresh_motion_default_fields(step)
         if self.step_title.text() != "If condition":
             self.action_help.setText(action_help(step))
         self.dirty = True
