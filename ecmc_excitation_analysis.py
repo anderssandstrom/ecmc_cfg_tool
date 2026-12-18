@@ -2,6 +2,7 @@
 import csv
 import math
 from ecmc_tuning_qt import QtWidgets, QtCore, QtGui
+from autotune.notch import notch_candidate
 
 
 class BodePlot(QtWidgets.QWidget):
@@ -80,6 +81,10 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.table.verticalHeader().hide()
         layout.addWidget(self.table,1)
+        self.notch=QtWidgets.QLabel("Notch candidate: acquire at least five well-fitted points around a resonance")
+        self.notch.setWordWrap(True)
+        self.notch.setToolTip("Suggestion only. Verify mechanics and stability before enabling the controller notch.")
+        layout.addWidget(self.notch)
         row=QtWidgets.QHBoxLayout()
         for label, callback in (("Remove selected",self.remove_selected),
                                 ("Clear",self.clear),("Export CSV",self.export_csv)):
@@ -102,6 +107,13 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                     f"{value:.6g}" if value is not None else "—"))
         self.plot.rows=self.rows
         self.plot.update()
+        candidate=notch_candidate(self.rows)
+        if candidate is None:
+            self.notch.setText("Notch candidate: no clearly resolved interior resonance")
+        else:
+            self.notch.setText(
+                f"Notch candidate (not applied): {candidate['frequency']:.6g} Hz, "
+                f"Q {candidate['q']:.4g}. Verify, then enter it in Controller → Optional PID feedback notch.")
 
     def remove_selected(self):
         for i in sorted({x.row() for x in self.table.selectedIndexes()},reverse=True):

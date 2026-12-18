@@ -235,6 +235,96 @@ class CntrlWindow(QtWidgets.QMainWindow):
         except Exception:
             return {'commands': []}
 
+    def _build_notch_panel(self):
+        group = QtWidgets.QGroupBox('Optional PID feedback notch')
+        group.setToolTip(
+            'Filters the PID feedback correction before velocity feedforward. '
+            'It is disabled by default and requires ECMC autotune support.'
+        )
+        row = QtWidgets.QHBoxLayout(group)
+        row.setContentsMargins(6, 4, 6, 4)
+        row.setSpacing(5)
+        self.notch_enable = QtWidgets.QCheckBox('Enabled')
+        self.notch_frequency = QtWidgets.QDoubleSpinBox()
+        self.notch_frequency.setRange(0.001, 100000.0)
+        self.notch_frequency.setDecimals(3)
+        self.notch_frequency.setValue(50.0)
+        self.notch_frequency.setSuffix(' Hz')
+        self.notch_q = QtWidgets.QDoubleSpinBox()
+        self.notch_q.setRange(0.01, 1000.0)
+        self.notch_q.setDecimals(3)
+        self.notch_q.setValue(5.0)
+        self.notch_q.setToolTip('Quality factor: higher Q gives a narrower notch')
+        read = QtWidgets.QPushButton('Read')
+        apply = QtWidgets.QPushButton('Apply')
+        read.clicked.connect(self._read_notch)
+        apply.clicked.connect(self._apply_notch)
+        self.notch_status = QtWidgets.QLabel('Disabled until explicitly enabled')
+        row.addWidget(self.notch_enable)
+        row.addWidget(QtWidgets.QLabel('Frequency'))
+        row.addWidget(self.notch_frequency)
+        row.addWidget(QtWidgets.QLabel('Q'))
+        row.addWidget(self.notch_q)
+        row.addWidget(read)
+        row.addWidget(apply)
+        row.addWidget(self.notch_status, 1)
+        return group
+
+    @staticmethod
+    def _query_result_value(message):
+        return message.split(': ', 1)[1].strip() if ': ' in message else ''
+
+    def _read_notch(self):
+        axis = self.axis_all_edit.text().strip() or self.default_axis_id
+        if not self._ensure_axis_is_real(axis, purpose='read controller notch'):
+            return
+        commands = (
+            ('AxisCntrlNotchFrequency', f'GetAxisCntrlNotchFrequency({axis})'),
+            ('AxisCntrlNotchQ', f'GetAxisCntrlNotchQ({axis})'),
+            ('AxisCntrlNotchEnable', f'GetAxisCntrlNotchEnable({axis})'),
+        )
+        values = {}
+        for name, command in commands:
+            ok, message = self.read_raw_command(command, quiet=True)
+            if not ok:
+                self.notch_status.setText(summarize_error_text(message, self.error_name_by_code))
+                return
+            value = self._query_result_value(message)
+            values[name] = value
+            self._record_current_value(axis, name, value)
+        try:
+            self.notch_frequency.setValue(float(values['AxisCntrlNotchFrequency']))
+            self.notch_q.setValue(float(values['AxisCntrlNotchQ']))
+            enabled = float(values['AxisCntrlNotchEnable']) != 0
+            self.notch_enable.setChecked(enabled)
+        except (TypeError, ValueError):
+            self.notch_status.setText('Invalid notch readback')
+            return
+        self.notch_status.setText('Active' if enabled else 'Disabled')
+
+    def _apply_notch(self):
+        axis = self.axis_all_edit.text().strip() or self.default_axis_id
+        if not self._ensure_axis_is_real(axis, purpose='configure controller notch'):
+            return
+        frequency = self.notch_frequency.value()
+        q = self.notch_q.value()
+        enabled = int(self.notch_enable.isChecked())
+        command = f'Cfg.SetAxisCntrlNotch({axis},{frequency:.15g},{q:.15g},{enabled})'
+        ok, message = self.send_raw_command(command)
+        if not ok:
+            self.notch_status.setText(summarize_error_text(message, self.error_name_by_code))
+            return
+        values = {
+            'AxisCntrlNotchFrequency': f'{frequency:.15g}',
+            'AxisCntrlNotchQ': f'{q:.15g}',
+            'AxisCntrlNotchEnable': str(enabled),
+        }
+        for name, value in values.items():
+            self._record_change(axis, name, value)
+            self._record_current_value(axis, name, value)
+        self._log_change(f'WRITE axis={axis} controller.notch | {command}')
+        self.notch_status.setText('Active' if enabled else 'Disabled')
+
     def _build_ui(self, default_cmd_pv, default_qry_pv, timeout):
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
@@ -362,6 +452,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
         top_row.addWidget(self.axis_pick_combo)
         layout.addLayout(top_row)
         layout.addWidget(cfg_panel)
+        layout.addWidget(self._build_notch_panel())
 
         search_row = QtWidgets.QHBoxLayout()
         search_row.setSpacing(4)
@@ -1161,6 +1252,9 @@ class CntrlWindow(QtWidgets.QMainWindow):
             'AxisCntrlKi': 'controller.Ki',
             'AxisCntrlKd': 'controller.Kd',
             'AxisCntrlKff': 'controller.Kff',
+            'AxisCntrlNotchFrequency': 'controller.notch.frequency',
+            'AxisCntrlNotchQ': 'controller.notch.Q',
+            'AxisCntrlNotchEnable': 'controller.notch.enabled',
             'AxisCntrlDeadband': 'controller.deadband.tol',
             'AxisCntrlDeadbandTime': 'controller.deadband.time',
             'AxisCntrlOutLL': 'controller.limits.minOutput',
@@ -1188,6 +1282,10 @@ class CntrlWindow(QtWidgets.QMainWindow):
                 continue
             path = self._controller_yaml_key(name)
             if path.startswith(('controller.', 'monitoring.target.', 'monitoring.lag.', 'drive.', 'encoder.')):
+                names.append(name)
+        for name in ('AxisCntrlNotchFrequency', 'AxisCntrlNotchQ',
+                     'AxisCntrlNotchEnable'):
+            if name not in names:
                 names.append(name)
         return names
 

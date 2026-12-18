@@ -19,7 +19,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3855",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5696",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -34,7 +34,40 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3863",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5704",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlError(<int>)",
+      "command_named": "GetAxisCntrlError(<axisIndex>)",
+      "param_names": [
+        "axisIndex",
+        "value"
+      ],
+      "parser_command": "GetAxisCntrlError(<int>)",
+      "name": "GetAxisCntrlError",
+      "category": "Motion",
+      "description": "Get actual pid controller error.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "Main.M3.stAxisStatus?",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6119",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlFreezeIAtRmp(<int>)",
+      "command_named": "GetAxisCntrlFreezeIAtRmp(<int>)",
+      "param_names": [],
+      "parser_command": "GetAxisCntrlFreezeIAtRmp(<int>)",
+      "name": "GetAxisCntrlFreezeIAtRmp",
+      "category": "Motion",
+      "description": "",
+      "header_source": "",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5688",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -49,7 +82,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3871",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5712",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -64,7 +97,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3879",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5720",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -79,7 +112,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3919",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5760",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -94,7 +127,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3911",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5752",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -109,7 +142,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3903",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5744",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -124,7 +157,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3927",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5768",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -139,7 +172,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3839",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5640",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -154,7 +187,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3847",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5648",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -169,7 +202,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3831",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5632",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -184,7 +217,88 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3823",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5624",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlNotchEnable(<int>)",
+      "command_named": "GetAxisCntrlNotchEnable(<int>)",
+      "param_names": [],
+      "parser_command": "GetAxisCntrlNotchEnable(<int>)",
+      "name": "GetAxisCntrlNotchEnable",
+      "category": "Motion",
+      "description": "",
+      "header_source": "",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5672",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlNotchFrequency(<int>)",
+      "command_named": "GetAxisCntrlNotchFrequency(<int>)",
+      "param_names": [],
+      "parser_command": "GetAxisCntrlNotchFrequency(<int>)",
+      "name": "GetAxisCntrlNotchFrequency",
+      "category": "Motion",
+      "description": "",
+      "header_source": "",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5656",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlNotchQ(<int>)",
+      "command_named": "GetAxisCntrlNotchQ(<int>)",
+      "param_names": [],
+      "parser_command": "GetAxisCntrlNotchQ(<int>)",
+      "name": "GetAxisCntrlNotchQ",
+      "category": "Motion",
+      "description": "",
+      "header_source": "",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5664",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlOutDpart(<int>)",
+      "command_named": "GetAxisCntrlOutDpart(<axisIndex>)",
+      "param_names": [
+        "axisIndex",
+        "value"
+      ],
+      "parser_command": "GetAxisCntrlOutDpart(<int>)",
+      "name": "GetAxisCntrlOutDpart",
+      "category": "Motion",
+      "description": "Get PID-controller differential output part.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6143",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlOutFFpart(<int>)",
+      "command_named": "GetAxisCntrlOutFFpart(<axisIndex>)",
+      "param_names": [
+        "axisIndex",
+        "value"
+      ],
+      "parser_command": "GetAxisCntrlOutFFpart(<int>)",
+      "name": "GetAxisCntrlOutFFpart",
+      "category": "Motion",
+      "description": "Get PID-controller feed forward output part.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6151",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -199,7 +313,25 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3887",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5728",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlOutIpart(<int>)",
+      "command_named": "GetAxisCntrlOutIpart(<axisIndex>)",
+      "param_names": [
+        "axisIndex",
+        "value"
+      ],
+      "parser_command": "GetAxisCntrlOutIpart(<int>)",
+      "name": "GetAxisCntrlOutIpart",
+      "category": "Motion",
+      "description": "Get PID-controller integral output part.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6135",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -214,7 +346,58 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3895",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5736",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlOutPpart(<int>)",
+      "command_named": "GetAxisCntrlOutPpart(<axisIndex>)",
+      "param_names": [
+        "axisIndex",
+        "value"
+      ],
+      "parser_command": "GetAxisCntrlOutPpart(<int>)",
+      "name": "GetAxisCntrlOutPpart",
+      "category": "Motion",
+      "description": "Get PID-controller proportional output part.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6127",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlOutput(<int>)",
+      "command_named": "GetAxisCntrlOutput(<axisIndex>)",
+      "param_names": [
+        "axisIndex",
+        "value"
+      ],
+      "parser_command": "GetAxisCntrlOutput(<int>)",
+      "name": "GetAxisCntrlOutput",
+      "category": "Motion",
+      "description": "Get PID-controllegetAxisAtHomer total output part.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6159",
+      "runtime_safe": true,
+      "runtime_class": "runtime",
+      "runtime_note": "Read/query command usable during runtime."
+    },
+    {
+      "command": "GetAxisCntrlResetIAtRmp(<int>)",
+      "command_named": "GetAxisCntrlResetIAtRmp(<int>)",
+      "param_names": [],
+      "parser_command": "GetAxisCntrlResetIAtRmp(<int>)",
+      "name": "GetAxisCntrlResetIAtRmp",
+      "category": "Motion",
+      "description": "",
+      "header_source": "",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5680",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -229,7 +412,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4400",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6457",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -247,7 +430,7 @@
       "description": "Get drive output scale numerator.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4392",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6449",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -265,7 +448,7 @@
       "description": "Get the denominator part of the encoder scale.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "ADSPORT=501/.ADR.16#5008,16#24,8,5?",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4202",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6175",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -283,7 +466,7 @@
       "description": "Get the numerator part of the encoder scale.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "ADSPORT=501/.ADR.16#5003,16#23,8,5?",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4194",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:6167",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -301,7 +484,7 @@
       "description": "Get \"at target\" monitoring time (cycles).\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4049",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5894",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -319,7 +502,7 @@
       "description": "Get \"at target\" monitoring tolerance.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4041",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5886",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -337,7 +520,7 @@
       "description": "Get enable \"at target\" monitoring.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4057",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5918",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -355,7 +538,7 @@
       "description": "Get position lag monitoring enable.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4081",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5942",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -373,7 +556,7 @@
       "description": "Get position lag monitoring time (cycles).\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4073",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5934",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -391,7 +574,7 @@
       "description": "Get position lag maximum monitoring tolerance.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4065",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:5926",
       "runtime_safe": true,
       "runtime_class": "runtime",
       "runtime_note": "Read/query command usable during runtime."
@@ -409,7 +592,7 @@
       "description": "Set PID-controller deadband.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlDeadband(3,4.1)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1958",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3450",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -427,7 +610,25 @@
       "description": "Set PID-controller deadband time filter.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlDeadbandTime(3,100)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1966",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3458",
+      "runtime_safe": false,
+      "runtime_class": "config_only",
+      "runtime_note": "Configuration command; typically intended before entering runtime mode."
+    },
+    {
+      "command": "Cfg.SetAxisCntrlFreezeIAtRmp(<int>,<int>)",
+      "command_named": "Cfg.SetAxisCntrlFreezeIAtRmp(<axisIndex>,<enable>)",
+      "param_names": [
+        "axisIndex",
+        "enable"
+      ],
+      "parser_command": "SetAxisCntrlFreezeIAtRmp(<int>,<int>)",
+      "name": "SetAxisCntrlFreezeIAtRmp",
+      "category": "Motion",
+      "description": "Freeze the PID integral part while an internal trajectory is busy.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3440",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -445,7 +646,7 @@
       "description": "Set PID-controller maximum integral part output value.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlIPartHL(3,700)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2027",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3519",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -463,7 +664,7 @@
       "description": "Set PID-controller minimum integral part output value.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlIPartLL(3,-700)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2034",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3526",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -478,7 +679,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1999",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3491",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -493,7 +694,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1992",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3484",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -508,7 +709,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1985",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3477",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -523,7 +724,7 @@
       "description": "",
       "header_source": "",
       "header_example": "",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2006",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3498",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -541,7 +742,7 @@
       "description": "Set PID-controller differential gain.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlKd(3,1.1)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1944",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3404",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -559,7 +760,7 @@
       "description": "Set PID-controller feed forward gain.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlKff(3,4.1)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1951",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3411",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -577,7 +778,7 @@
       "description": "Set PID-controller integral gain.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlKi(3,0.1)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1937",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3397",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -595,7 +796,22 @@
       "description": "Set PID-controller proportional gain.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlKp(3,1.5)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1930",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3390",
+      "runtime_safe": false,
+      "runtime_class": "config_only",
+      "runtime_note": "Configuration command; typically intended before entering runtime mode."
+    },
+    {
+      "command": "Cfg.SetAxisCntrlNotch(<int>,<float>,<float>,<int>)",
+      "command_named": "Cfg.SetAxisCntrlNotch(<int>,<float>,<float>,<int>)",
+      "param_names": [],
+      "parser_command": "SetAxisCntrlNotch(<int>,<float>,<float>,<int>)",
+      "name": "SetAxisCntrlNotch",
+      "category": "Motion",
+      "description": "Configure one optional biquad notch on the PID feedback correction.",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3418",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -613,7 +829,7 @@
       "description": "Set PID-controller maximum output value.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlOutHL(3,1000)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2013",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3505",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -631,7 +847,25 @@
       "description": "Set PID-controller minimum output value.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisCntrlOutLL(3,-1000)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2020",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3512",
+      "runtime_safe": false,
+      "runtime_class": "config_only",
+      "runtime_note": "Configuration command; typically intended before entering runtime mode."
+    },
+    {
+      "command": "Cfg.SetAxisCntrlResetIAtRmp(<int>,<int>)",
+      "command_named": "Cfg.SetAxisCntrlResetIAtRmp(<axisIndex>,<enable>)",
+      "param_names": [
+        "axisIndex",
+        "enable"
+      ],
+      "parser_command": "SetAxisCntrlResetIAtRmp(<int>,<int>)",
+      "name": "SetAxisCntrlResetIAtRmp",
+      "category": "Motion",
+      "description": "Reset the PID integral part while an internal trajectory is busy.\\n",
+      "header_source": "devEcmcSup/motion/ecmcMotion.h",
+      "header_example": "",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3430",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -649,7 +883,7 @@
       "description": "Set drive output scale denominator.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisDrvScaleDenom(3,32000)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2441",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:4003",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -667,7 +901,7 @@
       "description": "Set drive output scale numerator.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisDrvScaleNum(3,10000)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2434",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3996",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -685,7 +919,7 @@
       "description": "Set the denominator part of the encoder scale.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "ADSPORT=501/.ADR.16#5008,16#24,8,5=4096",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1745",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3189",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -703,7 +937,7 @@
       "description": "Set the numerator part of the encoder scale.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "ADSPORT=501/.ADR.16#5003,16#23,8,5=360",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:1738",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3182",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -721,7 +955,7 @@
       "description": "Set \"at target\" monitoring time (cycles).\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisMonAtTargetTime(7,10)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2135",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3637",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -739,7 +973,7 @@
       "description": "Set \"at target\" monitoring tolerance.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisMonAtTargetTol(7,0.1)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2128",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3630",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -757,7 +991,7 @@
       "description": "Enable \"at target\" monitoring.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisMonEnableAtTargetMon(7,1)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2142",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3664",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -775,7 +1009,7 @@
       "description": "Enable position lag monitoring.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisMonEnableLagMon(2,0)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2187",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3709",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -793,7 +1027,7 @@
       "description": "Set position lag monitoring time (cycles).\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisMonPosLagTime(7,10)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2180",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3702",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
@@ -811,7 +1045,7 @@
       "description": "Set position lag maximum monitoring tolerance.\\n",
       "header_source": "devEcmcSup/motion/ecmcMotion.h",
       "header_example": "Cfg.SetAxisMonPosLagTol(7,0.2)",
-      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:2173",
+      "parser_source": "devEcmcSup/com/ecmcCmdParser.c:3695",
       "runtime_safe": false,
       "runtime_class": "config_only",
       "runtime_note": "Configuration command; typically intended before entering runtime mode."
