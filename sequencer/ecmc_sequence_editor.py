@@ -85,6 +85,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self._task = None
         self._attempted_read = False
         self._running = False
+        self._last_state = None
         self._revision_live = None
         self._valid = False
         self._armed = False
@@ -95,6 +96,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self._live_status = 'Offline'
         layout = QtWidgets.QVBoxLayout(self)
         toolbar = QtWidgets.QHBoxLayout()
+        self.edit_buttons = {}
         for title, callback in (("Load file", self.load_file),
                                 ("Save file", self.save_file),
                                 ("Export IOC commands", self.export_startup),
@@ -104,8 +106,17 @@ class SequenceEditor(QtWidgets.QWidget):
             button = QtWidgets.QPushButton(title)
             button.clicked.connect(callback)
             toolbar.addWidget(button)
+            if title in ("Load file", "If / Else", "Duplicate", "Delete"):
+                self.edit_buttons[title] = button
+        self.edit_mode = QtWidgets.QCheckBox("Edit mode")
+        self.edit_mode.setChecked(True)
+        self.edit_mode.setToolTip("Edit the local draft without live step highlighting or following. "
+                                  "IOC changes cannot be applied while a sequence is running.")
+        self.edit_mode.toggled.connect(self._edit_mode_changed)
+        toolbar.addWidget(self.edit_mode)
         self.follow = QtWidgets.QCheckBox('Follow execution')
         self.follow.setChecked(True)
+        self.follow.setToolTip("Scroll to the executing step when not in Edit mode.")
         toolbar.addWidget(self.follow)
         self.view_mode = QtWidgets.QComboBox()
         self.view_mode.addItems(["Workflow", "Flow", "Instructions"])
@@ -193,8 +204,17 @@ class SequenceEditor(QtWidgets.QWidget):
         selected = self.current.data(QtCore.Qt.UserRole)["id"] if self.current is not None else None
         self.graph.set_steps(self.steps(), self.axes, selected)
         self.workflow.set_steps(self.steps(), self.axes, selected)
-        if self.dirty or self._baseline is None or self._revision_live != self._baseline[1]:
+        if self.edit_mode.isChecked() or self.dirty or self._baseline is None or self._revision_live != self._baseline[1]:
             self.graph.set_execution(None)
+
+    def _edit_mode_changed(self, enabled):
+        # Clear both node and edge colours; the next monitor tick restores
+        # live highlighting only when Edit mode is disabled.
+        self.highlight_execution(None)
+        self.refresh_status()
+
+    def _local_edit_enabled(self):
+        return self.edit_mode.isChecked() and self._task is None
 
     def set_write_protected(self, protected):
         self.protected = bool(protected)
@@ -218,12 +238,17 @@ class SequenceEditor(QtWidgets.QWidget):
             if name == 'Arm': allowed = allowed and self._valid
             if name == 'Start': allowed = allowed and self._valid and self._armed
             button.setEnabled(bool(allowed))
-        self.library.setEnabled(self._task is None and not self._running)
-        self.flow.setDragEnabled(self._task is None and not self._running)
-        self.flow.setAcceptDrops(self._task is None and not self._running)
-        self.props.setReadOnly(self._task is not None or self._running)
-        self.form_scroll.setEnabled(self._task is None and not self._running)
-        self.action_combo.setEnabled(self.current is not None and self._task is None and not self._running and not (self.view_mode.currentIndex() != 2 and self.step_title.text() == 'If condition'))
+        editing = self._local_edit_enabled()
+        self.edit_mode.setEnabled(self._task is None)
+        self.follow.setEnabled(not self.edit_mode.isChecked())
+        for button in self.edit_buttons.values():
+            button.setEnabled(editing)
+        self.library.setEnabled(editing)
+        self.flow.setDragEnabled(editing)
+        self.flow.setAcceptDrops(editing)
+        self.props.setReadOnly(not editing)
+        self.form_scroll.setEnabled(editing)
+        self.action_combo.setEnabled(self.current is not None and editing and not (self.view_mode.currentIndex() != 2 and self.step_title.text() == 'If condition'))
 
     def online_action(self, title):
         if not self.online_buttons[title].isEnabled():
@@ -253,6 +278,8 @@ class SequenceEditor(QtWidgets.QWidget):
             operation = lambda io: io.command(title, revision)
         task = SequenceTask(self.sequence_pv_prefix, operation)
         self._task = task
+        if title == "Start":
+            self.edit_mode.setChecked(False)
         task.signals.finished.connect(lambda result, error: self._online_done(title, result, error))
         self.refresh_status()
         QtCore.QThreadPool.globalInstance().start(task)
@@ -261,6 +288,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self._task = None
         if error:
             if title == 'Apply': self._baseline = None
+            if title == "Start" and not self._running: self.edit_mode.setChecked(True)
             QtWidgets.QMessageBox.warning(self, title, error)
         elif title in ('Read IOC', 'Apply'):
             self._baseline = result
@@ -324,12 +352,21 @@ class SequenceEditor(QtWidgets.QWidget):
             self._live_status = "Execution monitor disconnected"
             self.refresh_status()
             return
+        was_running = self._running
         self._running = running
         self._revision_live = values.get("CfgRevision")
         self._valid = values.get("Valid") == 1
         self._armed = values.get("Armed") == 1
         self._compile_busy = values.get("CompileBusy") != 0
         state = values.get("State")
+        previous_state, self._last_state = self._last_state, state
+        # Switch to monitoring when an external start is observed, unless a
+        # local draft is already being edited. Permit explicit Edit mode
+        # during execution; only the draft is affected, never the IOC table.
+        if running and not was_running and not self.dirty and not self._invalid_fields and not self.props.styleSheet():
+            self.edit_mode.setChecked(False)
+        elif not running and state in (0, 3, 5) and (was_running or previous_state != state):
+            self.edit_mode.setChecked(True)
         state_name = {0:"Idle",1:"Armed",2:"Running",3:"Done",4:"Error",5:"Stopped"}.get(state, str(state))
         self._live_status = f"{state_name} | Step: {index} | {values.get('ElapsedMs')} ms"
         if state == 4 and values.get("ErrorText") is not None:
@@ -344,6 +381,8 @@ class SequenceEditor(QtWidgets.QWidget):
     def highlight_execution(self, step_id, error=False):
         # Only highlight the observed active step; branches can skip any ID.
         # A local draft is not necessarily the sequence running on the IOC.
+        if self.edit_mode.isChecked():
+            step_id = None
         active = None
         for i in range(self.flow.count()):
             item = self.flow.item(i)
@@ -379,7 +418,7 @@ class SequenceEditor(QtWidgets.QWidget):
         return self._baseline[0] if self._baseline is not None else 256
 
     def _editing_ready(self):
-        return self._task is None and not self._running and not self._invalid_fields and not self.props.styleSheet()
+        return self._local_edit_enabled() and not self._invalid_fields and not self.props.styleSheet()
 
     def _replace_draft(self, rows, selected):
         self.flow.clear()
@@ -552,7 +591,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.action_combo.blockSignals(True)
         self.action_combo.setCurrentIndex(self.current.data(QtCore.Qt.UserRole)["Action"] if self.current else -1)
         self.action_combo.blockSignals(False)
-        self.action_combo.setEnabled(self.current is not None and not self._running and self._task is None)
+        self.action_combo.setEnabled(self.current is not None and self._local_edit_enabled())
         if self.current is None:
             self.step_title.setText("Select or add a step")
             self.action_help.hide()
@@ -658,7 +697,7 @@ class SequenceEditor(QtWidgets.QWidget):
             form.addRow(label, widget)
 
     def _rename_id(self, widget):
-        if self.current is None or self._running or self._task is not None:
+        if self.current is None or not self._local_edit_enabled():
             return
         if widget is not self._field_widgets.get("id"):
             return
@@ -703,7 +742,7 @@ class SequenceEditor(QtWidgets.QWidget):
     def _change_action(self, action):
         if self.view_mode.currentIndex() != 2 and self.step_title.text() == 'If condition':
             return
-        if self.current is None or action < 0 or self._running or self._task is not None:
+        if self.current is None or action < 0 or not self._local_edit_enabled():
             return
         old = self.current.data(QtCore.Qt.UserRole)
         if action == old["Action"]:
@@ -712,7 +751,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self._rebuild_fields()
 
     def _edit_field(self, field, value):
-        if self.current is None or self._running or self._task is not None:
+        if self.current is None or not self._local_edit_enabled():
             return
         key = field[0]
         widget = self._field_widgets.get(key)
@@ -746,7 +785,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def edit_properties(self):
-        if self.current is None or self._running or self._task is not None:
+        if self.current is None or not self._local_edit_enabled():
             return
         try:
             step = json.loads(self.props.toPlainText())
@@ -788,7 +827,7 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def load_file(self):
-        if self._task is not None or self._running: return
+        if not self._local_edit_enabled(): return
         if self.dirty and QtWidgets.QMessageBox.question(self, "Load sequence",
                 "Discard unsaved local changes?") != QtWidgets.QMessageBox.Yes:
             return

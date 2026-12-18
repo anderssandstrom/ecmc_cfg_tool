@@ -93,6 +93,12 @@ JSON file, then **Apply**, **Compile**, **Arm** and **Start**. Apply changes the
 IOC configuration; it does not start execution. Review the exact Instructions
 before applying motion changes. Online writes require write access.
 
+**Edit mode** disables live node/edge highlighting and automatic scrolling,
+and enables local draft editing even while the IOC executes its unchanged
+sequence. Start normally switches to monitoring; normal completion or Stop
+restores Edit mode. After an error, select Edit mode to clear highlighting and
+edit. Apply, Compile, Arm and Start remain unavailable during execution.
+
 **Export IOC commands** previews the current draft and can copy or save a `.cmd`
 file. Replace the existing definition of that sequence ID before application
 mode; the export does not compile, arm or start motion. Empty name, transition

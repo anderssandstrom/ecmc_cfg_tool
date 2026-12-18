@@ -216,6 +216,7 @@ class SequencePanelTests(unittest.TestCase):
             p.insert(row, p.flow.count())
         p._baseline = (8, 12, rows)
         p._revision_live = 12
+        p.edit_mode.setChecked(False)
         p.highlight_execution(7)
         self.assertEqual(p.flow.item(1).background().color().name(), "#b5ebbd")
         p.highlight_execution(1, error=True)
@@ -224,6 +225,90 @@ class SequencePanelTests(unittest.TestCase):
         p._revision_live = 13
         p.highlight_execution(1)
         self.assertEqual(p.flow.item(0).background().style(), QtCore.Qt.NoBrush)
+
+    def test_edit_mode_during_running_and_after_stop(self):
+        p = self.panel
+        rows = [dict(new_step(9), id=0, Enable=1),
+                dict(new_step(9), id=1, Enable=1)]
+        for row in rows:
+            p.insert(row, p.flow.count())
+        p.flow.setCurrentRow(0)
+        p._baseline = (8, 12, rows)
+        p.sequence_id, p.sequence_pv_prefix = "0", "TEST:Seq0-"
+        p.demo = False
+        p.set_write_protected(False)
+        values = dict(Running=1, StepIndex=1, State=2, ErrorText="",
+                      CfgRevision=12, Valid=1, Armed=1, CompileBusy=0, ElapsedMs=10)
+
+        class Monitor:
+            def __init__(self, key):
+                self.key = key
+            def snapshot(self):
+                return dict(connected=True, value=values[self.key])
+            def close(self):
+                pass
+
+        p._monitors = {key: Monitor(key) for key in values}
+        p._update_execution()
+        self.assertFalse(p.edit_mode.isChecked())
+        self.assertEqual(p.graph.active, 1)
+        self.assertFalse(p.form_scroll.isEnabled())
+        self.assertFalse(p.online_buttons["Apply"].isEnabled())
+        self.assertTrue(p.online_buttons["Stop"].isEnabled())
+        self.assertFalse(p.reorder_step(0, 2))
+
+        p.edit_mode.setChecked(True)
+        self.assertIsNone(p.graph.active)
+        self.assertIsNone(p.graph.observed)
+        self.assertFalse(p.follow.isEnabled())
+        self.assertTrue(p.form_scroll.isEnabled())
+        for index in (0, 1):
+            values["StepIndex"] = index
+            p._update_execution()
+            self.assertIsNone(p.graph.active)
+            self.assertEqual(p.flow.currentRow(), 0)
+            self.assertEqual(p.flow.item(index).background().style(), QtCore.Qt.NoBrush)
+        duration = p._field_widgets["TimeoutMs"]
+        duration.setText("321")
+        duration.editingFinished.emit()
+        self.assertTrue(p.dirty)
+        self.assertEqual(p.steps()[0]["TimeoutMs"], 321)
+        self.assertNotEqual(p.steps(), p._baseline[2])
+        for command in ("Apply", "Compile", "Arm", "Start", "Reset"):
+            self.assertFalse(p.online_buttons[command].isEnabled())
+        self.assertTrue(p.online_buttons["Stop"].isEnabled())
+
+        # Normal stop restores editing even if monitoring mode was selected.
+        p.edit_mode.setChecked(False)
+        values.update(Running=0, State=5)
+        p._update_execution()
+        self.assertTrue(p.edit_mode.isChecked())
+        self.assertTrue(p.form_scroll.isEnabled())
+        self.assertTrue(p.online_buttons["Apply"].isEnabled())
+        self.assertEqual(p.steps()[0]["TimeoutMs"], 321)
+        self.assertFalse(p.online_buttons["Start"].isEnabled())
+
+        # A disconnected monitor never makes an IOC edit safe, but a draft
+        # can still be edited without losing the current selection.
+        values["Running"] = None
+        p._update_execution()
+        self.assertTrue(p.form_scroll.isEnabled())
+        self.assertFalse(p.online_buttons["Apply"].isEnabled())
+
+    def test_edit_mode_suppresses_error_highlight_without_dirtying(self):
+        p = self.panel
+        rows = [dict(new_step(9), id=0, Enable=1)]
+        p.insert(rows[0], 0)
+        p._baseline = (8, 12, rows)
+        p._revision_live = 12
+        p.edit_mode.setChecked(False)
+        p.highlight_execution(0, error=True)
+        self.assertTrue(p.graph.error)
+        self.assertEqual(p.graph.active, 0)
+        p.edit_mode.setChecked(True)
+        self.assertIsNone(p.graph.active)
+        self.assertEqual(p.steps(), rows)
+        self.assertFalse(p.dirty)
 
     def test_navigator_sequence_tabs(self):
         nav = IocNavigator(prefix="DEMO", demo=True)
