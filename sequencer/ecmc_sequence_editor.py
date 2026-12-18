@@ -285,9 +285,9 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def refresh_status(self):
-        for i in range(self.flow.count()):
-            item = self.flow.item(i)
-            self.label(item, item.data(QtCore.Qt.UserRole))
+        rows = self.steps()
+        for i, row in enumerate(rows):
+            self.label(self.flow.item(i), row, rows)
         self._refresh_graph()
         # Called by local edits/selection or explicit IOC operations, not by
         # the periodic monitor. A draft change invalidates the control cache.
@@ -496,10 +496,10 @@ class SequenceEditor(QtWidgets.QWidget):
         self.flow.insertItem(index, item)
         return item
 
-    def label(self, item, step):
+    def label(self, item, step, rows=None):
         detail = step_summary(step, self.axes)
         if step["Action"] == 19:
-            detail = "Goto " + named_target(self.steps(), field_value(step, SCHEMA[19][0]), self.axes)
+            detail = "Goto " + named_target(self.steps() if rows is None else rows, field_value(step, SCHEMA[19][0]), self.axes)
         item.setText(f"{step['id']:03d}  {step.get('Name', '') or detail}"
                      + (f" — {detail}" if step.get("Name") and step["Name"] != detail else "")
                      + ("" if step["Enable"] else " [disabled]"))
