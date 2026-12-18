@@ -682,17 +682,21 @@ class IocNavigator(QtWidgets.QMainWindow):
             else:
                 a,b=(self._health_value(p) for p in names)
                 status=health_status(kind,a,b)
-            item.setText(4,status)
-            item.setToolTip(4, status)
+            if item.text(4) != status:
+                item.setText(4,status)
+            if item.toolTip(4) != status:
+                item.setToolTip(4, status)
             # Correlation is presented separately from the observed status.
             # Never infer physical topology from numerical slave order.
 
             problem=is_problem(status)
-            item.setForeground(4,QtGui.QBrush(QtGui.QColor('#b91c1c' if problem else '#16803b' if status in ('OP','Enabled','Connected','Ready') else '#64748b')))
+            brush = QtGui.QBrush(QtGui.QColor('#b91c1c' if problem else '#16803b' if status in ('OP','Enabled','Connected','Ready') else '#64748b'))
+            if item.foreground(4) != brush:
+                item.setForeground(4,brush)
             self._health_values['|'.join(names)]={'status':status,'pvs':names}
         hardware_faults=[]
         axis_faults=[]
-        for item,kind,names in self._health_items():
+        for item,kind,names in items:
             status=item.text(4)
             if kind=='hardware' and status in ('Offline','Not OP'):
                 hardware_faults.append((item,names[0],status))
