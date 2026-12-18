@@ -262,8 +262,11 @@ class SequenceEditor(QtWidgets.QWidget):
     def _refresh_graph(self):
         selected = self.current.data(QtCore.Qt.UserRole)["id"] if self.current is not None else None
         rows = self.steps()
-        self.graph.set_steps(rows, self.axes, selected)
-        self.workflow.set_steps(rows, self.axes, selected)
+        view = self.views.currentWidget()
+        if view is self.graph:
+            self.graph.set_steps(rows, self.axes, selected)
+        elif view is self.workflow:
+            self.workflow.set_steps(rows, self.axes, selected)
         # The list or graph may have been rebuilt; invalidate the cached
         # highlight. A saved local file is not necessarily the IOC table.
         self._highlight_key = None
@@ -481,7 +484,8 @@ class SequenceEditor(QtWidgets.QWidget):
             item.setForeground(QtGui.QBrush(QtGui.QColor("#173b20")) if match else QtGui.QBrush())
             if match:
                 active = item
-        self.graph.set_execution(step_id if active is not None else None, key[1], self.follow.isChecked())
+        if self.views.currentWidget() is self.graph:
+            self.graph.set_execution(step_id if active is not None else None, key[1], self.follow.isChecked())
         if active is not None and self.follow.isChecked():
             self.flow.scrollToItem(active)
 
