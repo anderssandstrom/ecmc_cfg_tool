@@ -2,9 +2,13 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
+from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from qt_compat import QtCore, QtWidgets
-from ecmc_sequence_editor import SequenceEditor
-from ecmc_sequence_model import new_step
+from ecmc_sequence_editor import SequenceEditor, file_save_pool
+from ecmc_sequence_model import new_step, loads
 from ecmc_ioc_navigator import IocNavigator
 
 
@@ -323,6 +327,111 @@ class SequencePanelTests(unittest.TestCase):
         p._update_execution()
         self.assertTrue(p.form_scroll.isEnabled())
         self.assertFalse(p.online_buttons["Apply"].isEnabled())
+
+    def test_live_ticks_do_not_refresh_editor_in_edit_mode(self):
+        p = self.panel
+        rows = [dict(new_step(9), id=i, Enable=1) for i in range(7)]
+        for row in rows:
+            p.insert(row, p.flow.count())
+        p.flow.setCurrentRow(3)
+        p._baseline = (8, 12, rows)
+        p._revision_live = 12
+        p.dirty = True
+        values = dict(Running=1, StepIndex=0, State=2, ErrorText="",
+                      CfgRevision=12, Valid=1, Armed=1, CompileBusy=0, ElapsedMs=0)
+
+        class Monitor:
+            def __init__(self, key):
+                self.key = key
+            def snapshot(self):
+                return dict(connected=True, value=values[self.key])
+            def close(self):
+                pass
+
+        p._monitors = {key: Monitor(key) for key in values}
+        p.refresh_status()
+        with patch.object(p, "_refresh_graph") as graph, \
+             patch.object(p, "label") as label, \
+             patch.object(p.graph, "set_execution") as highlight:
+            for i in range(100):
+                values.update(StepIndex=i % 7, ElapsedMs=i * 150)
+                p._update_execution()
+            graph.assert_not_called()
+            label.assert_not_called()
+            highlight.assert_not_called()
+        self.assertEqual(p.flow.currentRow(), 3)
+        self.assertIn("14850 ms", p.status.text())
+
+    def test_save_is_nonblocking_and_preserves_new_edits(self):
+        p = self.panel
+        p.library.setCurrentRow(9)
+        p.add_step()
+        initial = p.steps()
+        started, release = Event(), Event()
+        write_text = Path.write_text
+
+        def slow_write(path, payload, **kwargs):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("Timed out waiting for test")
+            return write_text(path, payload, **kwargs)
+
+        with TemporaryDirectory() as directory:
+            filename = str(Path(directory) / "sequence.yaml")
+            with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                              return_value=(filename, "")) as dialog, \
+                 patch.object(Path, "write_text", slow_write):
+                try:
+                    p.save_file()
+                    self.assertTrue(started.wait(2))
+                    self.assertFalse(p.save_button.isEnabled())
+                    self.assertTrue(p.form_scroll.isEnabled())
+                    self.assertIn("Saving file", p.status.text())
+                    self.assertTrue(dialog.call_args.kwargs["options"] &
+                                    QtWidgets.QFileDialog.DontUseNativeDialog)
+                    # A real queued Qt event and a local edit are serviced
+                    # while the file worker is deliberately blocked.
+                    heartbeat = []
+                    QtCore.QTimer.singleShot(0, lambda: heartbeat.append(True))
+                    self.app.processEvents()
+                    self.assertEqual(heartbeat, [True])
+                    self.assertIsNot(file_save_pool(), QtCore.QThreadPool.globalInstance())
+                    duration = p._field_widgets["TimeoutMs"]
+                    duration.setText("321")
+                    duration.editingFinished.emit()
+                    self.assertTrue(p.dirty)
+                finally:
+                    release.set()
+                    file_save_pool().waitForDone(5000)
+                    self.app.processEvents()
+                self.assertIsNone(p._file_task)
+                self.assertTrue(p.save_button.isEnabled())
+                self.assertTrue(p.dirty)
+                self.assertEqual(loads(Path(filename).read_text()), initial)
+                self.assertEqual(p.steps()[0]["TimeoutMs"], 321)
+                # A second save with no concurrent changes clears dirty.
+                p.save_file()
+                file_save_pool().waitForDone(5000)
+                self.app.processEvents()
+                self.assertFalse(p.dirty)
+                self.assertEqual(loads(Path(filename).read_text()), p.steps())
+
+    def test_failed_file_save_keeps_draft_dirty(self):
+        p = self.panel
+        p.library.setCurrentRow(9)
+        p.add_step()
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                          return_value=("/not/a/valid/file.yaml", "")), \
+             patch.object(Path, "write_text", side_effect=OSError("NFS unavailable")), \
+             patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            p.save_file()
+            file_save_pool().waitForDone(5000)
+            self.app.processEvents()
+            warning.assert_called_once()
+            self.assertIn("NFS unavailable", warning.call_args.args[2])
+        self.assertTrue(p.dirty)
+        self.assertTrue(p.save_button.isEnabled())
+        self.assertIn("Save failed", p.status.text())
 
     def test_edit_mode_suppresses_error_highlight_without_dirtying(self):
         p = self.panel

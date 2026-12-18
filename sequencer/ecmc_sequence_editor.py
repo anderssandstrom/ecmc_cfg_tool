@@ -35,6 +35,35 @@ class SequenceTask(QtCore.QRunnable):
                 io.close()
 
 
+# Keep potentially stalled network filesystem writes out of the IOC command
+# pool (in particular, do not queue Stop behind a file save).
+_file_save_pool = None
+
+
+def file_save_pool():
+    global _file_save_pool
+    if _file_save_pool is None:
+        _file_save_pool = QtCore.QThreadPool()
+        _file_save_pool.setMaxThreadCount(2)
+    return _file_save_pool
+
+
+class FileSaveTask(QtCore.QRunnable):
+    """Write an immutable draft snapshot without waiting on NFS in Qt."""
+    def __init__(self, filename, payload):
+        super().__init__()
+        self.filename, self.payload = filename, payload
+        self.signals = TaskSignals()
+
+    def run(self):
+        try:
+            Path(self.filename).write_text(self.payload, encoding="utf-8")
+        except Exception as ex:
+            self.signals.finished.emit(self.filename, str(ex))
+        else:
+            self.signals.finished.emit(self.filename, "")
+
+
 class SequenceFlow(QtWidgets.QListWidget):
     def __init__(self, owner):
         super().__init__()
@@ -83,6 +112,11 @@ class SequenceEditor(QtWidgets.QWidget):
         self._monitors = {}
         self._baseline = None
         self._task = None
+        self._file_task = None
+        self._file_snapshot = None
+        self._file_status = ""
+        self._last_control_state = None
+        self._highlight_key = None
         self._attempted_read = False
         self._running = False
         self._last_state = None
@@ -106,6 +140,8 @@ class SequenceEditor(QtWidgets.QWidget):
             button = QtWidgets.QPushButton(title)
             button.clicked.connect(callback)
             toolbar.addWidget(button)
+            if title == "Save file":
+                self.save_button = button
             if title in ("Load file", "If / Else", "Duplicate", "Delete"):
                 self.edit_buttons[title] = button
         self.edit_mode = QtWidgets.QCheckBox("Edit mode")
@@ -202,10 +238,15 @@ class SequenceEditor(QtWidgets.QWidget):
 
     def _refresh_graph(self):
         selected = self.current.data(QtCore.Qt.UserRole)["id"] if self.current is not None else None
-        self.graph.set_steps(self.steps(), self.axes, selected)
-        self.workflow.set_steps(self.steps(), self.axes, selected)
-        if self.edit_mode.isChecked() or self.dirty or self._baseline is None or self._revision_live != self._baseline[1]:
-            self.graph.set_execution(None)
+        rows = self.steps()
+        self.graph.set_steps(rows, self.axes, selected)
+        self.workflow.set_steps(rows, self.axes, selected)
+        # The list or graph may have been rebuilt; invalidate the cached
+        # highlight. A saved local file is not necessarily the IOC table.
+        self._highlight_key = None
+        if (self.edit_mode.isChecked() or self.dirty or self._baseline is None
+                or self._revision_live != self._baseline[1] or rows != self._baseline[2]):
+            self.highlight_execution(None)
 
     def _edit_mode_changed(self, enabled):
         # Clear both node and edge colours; the next monitor tick restores
@@ -225,20 +266,39 @@ class SequenceEditor(QtWidgets.QWidget):
             item = self.flow.item(i)
             self.label(item, item.data(QtCore.Qt.UserRole))
         self._refresh_graph()
-        self.status.setText(f"{self.prefix} | {self.flow.count()} steps | "
-                            + ("Unsaved changes" if self.dirty else "Saved / unchanged")
-                            + " | " + self._live_status)
+        # Called by local edits/selection or explicit IOC operations, not by
+        # the periodic monitor. A draft change invalidates the control cache.
+        self._last_control_state = None
+        self._refresh_live_status()
+
+    def _refresh_live_status(self):
+        text = (f"{self.prefix} | {self.flow.count()} steps | "
+                + ("Unsaved changes" if self.dirty else "Saved / unchanged")
+                + " | " + self._live_status
+                + (" | " + self._file_status if self._file_status else ""))
+        if self.status.text() != text:
+            self.status.setText(text)
+        state = (self.sequence_id, self.sequence_pv_prefix, self.demo, self.protected,
+                 self._task is not None, self._file_task is not None,
+                 self._baseline[1] if self._baseline is not None else None,
+                 self._revision_live, self._running, self._compile_busy,
+                 self._valid, self._armed, self.dirty, self.edit_mode.isChecked())
+        if state == self._last_control_state:
+            return
+        self._last_control_state = state
         connected = self.sequence_id is not None and bool(self.sequence_pv_prefix) and not self.demo
         available = connected and self._task is None
         synced = self._baseline is not None and self._revision_live == self._baseline[1]
+        matches = synced and not self.dirty and self.steps() == self._baseline[2]
         for name, button in self.online_buttons.items():
             allowed = available and (name == 'Read IOC' or (not self.protected and (name == 'Stop' or (synced and not self._running and not self._compile_busy))))
             if name in ('Compile', 'Arm', 'Start', 'Reset'):
-                allowed = allowed and not self.dirty and self.steps() == self._baseline[2] if self._baseline is not None else False
+                allowed = allowed and matches
             if name == 'Arm': allowed = allowed and self._valid
             if name == 'Start': allowed = allowed and self._valid and self._armed
             button.setEnabled(bool(allowed))
         editing = self._local_edit_enabled()
+        self.save_button.setEnabled(self._file_task is None)
         self.edit_mode.setEnabled(self._task is None)
         self.follow.setEnabled(not self.edit_mode.isChecked())
         for button in self.edit_buttons.values():
@@ -350,7 +410,7 @@ class SequenceEditor(QtWidgets.QWidget):
             self._revision_live = None
             self.highlight_execution(None)
             self._live_status = "Execution monitor disconnected"
-            self.refresh_status()
+            self._refresh_live_status()
             return
         was_running = self._running
         self._running = running
@@ -376,22 +436,29 @@ class SequenceEditor(QtWidgets.QWidget):
         if running:
             self._live_status += " | Running"
         self.highlight_execution(index if running or state == 4 else None, error=state == 4)
-        self.refresh_status()
+        self._refresh_live_status()
 
     def highlight_execution(self, step_id, error=False):
         # Only highlight the observed active step; branches can skip any ID.
         # A local draft is not necessarily the sequence running on the IOC.
-        if self.edit_mode.isChecked():
+        if (self.edit_mode.isChecked() or self.dirty or self._baseline is None
+                or self._revision_live != self._baseline[1]):
             step_id = None
+        if step_id is not None and self.steps() != self._baseline[2]:
+            step_id = None
+        key = (step_id, bool(error) if step_id is not None else False)
+        if key == self._highlight_key:
+            return
+        self._highlight_key = key
         active = None
         for i in range(self.flow.count()):
             item = self.flow.item(i)
-            match = step_id is not None and not self.dirty and self._baseline is not None and self._revision_live == self._baseline[1] and self.steps() == self._baseline[2] and item.data(QtCore.Qt.UserRole)["id"] == step_id
+            match = step_id is not None and item.data(QtCore.Qt.UserRole)["id"] == step_id
             item.setBackground(QtGui.QBrush(QtGui.QColor("#f3b1b1" if error else "#b5ebbd")) if match else QtGui.QBrush())
             item.setForeground(QtGui.QBrush(QtGui.QColor("#173b20")) if match else QtGui.QBrush())
             if match:
                 active = item
-        self.graph.set_execution(step_id if active is not None else None, error, self.follow.isChecked())
+        self.graph.set_execution(step_id if active is not None else None, key[1], self.follow.isChecked())
         if active is not None and self.follow.isChecked():
             self.flow.scrollToItem(active)
 
@@ -845,7 +912,8 @@ class SequenceEditor(QtWidgets.QWidget):
         if self.dirty and QtWidgets.QMessageBox.question(self, "Load sequence",
                 "Discard unsaved local changes?") != QtWidgets.QMessageBox.Yes:
             return
-        filename, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load sequence", "", "Sequence (*.yaml *.json);;All files (*)")
+        filename, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load sequence", "", "Sequence (*.yaml *.json);;All files (*)",
+                                                       options=QtWidgets.QFileDialog.DontUseNativeDialog)
         if not filename:
             return
         try:
@@ -862,22 +930,45 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def save_file(self):
+        if self._file_task is not None:
+            return
         if self.props.styleSheet() or self._invalid_fields:
             QtWidgets.QMessageBox.warning(self, "Save failed", "Correct invalid step properties first.")
             return
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)")
+        filename, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)",
+                                                       options=QtWidgets.QFileDialog.DontUseNativeDialog)
         if not filename:
             return
         try:
             steps = self.steps()
             if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
                 raise ValueError("Step IDs must be in ascending execution order")
-            Path(filename).write_text(dumps(steps), encoding="utf-8")
+            payload = dumps(steps)
         except Exception as ex:
             QtWidgets.QMessageBox.warning(self, "Save failed", str(ex))
             return
-        self.dirty = False
+        self._file_snapshot = steps
+        self._file_status = "Saving file…"
+        task = FileSaveTask(filename, payload)
+        self._file_task = task
+        task.signals.finished.connect(self._file_saved)
+        self._refresh_live_status()
+        file_save_pool().start(task)
+
+    def _file_saved(self, filename, error):
+        snapshot, self._file_snapshot = self._file_snapshot, None
+        self._file_task = None
+        if error:
+            self._file_status = "Save failed"
+        else:
+            self._file_status = "File saved: " + Path(filename).name
+            # The editor remains usable while the worker is writing. Do not
+            # clear edits made since the file snapshot was taken.
+            if self.steps() == snapshot and not self._invalid_fields and not self.props.styleSheet():
+                self.dirty = False
         self.refresh_status()
+        if error:
+            QtWidgets.QMessageBox.warning(self, "Save failed", error)
 
     def export_startup(self):
         if self.props.styleSheet() or self._invalid_fields:
@@ -912,7 +1003,8 @@ class SequenceEditor(QtWidgets.QWidget):
             buttons.addWidget(button)
         def save():
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(dialog, "Save startup commands",
-                                                               f"sequence{sequence_id}.cmd", "IOC startup (*.cmd)")
+                                                               f"sequence{sequence_id}.cmd", "IOC startup (*.cmd)",
+                                                               options=QtWidgets.QFileDialog.DontUseNativeDialog)
             if filename:
                 try:
                     path = Path(filename)
