@@ -262,8 +262,11 @@ class SequenceEditor(QtWidgets.QWidget):
     def _refresh_graph(self):
         selected = self.current.data(QtCore.Qt.UserRole)["id"] if self.current is not None else None
         rows = self.steps()
-        self.graph.set_steps(rows, self.axes, selected)
-        self.workflow.set_steps(rows, self.axes, selected)
+        view = self.views.currentWidget()
+        if view is self.graph:
+            self.graph.set_steps(rows, self.axes, selected)
+        elif view is self.workflow:
+            self.workflow.set_steps(rows, self.axes, selected)
         # The list or graph may have been rebuilt; invalidate the cached
         # highlight. A saved local file is not necessarily the IOC table.
         self._highlight_key = None
@@ -285,9 +288,9 @@ class SequenceEditor(QtWidgets.QWidget):
         self.refresh_status()
 
     def refresh_status(self):
-        for i in range(self.flow.count()):
-            item = self.flow.item(i)
-            self.label(item, item.data(QtCore.Qt.UserRole))
+        rows = self.steps()
+        for i, row in enumerate(rows):
+            self.label(self.flow.item(i), row, rows)
         self._refresh_graph()
         # Called by local edits/selection or explicit IOC operations, not by
         # the periodic monitor. A draft change invalidates the control cache.
@@ -481,7 +484,8 @@ class SequenceEditor(QtWidgets.QWidget):
             item.setForeground(QtGui.QBrush(QtGui.QColor("#173b20")) if match else QtGui.QBrush())
             if match:
                 active = item
-        self.graph.set_execution(step_id if active is not None else None, key[1], self.follow.isChecked())
+        if self.views.currentWidget() is self.graph:
+            self.graph.set_execution(step_id if active is not None else None, key[1], self.follow.isChecked())
         if active is not None and self.follow.isChecked():
             self.flow.scrollToItem(active)
 
@@ -496,10 +500,10 @@ class SequenceEditor(QtWidgets.QWidget):
         self.flow.insertItem(index, item)
         return item
 
-    def label(self, item, step):
+    def label(self, item, step, rows=None):
         detail = step_summary(step, self.axes)
         if step["Action"] == 19:
-            detail = "Goto " + named_target(self.steps(), field_value(step, SCHEMA[19][0]), self.axes)
+            detail = "Goto " + named_target(self.steps() if rows is None else rows, field_value(step, SCHEMA[19][0]), self.axes)
         item.setText(f"{step['id']:03d}  {step.get('Name', '') or detail}"
                      + (f" — {detail}" if step.get("Name") and step["Name"] != detail else "")
                      + ("" if step["Enable"] else " [disabled]"))

@@ -58,6 +58,23 @@ class DiscoveryTask(QtCore.QRunnable):
             self.signals.finished.emit({}, str(ex))
 
 
+class StatusReadTask(QtCore.QRunnable):
+    def __init__(self, pvs, timeout):
+        super().__init__()
+        self.pvs, self.timeout = pvs, timeout
+        self.signals = DiscoverySignals()
+
+    def run(self):
+        try:
+            client = EpicsClient(timeout=self.timeout)
+            values = {}
+            for pv in self.pvs:
+                values[pv] = str(client.get(pv, as_string=True) or "").strip().strip('"')
+            self.signals.finished.emit(values, "")
+        except Exception as ex:
+            self.signals.finished.emit({}, f"Could not read status values: {ex}")
+
+
 class AxisHardwareTask(QtCore.QRunnable):
     def __init__(self, prefix, motor, master, timeout):
         super().__init__()
@@ -682,17 +699,21 @@ class IocNavigator(QtWidgets.QMainWindow):
             else:
                 a,b=(self._health_value(p) for p in names)
                 status=health_status(kind,a,b)
-            item.setText(4,status)
-            item.setToolTip(4, status)
+            if item.text(4) != status:
+                item.setText(4,status)
+            if item.toolTip(4) != status:
+                item.setToolTip(4, status)
             # Correlation is presented separately from the observed status.
             # Never infer physical topology from numerical slave order.
 
             problem=is_problem(status)
-            item.setForeground(4,QtGui.QBrush(QtGui.QColor('#b91c1c' if problem else '#16803b' if status in ('OP','Enabled','Connected','Ready') else '#64748b')))
+            brush = QtGui.QBrush(QtGui.QColor('#b91c1c' if problem else '#16803b' if status in ('OP','Enabled','Connected','Ready') else '#64748b'))
+            if item.foreground(4) != brush:
+                item.setForeground(4,brush)
             self._health_values['|'.join(names)]={'status':status,'pvs':names}
         hardware_faults=[]
         axis_faults=[]
-        for item,kind,names in self._health_items():
+        for item,kind,names in items:
             status=item.text(4)
             if kind=='hardware' and status in ('Offline','Not OP'):
                 hardware_faults.append((item,names[0],status))
@@ -817,26 +838,39 @@ class IocNavigator(QtWidgets.QMainWindow):
         return data.get("kind") == "ecmc_info_group" and data.get("name") == "Status"
 
     def _update_status_values(self, status_item):
-        if not status_item:
+        if not status_item or self._closing or getattr(self, "_status_read_task", None) is not None:
             return
-        client = EpicsClient(timeout=max(self.timeout, 1.0))
-        updated = 0
-        for row in range(status_item.childCount()):
-            child = status_item.child(row)
-            data = child.data(0, self.DATA_ROLE) or {}
-            pv = data.get("pv", "")
-            if not pv:
-                continue
-            try:
-                value = str(client.get(pv, as_string=True) or "").strip().strip('"')
-            except Exception as ex:
-                QtWidgets.QMessageBox.warning(self, "Status update failed", f"Could not read {pv}.\n\n{ex}")
+        snapshot = self._snapshot
+        prefix = self._prefix()
+        pvs = tuple((status_item.child(row).data(0, self.DATA_ROLE) or {}).get("pv", "")
+                    for row in range(status_item.childCount()))
+        task = StatusReadTask(tuple(pv for pv in pvs if pv), max(self.timeout, 1.0))
+        self._status_read_task = task
+        self._tasks.add(task)
+        self.statusBar().showMessage("Reading status values...")
+
+        def done(values, error):
+            self._tasks.discard(task)
+            self._status_read_task = None
+            if self._closing or self._snapshot is not snapshot or self._prefix() != prefix:
                 return
-            data["value"] = value
-            child.setData(0, self.DATA_ROLE, data)
-            child.setText(2, value)
-            updated += 1
-        self.statusBar().showMessage(f"Updated {updated} status values", 5000)
+            if error:
+                QtWidgets.QMessageBox.warning(self, "Status update failed", error)
+                return
+            updated = 0
+            for row in range(status_item.childCount()):
+                child = status_item.child(row)
+                data = child.data(0, self.DATA_ROLE) or {}
+                pv = data.get("pv", "")
+                if pv in values:
+                    data["value"] = values[pv]
+                    child.setData(0, self.DATA_ROLE, data)
+                    child.setText(2, values[pv])
+                    updated += 1
+            self.statusBar().showMessage(f"Updated {updated} status values", 5000)
+
+        task.signals.finished.connect(done)
+        self.thread_pool.start(task)
 
     def _reset_status_errors(self, status_item):
         if self._demo:
