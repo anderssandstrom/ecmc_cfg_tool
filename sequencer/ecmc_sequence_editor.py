@@ -12,6 +12,10 @@ from .ecmc_sequence_workflow import workflow_blocks
 from .ecmc_sequence_fields import SCHEMA, COMMON, field_value, edit_field, change_action, step_summary, target_caption, named_target, arg_value
 
 
+# Palette-only token: never a sequence Action, never saved or sent to an IOC.
+IF_ELSE = "if_else"
+
+
 class TaskSignals(QtCore.QObject):
     finished = (QtCore.Signal if hasattr(QtCore, "Signal") else QtCore.pyqtSignal)(object, str)
 
@@ -75,8 +79,15 @@ class SequenceFlow(QtWidgets.QListWidget):
     def dropEvent(self, event):
         if event.source() is self.owner.library:
             index = self.indexAt(event.pos()).row()
-            self.owner.add_step(index=index if index >= 0 else self.count())
-            event.acceptProposedAction()
+            if index < 0:
+                index = self.count()
+            elif self.dropIndicatorPosition() == QtWidgets.QAbstractItemView.BelowItem:
+                index += 1
+            if self.owner.add_step(index=index):
+                event.setDropAction(QtCore.Qt.CopyAction)
+                event.accept()
+            else:
+                event.ignore()
         elif event.source() is self:
             source = self.currentRow()
             target = self.indexAt(event.pos()).row()
@@ -134,7 +145,6 @@ class SequenceEditor(QtWidgets.QWidget):
         for title, callback in (("Load file", self.load_file),
                                 ("Save file", self.save_file),
                                 ("Export IOC commands", self.export_startup),
-                                ("If / Else", self.add_if_else),
                                 ("Duplicate", self.duplicate),
                                 ("Delete", self.remove)):
             button = QtWidgets.QPushButton(title)
@@ -142,7 +152,7 @@ class SequenceEditor(QtWidgets.QWidget):
             toolbar.addWidget(button)
             if title == "Save file":
                 self.save_button = button
-            if title in ("Load file", "If / Else", "Duplicate", "Delete"):
+            if title in ("Load file", "Duplicate", "Delete"):
                 self.edit_buttons[title] = button
         self.edit_mode = QtWidgets.QCheckBox("Edit mode")
         self.edit_mode.setChecked(True)
@@ -169,11 +179,24 @@ class SequenceEditor(QtWidgets.QWidget):
         layout.addLayout(online)
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.library = QtWidgets.QListWidget()
-        self.library.addItems(ACTIONS)
-        for i, description in ACTION_HELP.items():
-            self.library.item(i).setToolTip(description)
+        for action, name in enumerate(ACTIONS):
+            if action == 18:  # Place the structured editor template above Branch item.
+                template = QtWidgets.QListWidgetItem("If / Else")
+                template.setData(QtCore.Qt.UserRole, IF_ELSE)
+                template.setToolTip("Insert a structured conditional with Then and Else paths. "
+                                    "Uses five ordinary ECMC step slots.")
+                self.library.addItem(template)
+            item = QtWidgets.QListWidgetItem(name)
+            item.setData(QtCore.Qt.UserRole, action)
+            item.setToolTip(ACTION_HELP.get(action, ""))
+            self.library.addItem(item)
+        self.library.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.library.setDragDropMode(QtWidgets.QAbstractItemView.DragOnly)
+        self.library.setDefaultDropAction(QtCore.Qt.CopyAction)
         self.library.setDragEnabled(True)
-        self.library.itemDoubleClicked.connect(lambda _: self.add_step())
+        self.library.itemDoubleClicked.connect(
+            lambda item: self._insert_library_action(item.data(QtCore.Qt.UserRole),
+                                                     self._workflow_insertion()))
         split.addWidget(self.library)
         self.flow = SequenceFlow(self)
         self.views = QtWidgets.QStackedWidget()
@@ -570,7 +593,10 @@ class SequenceEditor(QtWidgets.QWidget):
         if index in forbidden:
             return False
         if source[0]=="library":
-            return 0 <= source[1] < len(ACTIONS) and self.flow.count()<self._capacity()
+            action = source[1]
+            if action == IF_ELSE:
+                return self.flow.count() + 5 <= self._capacity()
+            return isinstance(action, int) and 0 <= action < len(ACTIONS) and self.flow.count()<self._capacity()
         rows = self.steps()
         i = next((i for i,r in enumerate(rows) if r["id"]==source[1]),-1)
         # Moving across branch boundaries changes conditional membership.
@@ -582,14 +608,14 @@ class SequenceEditor(QtWidgets.QWidget):
         if not self.can_flow_drop(source,index):
             return False
         if source[0]=="library":
-            return self._insert_draft(dict(new_step(source[1]),Enable=1),index)
+            return self._insert_library_action(source[1], index)
         i = next(i for i,r in enumerate(self.steps()) if r["id"]==source[1])
         return self.reorder_step(i,index)
 
     def _workflow_insertion(self):
-        if self.view_mode.currentIndex() != 0:
+        if self.view_mode.currentIndex() == 2:
             return self.flow.currentRow()+1 if self.flow.currentRow() >= 0 else self.flow.count()
-        item = self.workflow.currentItem()
+        item = self.workflow.currentItem() if self.view_mode.currentIndex() == 0 else None
         if item is not None:
             index = item.data(0,QtCore.Qt.UserRole+1)
             if index is not None:
@@ -607,25 +633,34 @@ class SequenceEditor(QtWidgets.QWidget):
         after = find(workflow_blocks(self.steps()))
         return after if after is not None else selected+1 if selected >= 0 else self.flow.count()
 
+    def library_action(self):
+        item = self.library.currentItem()
+        return item.data(QtCore.Qt.UserRole) if item is not None else None
+
+    def _insert_library_action(self, action, index):
+        if action == IF_ELSE:
+            return self.add_if_else(index=index)
+        if not isinstance(action, int) or not 0 <= action < len(ACTIONS):
+            return False
+        return self._insert_draft(dict(new_step(action), Enable=1), index)
+
     def add_step(self, checked=False, index=None):
-        action = self.library.currentRow()
-        if action < 0:
-            return
-        step = dict(new_step(action), Enable=1)
-        self._insert_draft(step, self._workflow_insertion() if index is None else index)
+        return self._insert_library_action(self.library_action(),
+                                           self._workflow_insertion() if index is None else index)
 
     def add_if_else(self, checked=False, index=None):
         if not self._editing_ready():
-            return
+            return False
         if index is None:
             index = self._workflow_insertion()
         try:
             rows = insert_if_else(self.steps(), index, self._capacity())
         except (ValueError, TypeError) as ex:
             self.validation.setText(str(ex))
-            return
+            return False
         self._replace_draft(rows, index)
         self.validation.setText("Choose a condition. Select a Then or Else action to edit it; right-click a branch to add more actions.")
+        return True
 
     def _toggle_advanced(self, enabled):
         self.props.setVisible(enabled)

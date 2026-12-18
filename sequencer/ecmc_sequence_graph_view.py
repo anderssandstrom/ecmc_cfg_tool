@@ -241,7 +241,8 @@ class SequenceGraph(QtWidgets.QGraphicsView):
         if self.owner is None:
             return None
         if event.source() is self.owner.library:
-            return ("library", self.owner.library.currentRow())
+            action = self.owner.library_action()
+            return ("library", action) if action is not None else None
         if event.source() is self and self._drag_slot is not None:
             return ("flow", self._drag_slot)
         return None

@@ -23,7 +23,7 @@ Remote SDO tools require SSH and EtherCAT tools on the remote host.
 - IOC navigator: axes, EtherCAT, PLCs, sequences, plugins and data storage.
 - Axis configuration, controller tuning, motion and ISO230 analysis.
 - Graphical motion sequence editor: Flow, Workflow and exact Instructions;
-  drag-and-drop actions, If/Else, contextual help, JSON files and online execution.
+  drag-and-drop actions (including a structured If/Else template in the action list), contextual help, JSON files and online execution.
 - Trends, waveform inspection, fast capture, DAQ/FFT and RT timing diagnostics.
 - Hardware diagnostics and remote SDO access; optional caQtDM panels.
 

@@ -2,13 +2,13 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from qt_compat import QtCore, QtWidgets
-from ecmc_sequence_editor import SequenceEditor, file_save_pool
-from ecmc_sequence_model import new_step, loads
+from ecmc_sequence_editor import SequenceEditor, IF_ELSE, file_save_pool
+from ecmc_sequence_model import ACTIONS, new_step, loads, dumps
 from ecmc_ioc_navigator import IocNavigator
 
 
@@ -164,6 +164,60 @@ class SequencePanelTests(unittest.TestCase):
         self.assertEqual([s["id"] for s in p.steps()], [0, 1, 2])
         p.add_step(index=0)
         self.assertEqual([s["id"] for s in p.steps()], [0, 1, 2, 3])
+
+    def test_if_else_palette_double_click_and_action_ids(self):
+        p = self.panel
+        palette = [p.library.item(i) for i in range(p.library.count())]
+        self.assertEqual(len(palette), len(ACTIONS) + 1)
+        index = next(i for i, item in enumerate(palette) if item.text() == "If / Else")
+        self.assertEqual(palette[index+1].text(), "Branch item")
+        self.assertEqual(palette[index+1].data(QtCore.Qt.UserRole), 18)
+        self.assertEqual(palette[index+2].data(QtCore.Qt.UserRole), 19)
+        self.assertEqual(p.action_combo.count(), len(ACTIONS))
+        self.assertNotIn("If / Else", p.edit_buttons)
+        p.library.setCurrentRow(index)
+        p.library.itemDoubleClicked.emit(palette[index])
+        self.assertEqual([r["Action"] for r in p.steps()], [18, 0, 19, 0, 0])
+        self.assertEqual(loads(dumps(p.steps())), p.steps())
+        # The remaining palette rows still use actual wire IDs, not row numbers.
+        p.library.setCurrentRow(index+1)
+        self.assertTrue(p.add_step())
+        self.assertEqual(p.steps()[-1]["Action"], 18)
+
+    def test_if_else_palette_flow_drop_and_capacity(self):
+        p = self.panel
+        p.library.setCurrentRow(next(i for i in range(p.library.count())
+                                    if p.library.item(i).data(QtCore.Qt.UserRole) == IF_ELSE))
+        event = Mock()
+        event.source.return_value = p.library
+        source = p.graph._source_slot(event)
+        self.assertEqual(source, ("library", IF_ELSE))
+        p._baseline = (4, 1, [])
+        self.assertFalse(p.can_flow_drop(source, 0))
+        self.assertFalse(p.flow_drop(source, 0))
+        self.assertFalse(p.add_step())
+        self.assertIn("five free step slots", p.validation.text())
+        self.assertEqual(p.steps(), [])
+        p._baseline = (10, 1, [])
+        self.assertTrue(p.flow_drop(source, 0))
+        self.assertTrue(p.flow_drop(source, 2))  # Nested in Then.
+        self.assertEqual(len(p.steps()), 10)
+        self.assertEqual(sum(r["Action"] == 18 for r in p.steps()), 2)
+        self.assertFalse(p.can_flow_drop(source, 10))
+
+    def test_if_else_palette_instruction_drop(self):
+        p = self.panel
+        p.view_mode.setCurrentIndex(2)
+        p.library.setCurrentRow(next(i for i in range(p.library.count())
+                                    if p.library.item(i).data(QtCore.Qt.UserRole) == IF_ELSE))
+        event = Mock()
+        event.source.return_value = p.library
+        event.pos.return_value = QtCore.QPoint(0, 0)
+        p.flow.dropEvent(event)
+        event.setDropAction.assert_called_once_with(QtCore.Qt.CopyAction)
+        event.accept.assert_called_once()
+        self.assertEqual([r["Action"] for r in p.steps()], [18, 0, 19, 0, 0])
+        self.assertEqual(p.library.count(), len(ACTIONS) + 1)
 
     def test_if_else_template_and_named_targets(self):
         p = self.panel
