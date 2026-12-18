@@ -88,6 +88,9 @@ class SequenceIO:
             raise RuntimeError("IOC sequence changed; read again before applying")
         old = {r["id"]: r for r in baseline}
         new = {r["id"]: r for r in desired}
+        # An unchanged, revision-checked baseline needs no edit or table scan.
+        if old == new:
+            return capacity, revision, [dict(row) for row in baseline]
         for index in sorted(old.keys() | new.keys()):
             row = new.get(index, dict(new_step(0), id=index))
             if row == old.get(index):
