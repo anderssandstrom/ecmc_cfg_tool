@@ -1,4 +1,4 @@
-"""Source mode mappings for the native axis interface."""
-SOURCE_COMMANDS = {"-EncSrcTyp-RB":"-EncSrcTyp-Cmd", "-TrjSrcTyp-RB":"-TrjSrcTyp-Cmd"}
-def source_label(value):
-    return {0:"Internal",1:"PLC"}.get(value,"—")
+"""Compatibility alias for core.ecmc_source_mode."""
+import sys
+from core import ecmc_source_mode as _implementation
+sys.modules[__name__] = _implementation
