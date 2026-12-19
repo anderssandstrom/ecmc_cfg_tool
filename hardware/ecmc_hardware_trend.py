@@ -296,6 +296,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._analysis = ExcitationAnalysis(self)
             self._analysis.controller_button.show()
             self._analysis.controller_button.clicked.connect(self._open_excitation_controller)
+            prepare=QtWidgets.QPushButton('Prepare notch filter…')
+            prepare.setToolTip('Review and stage a filter without applying or enabling it.')
+            prepare.clicked.connect(self._prepare_excitation_notch)
+            self._analysis.layout().addWidget(prepare)
             self._excitation.session_started.connect(self._analysis.begin_session)
             self._excitation.session_finished.connect(self._analysis.end_session)
             self._excitation.session_finished.connect(self._show_completed_analysis)
@@ -309,6 +313,35 @@ class HardwareTrendWindow(QtWidgets.QDialog):
     def _show_completed_analysis(self, metadata):
         if metadata.get("status")=="complete" and self._analysis.rows:
             self._pages.setCurrentWidget(self._analysis)
+
+    def _prepare_excitation_notch(self):
+        from autotune.notch import notch_candidate, response_features
+        candidate=notch_candidate(self._analysis.rows,min_quality=.95)
+        features=response_features(self._analysis.rows)
+        peak=candidate['frequency'] if candidate else (features or {}).get('peak')
+        if peak is None:
+            QtWidgets.QMessageBox.information(self,'Prepare notch','No resolved response peak. Enter filter parameters manually in controller tuning.')
+            return
+        dialog=QtWidgets.QDialog(self)
+        dialog.setWindowTitle('Prepare notch filter')
+        form=QtWidgets.QFormLayout(dialog)
+        note=QtWidgets.QLabel('Candidate from fit; verify before applying.' if candidate else 'Preliminary peak only; fit quality insufficient for automatic recommendation. Choose filter Q manually.')
+        note.setWordWrap(True)
+        form.addRow(note)
+        frequency=QtWidgets.QDoubleSpinBox(); frequency.setRange(.001,100000); frequency.setDecimals(3); frequency.setValue(peak)
+        q=QtWidgets.QDoubleSpinBox(); q.setRange(.01,1000); q.setDecimals(3); q.setValue(candidate['q'] if candidate else 5)
+        form.addRow('Center frequency [Hz]',frequency)
+        form.addRow('Filter Q (trial value)' if not candidate else 'Filter Q',q)
+        stage=QtWidgets.QPushButton('Stage in controller (no write)')
+        stage.clicked.connect(dialog.accept)
+        form.addRow(stage)
+        if not dialog.exec(): return
+        window=self._open_excitation_controller()
+        if window is None: return
+        if window.axis_all_edit.text().strip()!=str(self._excitation.axis) or window.cmd_pv.text().strip()!=self._excitation.prefix.strip().rstrip(':')+':MCU-Cmd.AOUT':
+            QtWidgets.QMessageBox.warning(self,'Prepare notch','Controller axis or IOC differs from excitation context. Select the original axis first.')
+            return
+        window.stage_notch(frequency.value(),q.value())
 
     def _open_excitation_controller(self):
         prefix=self._excitation.prefix.strip().rstrip(":")
@@ -332,6 +365,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
         window.show()
         window.raise_()
         window.activateWindow()
+        return window
 
     def show_motion(self):
         if self._tuning is not None and not self._closed:
