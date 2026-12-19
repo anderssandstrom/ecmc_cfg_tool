@@ -697,7 +697,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         if not 0<=i<len(self._diag_rows): return
         self._diag_rows[i].update(row)
         self.render_diagnostic(i)
-        self.diag_progress.setValue(sum(r.get("status")=="Complete" for r in self._diag_rows))
+        self.diag_progress.setValue(sum(r.get("status") in ("Complete","Low quality","Rejected") for r in self._diag_rows))
         if row.get("detail"): self.diag_log.appendPlainText(row["detail"])
 
     def render_diagnostic(self,i):

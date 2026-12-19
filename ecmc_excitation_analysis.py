@@ -2,13 +2,14 @@
 import csv
 import math
 from ecmc_tuning_qt import QtWidgets, QtCore, QtGui
-from autotune.notch import notch_candidate
+from autotune.notch import notch_candidate, response_features
 
 
 class BodePlot(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.rows = []
+        self.features = None
         self.setMinimumHeight(240)
 
     def paintEvent(self, event):
@@ -48,6 +49,10 @@ class BodePlot(QtWidgets.QWidget):
                     p.setPen(self.palette().text().color())
                     p.drawText(QtCore.QRectF(x-28,y0+height+3,56,20),
                                QtCore.Qt.AlignCenter,f"{10**(lo+(hi-lo)*i/4):.3g}")
+            if n==0 and self.features:
+                p.setPen(QtGui.QPen(self.palette().text().color(),1,QtCore.Qt.DashLine))
+                curve=[QtCore.QPointF(left+(math.log10(f)-lo)/(hi-lo)*(right-left),y0+(high-g)/(high-low)*height) for f,g in self.features["curve"]]
+                p.drawPolyline(QtGui.QPolygonF(curve))
             p.setPen(QtGui.QPen(QtGui.QColor(color),2))
             for x,y,r in zip(xs,ys,self.rows):
                 quality = min(r.get('r2_set',0),r.get('r2_actual',0))
@@ -125,6 +130,9 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.notch.setWordWrap(True)
         self.notch.setToolTip("Suggestion only. Verify mechanics and stability before enabling the controller notch.")
         layout.addWidget(self.notch)
+        self.features=QtWidgets.QLabel()
+        self.features.setWordWrap(True)
+        layout.addWidget(self.features)
         row=QtWidgets.QHBoxLayout()
         for label, callback in (("Inspect fit",self.inspect_fit),("Remove selected",self.remove_selected),
                                 ("Clear",self.clear),("Export CSV",self.export_csv)):
@@ -145,9 +153,19 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 value=r.get(key)
                 self.table.setItem(i,j,QtWidgets.QTableWidgetItem(
                     str(value) if isinstance(value,str) else f"{value:.6g}" if value is not None else "—"))
+        features=response_features(self.rows)
+        self.plot.features=features
+        parts=[]
+        if features:
+            if features['dip'] is not None: parts.append(f"Antiresonance ~{features['dip']:.3g} Hz")
+            if features['peak'] is not None:
+                parts.append(f"Closed-loop peak ~{features['peak']:.3g} Hz")
+                if features['q'] is not None: parts.append(f"Bandwidth ~{features['bandwidth']:.3g} Hz; response Q ~{features['q']:.3g}")
+                parts.append(f"Local minimum R² {features['quality']:.2f}")
+        self.features.setText('Preliminary (dashed trend; not a notch setting): '+ '; '.join(parts) if parts else 'Preliminary: no resolved feature yet')
         self.plot.rows=self.rows
         self.plot.update()
-        candidate=notch_candidate([r for r in self.rows if min(r.get("r2_set",0),r.get("r2_actual",0))>=.95])
+        candidate=notch_candidate(self.rows)
         if candidate is None:
             self.notch.setText("Notch candidate: no clearly resolved interior resonance")
         else:
