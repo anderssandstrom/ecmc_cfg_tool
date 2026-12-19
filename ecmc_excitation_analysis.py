@@ -49,10 +49,16 @@ class BodePlot(QtWidgets.QWidget):
                     p.drawText(QtCore.QRectF(x-28,y0+height+3,56,20),
                                QtCore.Qt.AlignCenter,f"{10**(lo+(hi-lo)*i/4):.3g}")
             p.setPen(QtGui.QPen(QtGui.QColor(color),2))
-            for x,y in zip(xs,ys):
+            for x,y,r in zip(xs,ys,self.rows):
+                quality = min(r.get('r2_set',0),r.get('r2_actual',0))
+                p.setPen(QtGui.QPen(QtGui.QColor(color if quality>=.95 else '#d97706' if quality>=.8 else '#dc2626'),2))
                 point = QtCore.QPointF(left+(x-lo)/(hi-lo)*(right-left),
                                        y0+(high-y)/(high-low)*height)
-                p.drawEllipse(point,4,4)
+                if quality>=.95:
+                    p.drawEllipse(point,4,4)
+                else:
+                    p.drawLine(point+QtCore.QPointF(-4,-4),point+QtCore.QPointF(4,4))
+                    p.drawLine(point+QtCore.QPointF(-4,4),point+QtCore.QPointF(4,-4))
         p.setPen(self.palette().text().color())
         p.drawText(QtCore.QRectF(left,self.height()-20,right-left,20),
                    QtCore.Qt.AlignCenter,"Frequency [Hz] (log)")
@@ -63,7 +69,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                ("gain","Gain"),("gain_db","Gain [dB]"),("phase_deg","Phase [deg]"),
                ("r2_set","R² set"),("r2_actual","R² actual"),
                ("error_rms","RMS error"),("error_peak","Peak error"),
-               ("cycles","Cycles"),("sample_rate","Sample Hz"),("samples","Samples"))
+               ("quality","Quality"),("residual_rms","Residual RMS"),("residual_peak_hz","Residual peak Hz"),("settling_cycles","Settling cycles"),("cycles","Cycles"),("sample_rate","Sample Hz"),("samples","Samples"))
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -71,7 +77,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5,5,5,5)
         layout.setSpacing(4)
-        layout.addWidget(QtWidgets.QLabel("Closed-loop position response — measured points only"))
+        layout.addWidget(QtWidgets.QLabel("Closed-loop position response — circles: good; orange crosses: investigate; red crosses: poor"))
         self.plot=BodePlot(self)
         layout.addWidget(self.plot,1)
         self.table=QtWidgets.QTableWidget(0,len(self.columns))
@@ -104,16 +110,16 @@ class ExcitationAnalysis(QtWidgets.QWidget):
             for j,(key,_) in enumerate(self.columns):
                 value=r.get(key)
                 self.table.setItem(i,j,QtWidgets.QTableWidgetItem(
-                    f"{value:.6g}" if value is not None else "—"))
+                    str(value) if isinstance(value,str) else f"{value:.6g}" if value is not None else "—"))
         self.plot.rows=self.rows
         self.plot.update()
-        candidate=notch_candidate(self.rows)
+        candidate=notch_candidate([r for r in self.rows if min(r.get("r2_set",0),r.get("r2_actual",0))>=.95])
         if candidate is None:
             self.notch.setText("Notch candidate: no clearly resolved interior resonance")
         else:
             self.notch.setText(
                 f"Notch candidate (not applied): {candidate['frequency']:.6g} Hz, "
-                f"Q {candidate['q']:.4g}. Verify, then enter it in Controller → Optional PID feedback notch.")
+                f"Q {candidate['q']:.4g}. Verify, then enter it in Controller → Optional PID output notch filter.")
 
     def remove_selected(self):
         for i in sorted({x.row() for x in self.table.selectedIndexes()},reverse=True):
