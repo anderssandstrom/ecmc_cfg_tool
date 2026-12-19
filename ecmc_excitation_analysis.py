@@ -1,5 +1,6 @@
 """Read-only analysis of successful synchronized position excitation runs."""
 import csv
+import json
 import math
 from ecmc_tuning_qt import QtWidgets, QtCore, QtGui
 from autotune.notch import notch_candidate, response_features
@@ -10,19 +11,21 @@ class BodePlot(QtWidgets.QWidget):
         super().__init__(parent)
         self.rows = []
         self.features = None
+        self.reference = []
         self.setMinimumHeight(240)
 
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.setPen(self.palette().text().color())
-        if not self.rows:
+        if not self.rows and not self.reference:
             p.drawText(self.rect(), QtCore.Qt.AlignCenter, "Run an excitation to acquire frequency response")
             return
         left, right = 65, self.width()-20
         top, height = 25, max(35, (self.height()-85)/2)
         xs = [math.log10(r["frequency"]) for r in self.rows]
-        lo, hi = min(xs), max(xs)
+        all_x = xs + [math.log10(r["frequency"]) for r in self.reference]
+        lo, hi = min(all_x), max(all_x)
         if hi-lo < .5:
             mid = (lo+hi)/2
             lo, hi = mid-.25, mid+.25
@@ -31,7 +34,8 @@ class BodePlot(QtWidgets.QWidget):
                 ("phase_deg", "Phase [deg]", "#d06d22"))):
             y0 = top+n*(height+30)
             ys = [r[key] for r in self.rows]
-            low, high = min(ys+[0]), max(ys+[0])
+            all_y = ys + [r[key] for r in self.reference]
+            low, high = min(all_y+[0]), max(all_y+[0])
             pad = max((high-low)*.1, 1 if n==0 else 5)
             low, high = low-pad, high+pad
             p.setPen(self.palette().text().color())
@@ -49,6 +53,21 @@ class BodePlot(QtWidgets.QWidget):
                     p.setPen(self.palette().text().color())
                     p.drawText(QtCore.QRectF(x-28,y0+height+3,56,20),
                                QtCore.Qt.AlignCenter,f"{10**(lo+(hi-lo)*i/4):.3g}")
+            if self.reference:
+                p.setPen(QtGui.QPen(QtGui.QColor("#888888"),1.5))
+                for r in self.reference:
+                    x=left+(math.log10(r["frequency"])-lo)/(hi-lo)*(right-left)
+                    y=y0+(high-r[key])/(high-low)*height
+                    p.drawRect(QtCore.QRectF(x-3,y-3,6,6))
+            if self.features:
+                for key_feature, label_feature in (("dip","Dip"),("peak","Peak")):
+                    f=self.features.get(key_feature)
+                    if f is not None:
+                        x=left+(math.log10(f)-lo)/(hi-lo)*(right-left)
+                        p.setPen(QtGui.QPen(self.palette().text().color(),1,QtCore.Qt.DotLine))
+                        p.drawLine(QtCore.QPointF(x,y0),QtCore.QPointF(x,y0+height))
+                        if n==0:
+                            p.drawText(QtCore.QPointF(x+3,y0+13),f"{label_feature} {f:.3g} Hz")
             if n==0 and self.features:
                 p.setPen(QtGui.QPen(self.palette().text().color(),1,QtCore.Qt.DashLine))
                 curve=[QtCore.QPointF(left+(math.log10(f)-lo)/(hi-lo)*(right-left),y0+(high-g)/(high-low)*height) for f,g in self.features["curve"]]
@@ -113,10 +132,11 @@ class ExcitationAnalysis(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.rows=[]
+        self.reference=[]
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5,5,5,5)
         layout.setSpacing(4)
-        layout.addWidget(QtWidgets.QLabel("Closed-loop position response — circles: good; orange crosses: investigate; red crosses: poor"))
+        layout.addWidget(QtWidgets.QLabel("Closed-loop position response — circles: good; orange crosses: investigate; red crosses: poor; grey squares: reference"))
         self.plot=BodePlot(self)
         layout.addWidget(self.plot,1)
         self.table=QtWidgets.QTableWidget(0,len(self.columns))
@@ -141,6 +161,12 @@ class ExcitationAnalysis(QtWidgets.QWidget):
             row.addWidget(button)
         row.addStretch()
         layout.addLayout(row)
+        compare=QtWidgets.QHBoxLayout()
+        for label, callback in (("Save sweep",self.save_sweep),("Load sweep",self.load_sweep),("Use as reference",self.use_reference),("Load reference",self.load_reference),("Clear reference",self.clear_reference)):
+            button=QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            compare.addWidget(button)
+        layout.addLayout(compare)
 
     def add_result(self, result):
         self.rows.append(dict(result))
@@ -163,6 +189,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 if features['q'] is not None: parts.append(f"Bandwidth ~{features['bandwidth']:.3g} Hz; response Q ~{features['q']:.3g}")
                 parts.append(f"Local minimum R² {features['quality']:.2f}")
         self.features.setText('Preliminary (dashed trend; not a notch setting): '+ '; '.join(parts) if parts else 'Preliminary: no resolved feature yet')
+        self.plot.reference=self.reference
         self.plot.rows=self.rows
         self.plot.update()
         candidate=notch_candidate(self.rows, min_quality=.95)
@@ -208,3 +235,64 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 writer.writerows(self.rows)
         except OSError as ex:
             QtWidgets.QMessageBox.warning(self,"Export failed",str(ex))
+
+
+    def save_sweep(self):
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save sweep","excitation_results.json","JSON (*.json)")
+        if not path: return
+        try:
+            with open(path,"w",encoding="utf-8") as f:
+                json.dump({"version":1,"rows":self.rows},f,allow_nan=False)
+        except (OSError,ValueError,TypeError) as ex:
+            QtWidgets.QMessageBox.warning(self,"Save failed",str(ex))
+
+    def _read_sweep(self):
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load sweep","","JSON (*.json)")
+        if not path: return None
+        try:
+            with open(path,encoding="utf-8") as f:
+                doc=json.load(f)
+            if doc["version"]!=1 or not isinstance(doc["rows"],list):
+                raise ValueError("Unsupported sweep format")
+            rows=doc["rows"]
+            for r in rows:
+                for key in ("frequency","gain","gain_db","phase_deg","r2_set","r2_actual"):
+                    if not isinstance(r[key],(int,float)) or not math.isfinite(r[key]):
+                        raise ValueError("Invalid "+key)
+                if r["frequency"]<=0 or r["gain"]<=0:
+                    raise ValueError("Invalid frequency or gain")
+                for key,_ in self.columns:
+                    if key in r and r[key] is not None and not isinstance(r[key],(str,int,float)):
+                        raise ValueError("Invalid column "+key)
+                trace=r.get("trace")
+                if trace is not None:
+                    if not isinstance(trace,dict) or not all(isinstance(trace.get(k),list) for k in ("t","actual","fitted","residual")):
+                        raise ValueError("Invalid trace")
+                    if not trace["t"] or any(len(trace[k])!=len(trace["t"]) or not all(isinstance(v,(int,float)) and math.isfinite(v) for v in trace[k]) for k in ("t","actual","fitted","residual")):
+                        raise ValueError("Invalid trace samples")
+            return rows
+        except (OSError,ValueError,TypeError,KeyError) as ex:
+            QtWidgets.QMessageBox.warning(self,"Load failed",str(ex))
+            return None
+
+    def load_sweep(self):
+        rows=self._read_sweep()
+        if rows is not None:
+            if self.rows and QtWidgets.QMessageBox.question(self,"Replace sweep","Replace current measurements?",QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
+                return
+            self.rows=rows
+            self.refresh()
+
+    def use_reference(self):
+        self.reference=[dict(r) for r in self.rows]
+        self.refresh()
+
+    def load_reference(self):
+        rows=self._read_sweep()
+        if rows is not None:
+            self.reference=rows
+            self.refresh()
+
+    def clear_reference(self):
+        self.reference=[]
+        self.refresh()
