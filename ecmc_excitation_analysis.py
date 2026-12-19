@@ -13,6 +13,7 @@ class BodePlot(QtWidgets.QWidget):
         super().__init__(parent)
         self.rows = []
         self.features = None
+        self.magnitude_mode = 'db'
         self.reference = []
         self.comparisons = []
         self.setMinimumHeight(240)
@@ -32,15 +33,24 @@ class BodePlot(QtWidgets.QWidget):
         if hi-lo < .5:
             mid = (lo+hi)/2
             lo, hi = mid-.25, mid+.25
+        mode=self.magnitude_mode
+        scale=100 if mode=='percent' else 1
+        gain_label={'db':'Gain [dB]','linear':'Gain [Act/Set]','percent':'Tracking [%]'}[mode]
+        def magnitude(db):
+            return db if mode=='db' else scale*10**(db/20)
         for n, (key, label, color) in enumerate((
-                ("gain_db", "Gain [dB]", "#287bc0"),
+                ("gain_db", gain_label, "#287bc0"),
                 ("phase_deg", "Phase [deg]", "#d06d22"))):
             y0 = top+n*(height+30)
-            ys = [r[key] for r in self.rows]
-            all_y = ys + [r[key] for r in self.reference] + [r[key] for _,rows,_ in self.comparisons for r in rows]
+            def value(r):
+                return magnitude(r[key]) if n==0 else r[key]
+            ys = [value(r) for r in self.rows]
+            all_y = ys + [value(r) for r in self.reference] + [value(r) for _,rows,_ in self.comparisons for r in rows]
+            if n==0 and self.features:
+                all_y += [magnitude(g) for _,g in self.features['curve']]
             low, high = min(all_y+[0]), max(all_y+[0])
-            pad = max((high-low)*.1, 1 if n==0 else 5)
-            low, high = low-pad, high+pad
+            pad = max((high-low)*.1, (1 if mode=='db' else .01*scale) if n==0 else 5)
+            low, high = (0 if n==0 and mode!='db' else low-pad), high+pad
             p.setPen(self.palette().text().color())
             p.drawText(5, int(y0-6), label)
             for i in range(5):
@@ -60,13 +70,13 @@ class BodePlot(QtWidgets.QWidget):
                 p.setPen(QtGui.QPen(QtGui.QColor("#888888"),1.5))
                 for r in self.reference:
                     x=left+(math.log10(r["frequency"])-lo)/(hi-lo)*(right-left)
-                    y=y0+(high-r[key])/(high-low)*height
+                    y=y0+(high-value(r))/(high-low)*height
                     p.drawRect(QtCore.QRectF(x-3,y-3,6,6))
             for name,rows,color_ref in self.comparisons:
                 p.setPen(QtGui.QPen(QtGui.QColor(color_ref),1.5))
                 for r in rows:
                     x=left+(math.log10(r["frequency"])-lo)/(hi-lo)*(right-left)
-                    y=y0+(high-r[key])/(high-low)*height
+                    y=y0+(high-value(r))/(high-low)*height
                     p.drawRect(QtCore.QRectF(x-3,y-3,6,6))
             if self.features:
                 for key_feature, label_feature in (("dip","Dip"),("peak","Peak")):
@@ -79,7 +89,7 @@ class BodePlot(QtWidgets.QWidget):
                             p.drawText(QtCore.QPointF(x+3,y0+13),f"{label_feature} {f:.3g} Hz")
             if n==0 and self.features:
                 p.setPen(QtGui.QPen(self.palette().text().color(),1,QtCore.Qt.DashLine))
-                curve=[QtCore.QPointF(left+(math.log10(f)-lo)/(hi-lo)*(right-left),y0+(high-g)/(high-low)*height) for f,g in self.features["curve"]]
+                curve=[QtCore.QPointF(left+(math.log10(f)-lo)/(hi-lo)*(right-left),y0+(high-magnitude(g))/(high-low)*height) for f,g in self.features["curve"]]
                 p.drawPolyline(QtGui.QPolygonF(curve))
             p.setPen(QtGui.QPen(QtGui.QColor(color),2))
             for x,y,r in zip(xs,ys,self.rows):
@@ -150,6 +160,16 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         layout.setSpacing(4)
         layout.addWidget(QtWidgets.QLabel("Closed-loop position response — circles: good; orange crosses: investigate; red crosses: poor; grey squares: reference"))
         self.plot=BodePlot(self)
+        display=QtWidgets.QHBoxLayout()
+        display.addWidget(QtWidgets.QLabel('Magnitude'))
+        self.magnitude_mode=QtWidgets.QComboBox()
+        for label,mode in (('dB','db'),('Linear gain','linear'),('Tracking %','percent')):
+            self.magnitude_mode.addItem(label,mode)
+        self.magnitude_mode.setToolTip('Display units only; identification and saved results are unchanged.')
+        self.magnitude_mode.currentIndexChanged.connect(self._magnitude_changed)
+        display.addWidget(self.magnitude_mode)
+        display.addStretch()
+        layout.addLayout(display)
         layout.addWidget(self.plot,1)
         self.table=QtWidgets.QTableWidget(0,len(self.columns))
         self.table.setHorizontalHeaderLabels([label for _,label in self.columns])
@@ -207,6 +227,10 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.comparison_legend=QtWidgets.QLabel()
         self.comparison_legend.setWordWrap(True)
         layout.addWidget(self.comparison_legend)
+
+    def _magnitude_changed(self,*_):
+        self.plot.magnitude_mode=self.magnitude_mode.currentData()
+        self.plot.update()
 
     def begin_session(self, metadata):
         self.session=dict(metadata)
