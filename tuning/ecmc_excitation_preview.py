@@ -2,6 +2,8 @@
 from qt_compat import QtCore, QtWidgets
 from threading import Event
 import math
+import json
+from pathlib import Path
 import time
 from ecmc_epics import EpicsClient
 from ecmc_pv_subscriptions import shared_subscriptions
@@ -146,6 +148,12 @@ class ExcitationPreview(QtWidgets.QWidget):
         btn=QtWidgets.QPushButton("Preview waveform")
         btn.clicked.connect(self.preview)
         row.addWidget(btn)
+        for label, callback in (("Save params", self.save_parameters),
+                                ("Load params", self.load_parameters),
+                                ("Default sweep", self.load_default_parameters)):
+            button=QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            row.addWidget(button)
         limits=QtWidgets.QGridLayout()
         limits.setHorizontalSpacing(6)
         limits.setVerticalSpacing(1)
@@ -238,6 +246,57 @@ class ExcitationPreview(QtWidgets.QWidget):
             field.editingFinished.connect(self.settings_changed)
         if self.prefix and self.base:
             QtCore.QTimer.singleShot(0,self.initialize_limits)
+
+    def parameter_document(self):
+        return dict(version=1, mode=self.mode.currentData(),
+                    fields={k:float(v.text()) for k,v in self.fields.items()},
+                    limits={k:float(v.text()) for k,v in self.limits.items()})
+
+    def apply_parameter_document(self, data):
+        if self.worker is not None or self.validator is not None:
+            raise ValueError("Cannot load parameters during excitation or validation")
+        if data.get("version")!=1 or self.mode.findData(data.get("mode"))<0:
+            raise ValueError("Unsupported excitation parameter file")
+        values=[]
+        for name, widgets in (("fields",self.fields),("limits",self.limits)):
+            section=data[name]
+            if set(section)!=set(widgets):
+                raise ValueError("Unexpected or missing "+name)
+            for key, widget in widgets.items():
+                value=float(section[key])
+                if not math.isfinite(value):
+                    raise ValueError("Nonfinite parameter: "+key)
+                values.append((widget,value))
+        for widget,value in values:
+            widget.setText(format(value,".12g"))
+        self.mode.setCurrentIndex(self.mode.findData(data["mode"]))
+        self.settings_changed()
+        self.info.setText("Parameters loaded locally; review axis limits before Start.")
+
+    def save_parameters(self):
+        if self.worker is not None or self.validator is not None: return
+        try:
+            data=self.parameter_document()
+            path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save excitation parameters","excitation.json","JSON (*.json)")
+            if path:
+                Path(path).write_text(json.dumps(data,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+        except Exception as ex:
+            QtWidgets.QMessageBox.warning(self,"Save parameters",str(ex))
+
+    def load_parameters(self):
+        if self.worker is not None or self.validator is not None: return
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load excitation parameters","","JSON (*.json)")
+        if path: self._load_parameter_path(Path(path))
+
+    def load_default_parameters(self):
+        if self.worker is not None or self.validator is not None: return
+        self._load_parameter_path(Path(__file__).resolve().parent.parent/"autotune"/"default_excitation.json")
+
+    def _load_parameter_path(self,path):
+        try:
+            self.apply_parameter_document(json.loads(path.read_text(encoding="utf-8")))
+        except Exception as ex:
+            QtWidgets.QMessageBox.warning(self,"Load parameters",str(ex))
 
     def settings(self):
         settings={k:float(v.text()) for k,v in self.limits.items()}
