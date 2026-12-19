@@ -2,6 +2,8 @@
 import csv
 import json
 import math
+import zipfile
+from pathlib import Path
 from ecmc_tuning_qt import QtWidgets, QtCore, QtGui
 from autotune.notch import notch_candidate, response_features
 
@@ -133,6 +135,8 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         super().__init__(parent)
         self.rows=[]
         self.reference=[]
+        self.session={}
+        self.acquiring=False
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5,5,5,5)
         layout.setSpacing(4)
@@ -162,11 +166,43 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         row.addStretch()
         layout.addLayout(row)
         compare=QtWidgets.QHBoxLayout()
-        for label, callback in (("Save sweep",self.save_sweep),("Load sweep",self.load_sweep),("Use as reference",self.use_reference),("Load reference",self.load_reference),("Clear reference",self.clear_reference)):
+        for label, callback in (("Save measurement",self.save_sweep),("Load measurement",self.load_sweep),("Session info",self.show_session),("Use as reference",self.use_reference),("Load reference",self.load_reference),("Clear reference",self.clear_reference)):
             button=QtWidgets.QPushButton(label)
             button.clicked.connect(callback)
             compare.addWidget(button)
         layout.addLayout(compare)
+
+    def begin_session(self, metadata):
+        self.session=dict(metadata)
+        self.rows=[]
+        self.acquiring=True
+        self.refresh()
+
+    def end_session(self, metadata):
+        self.session.update(metadata)
+        self.acquiring=False
+
+    def show_session(self):
+        dialog=QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Measurement metadata")
+        layout=QtWidgets.QVBoxLayout(dialog)
+        view=QtWidgets.QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setPlainText(json.dumps(self.session,indent=2,default=str))
+        layout.addWidget(view)
+        dialog.resize(700,500)
+        dialog.exec()
+
+    def measurement_directory(self):
+        widget=self
+        while widget is not None:
+            directory=getattr(widget,"_excitation_cfg_dir",None)
+            if directory:
+                path=Path(directory).parent/"measurements"
+                path.mkdir(parents=True,exist_ok=True)
+                return path
+            widget=widget.parent()
+        return Path.cwd()
 
     def add_result(self, result):
         self.rows.append(dict(result))
@@ -215,12 +251,15 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         dialog.exec()
 
     def remove_selected(self):
+        if self.acquiring: return
         for i in sorted({x.row() for x in self.table.selectedIndexes()},reverse=True):
             del self.rows[i]
         self.refresh()
 
     def clear(self):
+        if self.acquiring: return
         self.rows.clear()
+        self.session={}
         self.refresh()
 
     def export_csv(self):
@@ -238,20 +277,33 @@ class ExcitationAnalysis(QtWidgets.QWidget):
 
 
     def save_sweep(self):
-        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save sweep","excitation_results.json","JSON (*.json)")
+        if self.acquiring: return
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save measurement",str(self.measurement_directory()/"measurement.ecmcscan"),"ECMC scan (*.ecmcscan);;JSON (*.json)")
         if not path: return
         try:
-            with open(path,"w",encoding="utf-8") as f:
-                json.dump({"version":1,"rows":self.rows},f,allow_nan=False)
+            doc={"version":1,"rows":self.rows,"session":self.session}
+            payload=json.dumps(doc,allow_nan=False)
+            if path.lower().endswith(".json"):
+                Path(path).write_text(payload,encoding="utf-8")
+            else:
+                with zipfile.ZipFile(path,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr("measurement.json",payload)
         except (OSError,ValueError,TypeError) as ex:
             QtWidgets.QMessageBox.warning(self,"Save failed",str(ex))
 
     def _read_sweep(self):
-        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load sweep","","JSON (*.json)")
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load measurement",str(self.measurement_directory()),"Measurements (*.ecmcscan *.json)")
         if not path: return None
         try:
-            with open(path,encoding="utf-8") as f:
-                doc=json.load(f)
+            if zipfile.is_zipfile(path):
+                with zipfile.ZipFile(path) as archive:
+                    if archive.getinfo("measurement.json").file_size>100_000_000:
+                        raise ValueError("Measurement too large")
+                    doc=json.loads(archive.read("measurement.json"))
+            else:
+                doc=json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(doc.get("session",{}),dict):
+                raise ValueError("Invalid session metadata")
             if doc["version"]!=1 or not isinstance(doc["rows"],list):
                 raise ValueError("Unsupported sweep format")
             rows=doc["rows"]
@@ -270,17 +322,20 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                         raise ValueError("Invalid trace")
                     if not trace["t"] or any(len(trace[k])!=len(trace["t"]) or not all(isinstance(v,(int,float)) and math.isfinite(v) for v in trace[k]) for k in ("t","actual","fitted","residual")):
                         raise ValueError("Invalid trace samples")
-            return rows
-        except (OSError,ValueError,TypeError,KeyError) as ex:
+            return rows,doc.get("session",{})
+        except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as ex:
             QtWidgets.QMessageBox.warning(self,"Load failed",str(ex))
             return None
 
     def load_sweep(self):
-        rows=self._read_sweep()
-        if rows is not None:
+        if self.acquiring: return
+        loaded=self._read_sweep()
+        if loaded is not None:
+            rows,metadata=loaded
             if self.rows and QtWidgets.QMessageBox.question(self,"Replace sweep","Replace current measurements?",QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
                 return
             self.rows=rows
+            self.session=metadata
             self.refresh()
 
     def use_reference(self):
@@ -288,9 +343,9 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.refresh()
 
     def load_reference(self):
-        rows=self._read_sweep()
-        if rows is not None:
-            self.reference=rows
+        loaded=self._read_sweep()
+        if loaded is not None:
+            self.reference=loaded[0]
             self.refresh()
 
     def clear_reference(self):
