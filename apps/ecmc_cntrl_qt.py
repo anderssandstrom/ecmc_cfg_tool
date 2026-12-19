@@ -577,6 +577,10 @@ class CntrlWindow(QtWidgets.QMainWindow):
         self.copy_read_to_set_btn.setDefault(False)
         self.copy_read_to_set_btn.clicked.connect(self._copy_all_read_to_set)
         search_row.addWidget(self.copy_read_to_set_btn)
+        for label, callback in (('Save params', self._save_controller_params), ('Load params', self._load_controller_params)):
+            button = QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            search_row.addWidget(button)
         for w in (
             self.search,
             self.view_mode,
@@ -2332,6 +2336,120 @@ class CntrlWindow(QtWidgets.QMainWindow):
         finally:
             self._set_read_all_busy(False)
             self.cancel_read_all_btn.setText('Cancel Read All')
+
+    def _preset_rows(self):
+        return {r['name']: r for r in self.rows_all
+                if r.get('get') and r.get('set')
+                and self._controller_yaml_key(r['name']).startswith('controller.')
+                and len(_template_args(r['set'])) == 2}
+
+    def _save_controller_params(self):
+        if self._read_all_in_progress:
+            return
+        identity = self._context_identity()
+        axis = identity[1]
+        if not self._ensure_axis_is_real(axis, purpose='save controller parameters'):
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save controller parameters',
+            f'controller_axis{axis}.json', 'JSON (*.json)')
+        if not path:
+            return
+        values, unavailable = {}, []
+        queries = {name: self._cmd_from_template(rd['get'], axis, '')[0]
+                   for name, rd in self._preset_rows().items()}
+        for suffix in ('Frequency', 'Q', 'Enable'):
+            name = 'AxisCntrlNotch' + suffix
+            queries[name] = f'Get{name}({axis})'
+        for name, command in queries.items():
+            if self._context_identity() != identity:
+                return
+            ok, reply = self.read_raw_command(command, quiet=True)
+            try:
+                value = float(self._query_result_value(reply)) if ok else math.nan
+                if not math.isfinite(value):
+                    raise ValueError()
+                values[name] = value
+            except (ValueError, TypeError):
+                unavailable.append(name)
+        if not values or self._context_identity() != identity:
+            return
+        try:
+            Path(path).write_text(json.dumps({'version': 1, 'units': 'runtime',
+                'axis': axis, 'command_pv': identity[0], 'values': values,
+                'unavailable': unavailable}, indent=2, allow_nan=False) + '\n')
+        except (OSError, ValueError) as ex:
+            QtWidgets.QMessageBox.warning(self, 'Save failed', str(ex))
+            return
+        self._log(f'Saved {len(values)} controller readbacks; unavailable: {", ".join(unavailable) or "none"}')
+
+    def _load_controller_params(self):
+        if self._read_all_in_progress:
+            return
+        identity = self._context_identity()
+        axis = identity[1]
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Load controller parameters', '', 'JSON (*.json)')
+        if not path:
+            return
+        rows = self._preset_rows()
+        notch = ('AxisCntrlNotchFrequency', 'AxisCntrlNotchQ', 'AxisCntrlNotchEnable')
+        try:
+            doc = json.loads(Path(path).read_text())
+            if doc['version'] != 1 or doc['units'] != 'runtime' or not isinstance(doc['values'], dict):
+                raise ValueError('Unsupported controller preset')
+            values = doc['values']
+            for name, value in values.items():
+                if name not in rows and name not in notch:
+                    raise ValueError('Unsupported parameter: ' + name)
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    raise ValueError('Invalid value: ' + name)
+            if all(n in values for n in notch):
+                f, q, enabled = (values[n] for n in notch)
+                if not (self.notch_frequency.minimum() <= f <= self.notch_frequency.maximum()
+                        and self.notch_q.minimum() <= q <= self.notch_q.maximum() and enabled in (0, 1)):
+                    raise ValueError('Notch values outside editor range')
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as ex:
+            QtWidgets.QMessageBox.warning(self, 'Load failed', str(ex))
+            return
+        if self._context_identity() != identity:
+            return
+        if QtWidgets.QMessageBox.question(self, 'Review controller preset',
+                f"Source: {doc.get('command_pv', '?')} axis {doc.get('axis', '?')}\n"
+                f"Target: {identity[0]} axis {axis}\n"
+                "Populate set fields only? No IOC writes will be made.",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+            return
+        if self._context_identity() != identity:
+            return
+        # Use the native-unit table rather than converting gains using the
+        # current (possibly different) proportional gain.
+        for i in range(self.view_mode.count()):
+            if self.view_mode.itemText(i) not in ('Diagram', 'Controller Sketch', 'Schematic'):
+                self.view_mode.setCurrentIndex(i)
+                break
+        self.search.clear()
+        self._populate_table()
+        staged = set()
+        for i in range(self.table.rowCount()):
+            item = self.table.item(i, 0)
+            edit = self.table.cellWidget(i, 2)
+            ax = self.table.cellWidget(i, 1)
+            if item is None or edit is None or ax is None or item.text() not in rows or item.text() not in values:
+                continue
+            if ax.text().strip() != axis:
+                continue
+            name = item.text()
+            if self._unit_path(rows[name], edit) in units.REVERSE:
+                continue
+            edit.setText(format(values[name], '.17g'))
+            staged.add(name)
+        if all(n in values for n in notch):
+            self.notch_frequency.setValue(f)
+            self.notch_q.setValue(q)
+            self.notch_enable.setChecked(bool(enabled))
+            self.notch_status.setText('Preset staged; not applied')
+            staged.update(notch)
+        self._log(f'Loaded {len(staged)} set fields; not staged: {", ".join(sorted(set(values)-staged)) or "none"}. No IOC writes.')
 
     def _copy_all_read_to_set(self):
         copied = 0
