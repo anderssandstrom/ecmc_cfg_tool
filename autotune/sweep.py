@@ -4,7 +4,7 @@ from .excitation_suggestion import waveform_bounds
 import time
 from threading import Event
 from ecmc_fast_sampler import FastSampler
-from .stream_capture import measurement_response
+from .stream_capture import measurement_response, FitRejected
 
 
 def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles, gap, rate):
@@ -160,11 +160,9 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                 report("Analyzing")
                 try:
                     measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True)
-                except ValueError as exc:
-                    if str(exc) != "Insufficient measurement cycles or fit quality":
-                        raise
+                except FitRejected as exc:
                     report("Rejected", rate=meta["rate"], missing=0, dropped=0, detail=str(exc))
-                    progress(f"Point {index+1}/{len(plan)}: rejected fit; continuing")
+                    progress(f"Point {index+1}/{len(plan)}: rejected fit; continuing: {exc}")
                 else:
                     measurement["amplitude"]=settings["Amp"]
                     result(measurement)
