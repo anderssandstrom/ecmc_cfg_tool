@@ -1,6 +1,11 @@
 """Analyze locally buffered synchronized RT streaming data, never CA traces."""
 import numpy as np
-from .identification import frequency_response
+from .identification import frequency_response, sine_fit_complex
+
+
+class FitRejected(ValueError):
+    """Valid capture that does not meet sine identification criteria."""
+    pass
 
 def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False):
     """Return the single-sine response from a completed, contiguous capture."""
@@ -33,7 +38,18 @@ def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False)
     result = frequency_response(t, arrays[1][:, 1], arrays[2][:, 1],
                                 [(phase[0], phase[-1]+1, frequency)])
     if not result:
-        raise ValueError("Insufficient measurement cycles or fit quality")
+        tt = t[phase]
+        u, y = arrays[1][phase, 1], arrays[2][phase, 1]
+        cycles = (tt[-1]-tt[0])*frequency
+        U, ru = sine_fit_complex(tt-tt[0], u, frequency)
+        Y, ry = sine_fit_complex(tt-tt[0], y, frequency)
+        reason = ("insufficient cycles" if cycles < 2.9 else
+                  "constant signal" if min(np.ptp(u), np.ptp(y)) <= 1e-12 else
+                  "zero setpoint phasor" if abs(U) <= 1e-12 else
+                  "low fit quality")
+        raise FitRejected(f"{reason}: cycles={cycles:.3f} (min 2.9), "
+                          f"R² set={ru:.5f}, actual={ry:.5f} (min 0.95), "
+                          f"samples={len(phase)}, rate={rate:g} Hz")
     if not detailed:
         return result[0]
     f, h, ru, ry = result[0]
