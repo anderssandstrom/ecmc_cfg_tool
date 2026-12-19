@@ -26,7 +26,7 @@ def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles
         frequency=rate/period
         ramp_samples=max(math.ceil(ramp_cycles*period),math.ceil(limits["RampTime"]*rate))
         ramp=ramp_samples/rate
-        cycles=math.ceil(2*ramp_samples/period)+math.ceil(measure_cycles)+1
+        cycles=math.ceil(2*ramp_samples/period)+math.ceil(measure_cycles)+1+3
         duration=cycles*period/rate
         if (duration+2*ramp+10)*rate>200000:
             raise ValueError("Point exceeds RT history capacity")
@@ -172,14 +172,15 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                 update(capture,meta)
                 report("Analyzing")
                 try:
-                    measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True)
+                    measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True, retain_low_quality=True, settling_cycles=3)
                 except FitRejected as exc:
                     report("Rejected", rate=meta["rate"], missing=0, dropped=0, detail=str(exc))
                     progress(f"Point {index+1}/{len(plan)}: rejected fit; continuing: {exc}")
                 else:
                     measurement["amplitude"]=settings["Amp"]
                     result(measurement)
-                    report("Complete", rate=meta["rate"], missing=0, dropped=0)
+                    report("Complete" if measurement["quality"]=="Good" else "Low quality", rate=meta["rate"], missing=0, dropped=0,
+                           detail=f"R² actual={measurement['r2_actual']:.5f}; {measurement['quality']}")
                 settings=None
                 index+=1
                 ready_at=now+gap
