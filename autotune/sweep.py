@@ -158,10 +158,17 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                 capture={k:v[first:] for k,v in capture.items()}
                 update(capture,meta)
                 report("Analyzing")
-                measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True)
-                measurement["amplitude"]=settings["Amp"]
-                result(measurement)
-                report("Complete", rate=meta["rate"], missing=0, dropped=0)
+                try:
+                    measurement=measurement_response(capture,dict(meta,missing=0,dropped=0),axis,settings["Freq"],detailed=True)
+                except ValueError as exc:
+                    if str(exc) != "Insufficient measurement cycles or fit quality":
+                        raise
+                    report("Rejected", rate=meta["rate"], missing=0, dropped=0, detail=str(exc))
+                    progress(f"Point {index+1}/{len(plan)}: rejected fit; continuing")
+                else:
+                    measurement["amplitude"]=settings["Amp"]
+                    result(measurement)
+                    report("Complete", rate=meta["rate"], missing=0, dropped=0)
                 settings=None
                 index+=1
                 ready_at=now+gap
