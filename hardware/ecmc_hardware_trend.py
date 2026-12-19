@@ -297,6 +297,8 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             controller_button=QtWidgets.QPushButton("Open controller tuning")
             controller_button.clicked.connect(self._open_excitation_controller)
             self._analysis.layout().addWidget(controller_button)
+            self._excitation.session_started.connect(self._analysis.begin_session)
+            self._excitation.session_finished.connect(self._analysis.end_session)
             self._excitation.analysis_result.connect(self._analysis.add_result)
             self._pages.addTab(self._analysis, "Analysis")
             self._pages.tabBar().show()
