@@ -277,6 +277,11 @@ class CntrlWindow(QtWidgets.QMainWindow):
         self.notch_dialog.setWindowTitle('Proposed PID output notch response')
         preview_layout = QtWidgets.QVBoxLayout(self.notch_dialog)
         preview_layout.addWidget(QtWidgets.QLabel('Proposed filter, independent of Enable on Apply. IOC state is shown in the controller panel.'))
+        self.notch_magnitude_mode = QtWidgets.QComboBox()
+        for label, mode in (('dB','db'),('Linear gain','linear'),('Tracking %','percent')):
+            self.notch_magnitude_mode.addItem(label, mode)
+        preview_layout.addWidget(self.notch_magnitude_mode)
+        self.notch_magnitude_mode.currentIndexChanged.connect(self._update_notch_preview)
         self.notch_preview = QtWidgets.QLabel()
         self.notch_preview.setMinimumHeight(250)
         preview_layout.addWidget(self.notch_preview)
@@ -318,11 +323,13 @@ class CntrlWindow(QtWidgets.QMainWindow):
             alpha = math.sin(w0) / (2 * q)
             enabled = True  # Preview the proposed filter even when bypassed.
             painter.setPen(foreground)
-            painter.drawText(5, 13, 'Magnitude (dB)')
+            mode = self.notch_magnitude_mode.currentData()
+            painter.drawText(5, 13, {'db':'Magnitude (dB)','linear':'Linear gain','percent':'Gain (%)'}[mode])
             painter.drawText(5, 130, 'Phase (deg)')
-            for db in (0, -20, -40, -60):
-                y = int(top - db * (bottom-top)/60)
-                painter.drawText(8, y+4, str(db))
+            for i in range(4):
+                y = int(top + i*(bottom-top)/3)
+                tick = str(-20*i) if mode=='db' else f'{(1-i/3)*(100 if mode=="percent" else 1):.3g}'
+                painter.drawText(8, y+4, tick)
                 painter.drawLine(left, y, right, y)
             for deg in (90, 0, -90):
                 y = int(phase_top + (90-deg)*(phase_bottom-phase_top)/180)
@@ -344,7 +351,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
                 gain = abs(d)/math.hypot(d, a) if enabled else 1
                 db = max(-60, 20*math.log10(max(gain, .001)))
                 x = left+(right-left)*math.log(hz/lo)/span
-                y = top-db*(bottom-top)/60
+                y = top-db*(bottom-top)/60 if mode=='db' else top+(1-gain)*(bottom-top)
                 (magnitude.moveTo if i == 0 else magnitude.lineTo)(x, y)
                 if enabled and hz == f0:
                     phase_started = False
