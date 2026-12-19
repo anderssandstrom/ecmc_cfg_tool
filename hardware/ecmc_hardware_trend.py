@@ -316,6 +316,10 @@ class HardwareTrendWindow(QtWidgets.QDialog):
 
     def _prepare_excitation_notch(self):
         from autotune.notch import notch_candidate, response_features
+        session=self._analysis.session
+        if str(session.get('axis'))!=str(self._excitation.axis) or str(session.get('prefix','')).rstrip(':')!=self._excitation.prefix.rstrip(':'):
+            QtWidgets.QMessageBox.warning(self,'Prepare notch','Measurement IOC/axis is unknown or differs from the live axis. Review and enter parameters manually.')
+            return
         candidate=notch_candidate(self._analysis.rows,min_quality=.95)
         features=response_features(self._analysis.rows)
         peak=candidate['frequency'] if candidate else (features or {}).get('peak')
