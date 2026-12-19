@@ -34,6 +34,16 @@ class StreamCaptureTests(unittest.TestCase):
         self.assertAlmostEqual(r["error_peak"],np.max(np.abs(error)))
         self.assertEqual(r["samples"],4000)
 
+    def test_raw_capture_preserves_full_resolution(self):
+        import json
+        self.data['ax1.enc.actvel']=list(zip(self.t,np.gradient(self.y)*1000))
+        r=measurement_response(self.data,self.meta,1,5,detailed=True)
+        restored=json.loads(json.dumps(r,allow_nan=False))
+        self.assertEqual(set(restored['raw_capture']),set(self.data))
+        for name,samples in self.data.items():
+            np.testing.assert_array_equal(restored['raw_capture'][name],samples)
+        self.assertEqual(len(restored['raw_capture']['ax1.enc.actpos']),6000)
+
     def test_low_quality_retained(self):
         self.data["ax1.enc.actpos"] = list(zip(self.t, self.y+.05*np.sin(2*np.pi*10*self.t)))
         with self.assertRaises(ValueError):
