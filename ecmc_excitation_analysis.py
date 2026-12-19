@@ -64,11 +64,45 @@ class BodePlot(QtWidgets.QWidget):
                    QtCore.Qt.AlignCenter,"Frequency [Hz] (log)")
 
 
+class FitTrace(QtWidgets.QWidget):
+    def __init__(self, trace, parent=None):
+        super().__init__(parent)
+        self.trace=trace
+        self.setMinimumSize(650,350)
+
+    def paintEvent(self,event):
+        p=QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        t=self.trace["t"]
+        for i,(keys,label) in enumerate(((("actual","fitted"),"Actual (blue) / fitted with drift (orange)"),(("residual",),"Residual"))):
+            x0,x1=65,self.width()-15
+            h=(self.height()-70)/2
+            y0=25+i*(h+30)
+            vals=[v for k in keys for v in self.trace[k]]
+            lo,hi=min(vals),max(vals)
+            pad=max((hi-lo)*.05,1e-12)
+            lo,hi=lo-pad,hi+pad
+            p.setPen(self.palette().text().color())
+            p.drawText(5,int(y0-7),label)
+            for j in range(3):
+                y=y0+h*j/2
+                p.setPen(self.palette().mid().color())
+                p.drawLine(QtCore.QPointF(x0,y),QtCore.QPointF(x1,y))
+                p.setPen(self.palette().text().color())
+                p.drawText(3,int(y+4),f"{hi-(hi-lo)*j/2:.3g}")
+            for k,color in zip(keys,("#287bc0","#d06d22")):
+                p.setPen(QtGui.QPen(QtGui.QColor(color),1.5))
+                points=[QtCore.QPointF(x0+(a-t[0])/max(t[-1]-t[0],1e-12)*(x1-x0),y0+(hi-b)/(hi-lo)*h) for a,b in zip(t,self.trace[k])]
+                p.drawPolyline(QtGui.QPolygonF(points))
+        p.setPen(self.palette().text().color())
+        p.drawText(65,self.height()-4,f"Time: {t[0]:.3g} to {t[-1]:.3g} s")
+
+
 class ExcitationAnalysis(QtWidgets.QWidget):
     columns = (("frequency","Hz"),("amplitude","Amplitude"),
                ("gain","Gain"),("gain_db","Gain [dB]"),("phase_deg","Phase [deg]"),
                ("r2_set","R² set"),("r2_actual","R² actual"),
-               ("error_rms","RMS error"),("error_peak","Peak error"),
+               ("r2_detrended","R² detrended"),("drift_per_s","Drift / s"),("detrended_gain_db","Detrended dB"),("detrended_phase_deg","Detrended phase"),("error_rms","RMS error"),("error_peak","Peak error"),
                ("quality","Quality"),("residual_rms","Residual RMS"),("residual_peak_hz","Residual peak Hz"),("settling_cycles","Settling cycles"),("cycles","Cycles"),("sample_rate","Sample Hz"),("samples","Samples"))
 
     def __init__(self, parent=None):
@@ -92,7 +126,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.notch.setToolTip("Suggestion only. Verify mechanics and stability before enabling the controller notch.")
         layout.addWidget(self.notch)
         row=QtWidgets.QHBoxLayout()
-        for label, callback in (("Remove selected",self.remove_selected),
+        for label, callback in (("Inspect fit",self.inspect_fit),("Remove selected",self.remove_selected),
                                 ("Clear",self.clear),("Export CSV",self.export_csv)):
             button=QtWidgets.QPushButton(label)
             button.clicked.connect(callback)
@@ -120,6 +154,20 @@ class ExcitationAnalysis(QtWidgets.QWidget):
             self.notch.setText(
                 f"Notch candidate (not applied): {candidate['frequency']:.6g} Hz, "
                 f"Q {candidate['q']:.4g}. Verify, then enter it in Controller → Optional PID output notch filter.")
+
+    def inspect_fit(self):
+        i=self.table.currentRow()
+        if not 0<=i<len(self.rows) or not self.rows[i].get("trace"):
+            QtWidgets.QMessageBox.information(self,"Inspect fit","Select a measurement with captured fit data.")
+            return
+        r=self.rows[i]
+        dialog=QtWidgets.QDialog(self)
+        dialog.setWindowTitle(f"Fit inspection — {r['frequency']:.5g} Hz")
+        layout=QtWidgets.QVBoxLayout(dialog)
+        layout.addWidget(QtWidgets.QLabel(f"Original R² {r['r2_actual']:.4f}; detrended R² {r['r2_detrended']:.4f}; drift {r['drift_per_s']:.5g} EGU/s"))
+        layout.addWidget(FitTrace(r["trace"],dialog))
+        dialog.resize(850,500)
+        dialog.exec()
 
     def remove_selected(self):
         for i in sorted({x.row() for x in self.table.selectedIndexes()},reverse=True):
