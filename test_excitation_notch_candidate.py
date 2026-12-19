@@ -23,5 +23,26 @@ class NotchCandidateTests(unittest.TestCase):
         self.assertIsNone(notch_candidate(poor))
 
 
+    def test_dense_sweep(self):
+        rows = [self.row(f, 2 / (1 + ((f-30)/5)**2)**.5)
+                for f in range(15, 46)]
+        result = notch_candidate(rows)
+        self.assertEqual(result["frequency"], 30)
+        self.assertAlmostEqual(result["q"], 3)
+
+    def test_rejects_invalid_or_unresolved_data(self):
+        rows = [self.row(f, g) for f, g in
+                ((10, .8), (20, 1), (30, 2), (40, 1), (50, .8))]
+        for invalid in (
+            rows + [self.row(30, 2)],
+            rows + [self.row(60, float("nan"))],
+            rows + [self.row(60, 3)],
+            [dict(r, r2_actual=.5) if r["frequency"] == 40 else r for r in rows],
+            [dict(r, gain=2) if r["frequency"] == 40 else r for r in rows],
+        ):
+            with self.subTest(rows=invalid):
+                self.assertIsNone(notch_candidate(invalid))
+
+
 if __name__ == "__main__":
     unittest.main()
