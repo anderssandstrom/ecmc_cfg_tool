@@ -294,17 +294,21 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._pages.addTab(self._excitation, "Excitation")
             from ecmc_excitation_analysis import ExcitationAnalysis
             self._analysis = ExcitationAnalysis(self)
-            controller_button=QtWidgets.QPushButton("Open controller tuning")
-            controller_button.clicked.connect(self._open_excitation_controller)
-            self._analysis.layout().addWidget(controller_button)
+            self._analysis.controller_button.show()
+            self._analysis.controller_button.clicked.connect(self._open_excitation_controller)
             self._excitation.session_started.connect(self._analysis.begin_session)
             self._excitation.session_finished.connect(self._analysis.end_session)
+            self._excitation.session_finished.connect(self._show_completed_analysis)
             self._excitation.analysis_result.connect(self._analysis.add_result)
             self._pages.addTab(self._analysis, "Analysis")
             self._pages.tabBar().show()
         if expanded:
             self.show_motion()
         self.setWindowTitle("Motion Analysis & Tuning — " + self._tuning.base)
+
+    def _show_completed_analysis(self, metadata):
+        if metadata.get("status")=="complete" and self._analysis.rows:
+            self._pages.setCurrentWidget(self._analysis)
 
     def _open_excitation_controller(self):
         prefix=self._excitation.prefix.strip().rstrip(":")
