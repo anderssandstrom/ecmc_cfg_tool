@@ -150,7 +150,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         row.addWidget(btn)
         for label, callback in (("Save params", self.save_parameters),
                                 ("Load params", self.load_parameters),
-                                ("Default sweep", self.load_default_parameters)):
+                                ("Project preset", self.load_default_parameters)):
             button=QtWidgets.QPushButton(label)
             button.clicked.connect(callback)
             row.addWidget(button)
@@ -247,6 +247,15 @@ class ExcitationPreview(QtWidgets.QWidget):
         if self.prefix and self.base:
             QtCore.QTimer.singleShot(0,self.initialize_limits)
 
+    def project_parameter_path(self):
+        widget=self
+        while widget is not None:
+            directory=getattr(widget,"_excitation_cfg_dir",None)
+            if directory:
+                return Path(directory)/f"excitation_M{int(self.axis)}.json"
+            widget=widget.parent()
+        return None
+
     def parameter_document(self):
         return dict(version=1, mode=self.mode.currentData(),
                     fields={k:float(v.text()) for k,v in self.fields.items()},
@@ -277,7 +286,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         if self.worker is not None or self.validator is not None: return
         try:
             data=self.parameter_document()
-            path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save excitation parameters","excitation.json","JSON (*.json)")
+            path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save excitation parameters",str(self.project_parameter_path() or "excitation.json"),"JSON (*.json)")
             if path:
                 Path(path).write_text(json.dumps(data,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         except Exception as ex:
@@ -285,12 +294,16 @@ class ExcitationPreview(QtWidgets.QWidget):
 
     def load_parameters(self):
         if self.worker is not None or self.validator is not None: return
-        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load excitation parameters","","JSON (*.json)")
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load excitation parameters",str(self.project_parameter_path() or ""),"JSON (*.json)")
         if path: self._load_parameter_path(Path(path))
 
     def load_default_parameters(self):
         if self.worker is not None or self.validator is not None: return
-        self._load_parameter_path(Path(__file__).resolve().parent.parent/"autotune"/"default_excitation.json")
+        path=self.project_parameter_path()
+        if path is None:
+            self.load_parameters()
+        else:
+            self._load_parameter_path(path)
 
     def _load_parameter_path(self,path):
         try:
