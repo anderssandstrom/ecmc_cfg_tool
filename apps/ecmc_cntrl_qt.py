@@ -239,7 +239,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
         group = QtWidgets.QGroupBox('Optional PID feedback notch')
         group.setToolTip(
             'Filters the PID feedback correction before velocity feedforward. '
-            'It is disabled by default and requires ECMC autotune support.'
+            'It is disabled by default and requires ECMC autotune support. Change only with the axis disabled.'
         )
         row = QtWidgets.QHBoxLayout(group)
         row.setContentsMargins(6, 4, 6, 4)
@@ -300,7 +300,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
         except (TypeError, ValueError):
             self.notch_status.setText('Invalid notch readback')
             return
-        self.notch_status.setText('Active' if enabled else 'Disabled')
+        self.notch_status.setText('Requested enabled' if enabled else 'Requested disabled')
 
     def _apply_notch(self):
         axis = self.axis_all_edit.text().strip() or self.default_axis_id
@@ -323,7 +323,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
             self._record_change(axis, name, value)
             self._record_current_value(axis, name, value)
         self._log_change(f'WRITE axis={axis} controller.notch | {command}')
-        self.notch_status.setText('Active' if enabled else 'Disabled')
+        self.notch_status.setText('Requested enabled' if enabled else 'Requested disabled')
 
     def _build_ui(self, default_cmd_pv, default_qry_pv, timeout):
         root = QtWidgets.QWidget()
