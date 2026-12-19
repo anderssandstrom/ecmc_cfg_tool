@@ -9,6 +9,30 @@ from ecmc_epics import EpicsClient
 from ecmc_pv_subscriptions import shared_subscriptions
 from autotune.live import run_sine
 from autotune.sweep import sweep_plan, run_sweep
+from ecmc_command_client import CommandClient
+from datetime import datetime, timezone
+
+
+def controller_snapshot(client, prefix, axis, stop=None):
+    catalog=json.loads((Path(__file__).resolve().parent.parent/'ecmc_commands_cntrl.json').read_text())
+    names={c['name'] for c in catalog['commands'] if c['name'].startswith('GetAxisCntrl')}
+    setters={c['name'].split('.')[-1] for c in catalog['commands']}
+    names={n for n in names if 'Set'+n[3:] in setters}
+    names.update(('GetAxisCntrlNotchFrequency','GetAxisCntrlNotchQ','GetAxisCntrlNotchEnable','GetAxisDrvMode'))
+    values, unavailable={}, []
+    command=CommandClient.for_ioc(client,prefix)
+    for name in sorted(names):
+        if stop is not None and stop.is_set():
+            unavailable.extend(sorted(names-set(values)-set(unavailable)))
+            break
+        try:
+            value=float(command.query(f'{name}({int(axis)})'))
+            if not math.isfinite(value): raise ValueError('Nonfinite readback')
+            values[name[3:]]=value
+        except Exception:
+            unavailable.append(name)
+    return dict(values=values,unavailable=unavailable)
+
 
 Signal = getattr(QtCore, "Signal", None) or QtCore.pyqtSignal
 from ecmc_tuning_qt import Trend
@@ -71,30 +95,53 @@ class ExcitationWorker(QtCore.QThread):
     result = Signal(object)
     failure = Signal(str)
     diagnostic = Signal(object)
+    session_started = Signal(object)
+    session_finished = Signal(object)
 
     def __init__(self, prefix, axis, base, settings, parent, sweep=None):
         super().__init__(parent)
         self.args = prefix, axis, base, settings
         self.sweep = sweep
         self.stop = Event()
+        self.parameters = {}
 
     def run(self):
+        before={}
+        status='failed'
+        prefix,axis,base,settings=self.args
         try:
+            client=EpicsClient()
+            self.progress.emit('Reading controller snapshot…')
+            before=controller_snapshot(client,prefix,axis,self.stop)
+            self.session_started.emit(dict(prefix=prefix,axis=axis,base=base,started=datetime.now(timezone.utc).isoformat(),controller_before=before,excitation=self.parameters,settings=settings,plan=self.sweep[0] if self.sweep else None))
+            if self.stop.is_set():
+                status='stopped'
+                return
             if self.sweep is None:
-                self.result.emit(run_sine(EpicsClient(), *self.args, self.stop, self.live.emit, self.progress.emit))
+                self.result.emit(run_sine(client, *self.args, self.stop, self.live.emit, self.progress.emit))
             else:
                 prefix,axis,base,_=self.args
                 plan,gap=self.sweep
-                run_sweep(EpicsClient(),prefix,axis,base,plan,gap,self.stop,
+                run_sweep(client,prefix,axis,base,plan,gap,self.stop,
                           self.live.emit,self.result.emit,self.progress.emit,self.diagnostic.emit)
                 if self.stop.is_set(): self.result.emit(None)
+            status='stopped' if self.stop.is_set() else 'complete'
         except Exception as ex:
             self.failure.emit(str(ex))
+        finally:
+            after={}
+            if status=='complete':
+                try: after=controller_snapshot(client,prefix,axis,self.stop)
+                except Exception: pass
+            comparable=bool(before.get('values')) and before.get('values')==after.get('values') and not before.get('unavailable') and not after.get('unavailable')
+            self.session_finished.emit(dict(status=status,finished=datetime.now(timezone.utc).isoformat(),controller_after=after,controller_unchanged=comparable))
 
 
 class ExcitationPreview(QtWidgets.QWidget):
     axis_sample = Signal(str, object)
     analysis_result = Signal(object)
+    session_started = Signal(object)
+    session_finished = Signal(object)
     def __init__(self,parent=None, prefix="", axis=1, base="", writes_allowed=None, read_config=None, read_lag=None):
         super().__init__(parent)
         self.read_config, self.read_lag = read_config, read_lag
@@ -661,6 +708,9 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.diag_progress.setValue(0)
         self.live_plot.history=settings["Duration"]+1.0
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self,sweep=sweep)
+        self.worker.parameters=self.parameter_document()
+        self.worker.session_started.connect(self.session_started.emit)
+        self.worker.session_finished.connect(self.session_finished.emit)
         self.suggest.setEnabled(False)
         self.suggest_amp.setEnabled(False)
         self.worker.progress.connect(self.log_progress)
