@@ -3,23 +3,36 @@ import math
 
 
 def notch_candidate(rows):
-    """Return a (frequency, Q) candidate only for a resolved interior peak."""
-    points = sorted((float(r["frequency"]), float(r["gain"]),
-                     min(float(r.get("r2_set", 0)), float(r.get("r2_actual", 0))))
-                    for r in rows
-                    if r.get("frequency", 0) > 0 and r.get("gain", 0) > 0)
-    if len(points) < 5:
+    """Estimate a resolved closed-loop peak, not an optimal controller notch."""
+    points = []
+    try:
+        for row in rows:
+            point = (float(row["frequency"]), float(row["gain"]),
+                     float(row.get("r2_set", 0)), float(row.get("r2_actual", 0)))
+            if not all(math.isfinite(v) for v in point) or min(point[:2]) <= 0:
+                return None
+            points.append(point)
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    peak = max(range(1, len(points)-1), key=lambda i: points[i][1])
-    frequency, gain, quality = points[peak]
-    if quality < .9 or gain < 1.15 * max(points[peak-1][1], points[peak+1][1]):
+    points.sort()
+    if len(points) < 5 or any(a[0] == b[0] for a, b in zip(points, points[1:])):
+        return None
+    peak = max(range(len(points)), key=lambda i: points[i][1])
+    if peak in (0, len(points)-1):
+        return None
+    frequency, gain, *_ = points[peak]
+    if min(points[peak][2:]) < .9:
+        return None
+    if sum(p[1] == gain for p in points) != 1:
         return None
     half_power = gain / math.sqrt(2)
 
     def crossing(indices):
         for a, b in indices:
-            f1, g1, _ = points[a]
-            f2, g2, _ = points[b]
+            f1, g1, *q1 = points[a]
+            f2, g2, *q2 = points[b]
+            if min(q1 + q2) < .9:
+                return None
             if (g1-half_power) * (g2-half_power) <= 0 and g1 != g2:
                 return f1 + (half_power-g1) * (f2-f1) / (g2-g1)
         return None
