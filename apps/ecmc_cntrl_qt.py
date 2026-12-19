@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import math
 import json
 import re
 import time
@@ -241,7 +242,9 @@ class CntrlWindow(QtWidgets.QMainWindow):
             'Filters the PID feedback correction before velocity feedforward. '
             'It is disabled by default and requires ECMC autotune support. Change only with the axis disabled.'
         )
-        row = QtWidgets.QHBoxLayout(group)
+        outer = QtWidgets.QVBoxLayout(group)
+        row = QtWidgets.QHBoxLayout()
+        outer.addLayout(row)
         row.setContentsMargins(6, 4, 6, 4)
         row.setSpacing(5)
         self.notch_enable = QtWidgets.QCheckBox('Enabled')
@@ -268,7 +271,94 @@ class CntrlWindow(QtWidgets.QMainWindow):
         row.addWidget(read)
         row.addWidget(apply)
         row.addWidget(self.notch_status, 1)
+        preview = QtWidgets.QPushButton('Filter response')
+        preview.setCheckable(True)
+        row.addWidget(preview)
+        self.notch_preview = QtWidgets.QLabel()
+        self.notch_preview.setMinimumHeight(250)
+        self.notch_preview.hide()
+        outer.addWidget(self.notch_preview)
+        preview.toggled.connect(self._toggle_notch_preview)
+        self.notch_frequency.valueChanged.connect(self._update_notch_preview)
+        self.notch_q.valueChanged.connect(self._update_notch_preview)
+        self.notch_enable.toggled.connect(self._update_notch_preview)
         return group
+
+    def _toggle_notch_preview(self, visible):
+        self.notch_preview.setVisible(visible)
+        if visible:
+            self._sample_rate()
+            self._update_notch_preview()
+
+    def _update_notch_preview(self, *_):
+        if self.notch_preview.isHidden():
+            return
+        rate = self._display_rate_by_prefix.get(self._ioc_prefix_for_title())
+        f0 = self.notch_frequency.value()
+        q = self.notch_q.value()
+        if not rate or not 0 < f0 < rate / 2:
+            self.notch_preview.clear()
+            self.notch_preview.setText('Preview unavailable: sample rate unknown or frequency outside Nyquist.')
+            return
+        width, height = 760, 250
+        pix = QtGui.QPixmap(width, height)
+        pix.fill(self.palette().base().color())
+        painter = QtGui.QPainter(pix)
+        try:
+            foreground = self.palette().text().color()
+            left, right = 55, width - 20
+            top, bottom = 22, 108
+            phase_top, phase_bottom = 137, 218
+            lo = max(f0 / 10, 1e-9)
+            hi = min(f0 * 10, rate / 2)
+            span = math.log(hi / lo)
+            w0 = 2 * math.pi * f0 / rate
+            alpha = math.sin(w0) / (2 * q)
+            enabled = self.notch_enable.isChecked()
+            painter.setPen(foreground)
+            painter.drawText(5, 13, 'Magnitude (dB)')
+            painter.drawText(5, 130, 'Phase (deg)')
+            for db in (0, -20, -40, -60):
+                y = int(top - db * (bottom-top)/60)
+                painter.drawText(8, y+4, str(db))
+                painter.drawLine(left, y, right, y)
+            for deg in (90, 0, -90):
+                y = int(phase_top + (90-deg)*(phase_bottom-phase_top)/180)
+                painter.drawText(8, y+4, str(deg))
+                painter.drawLine(left, y, right, y)
+            centre = left + (right-left)*math.log(f0/lo)/span
+            painter.drawLine(int(centre), top, int(centre), phase_bottom)
+            painter.drawText(int(centre)-25, 238, f'{f0:g} Hz')
+            painter.drawText(left, 238, f'{lo:g} Hz')
+            painter.drawText(right-65, 238, f'{hi:g} Hz')
+            frequencies = sorted({lo*math.exp(span*i/700) for i in range(701)} | {f0})
+            magnitude = QtGui.QPainterPath()
+            phase = QtGui.QPainterPath()
+            phase_started = False
+            for i, hz in enumerate(frequencies):
+                w = 2*math.pi*hz/rate
+                d = math.cos(w)-math.cos(w0)
+                a = alpha*math.sin(w)
+                gain = abs(d)/math.hypot(d, a) if enabled else 1
+                db = max(-60, 20*math.log10(max(gain, .001)))
+                x = left+(right-left)*math.log(hz/lo)/span
+                y = top-db*(bottom-top)/60
+                (magnitude.moveTo if i == 0 else magnitude.lineTo)(x, y)
+                if enabled and hz == f0:
+                    phase_started = False
+                    continue
+                deg = -math.degrees(math.atan2(a/d, 1)) if enabled and d else 0
+                y = phase_top+(90-deg)*(phase_bottom-phase_top)/180
+                (phase.lineTo if phase_started else phase.moveTo)(x, y)
+                phase_started = True
+            painter.setPen(QtGui.QPen(QtGui.QColor('#24965b'), 2))
+            painter.drawPath(magnitude)
+            painter.setPen(QtGui.QPen(QtGui.QColor('#4085c5'), 2))
+            painter.drawPath(phase)
+        finally:
+            painter.end()
+        self.notch_preview.setPixmap(pix)
+        self.notch_preview.setToolTip(f'Digital response at {rate:g} Hz; approximate bandwidth {f0/q:g} Hz.')
 
     @staticmethod
     def _query_result_value(message):
