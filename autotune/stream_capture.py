@@ -102,4 +102,5 @@ def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False,
                 detrended_phase_deg=float(np.angle(dh,deg=True)) if dh is not None else None,
                 trace=dict(t=tt[::stride].tolist(), actual=actual[::stride].tolist(),
                            fitted=drift_fit[::stride].tolist(), residual=drift_residual[::stride].tolist()),
+                raw_capture={name: np.asarray(samples,dtype=float).tolist() for name,samples in snapshot.items()},
                 settling_cycles=float(settling_cycles))
