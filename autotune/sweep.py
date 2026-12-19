@@ -5,6 +5,7 @@ import time
 from threading import Event
 from ecmc_fast_sampler import FastSampler
 from .stream_capture import measurement_response, FitRejected
+from .central import pv_prefix, select_axis, assert_axis
 
 
 def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles, gap, rate):
@@ -41,7 +42,8 @@ def sweep_plan(limits, start, end, count, amplitude, ramp_cycles, measure_cycles
 def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambda msg:None, diagnostic=lambda row:None):
     """Keep one sampler session; only accept contiguous per-point captures."""
     if not plan or stop.is_set(): return
-    pv=lambda key:base+"-Excite-"+key
+    pv=lambda key:pv_prefix(prefix)+key
+    plan=[dict(p, Mode=0, EndFreq=p["Freq"]) for p in plan]
     # Resolve access before starting the RT stream; never retry motion writes.
     pending = {pv(key) for key in (*plan[0], "Validate", "AbortReason.PROC", "Execute", "Stop")}
     until = time.monotonic() + 5.
@@ -56,7 +58,7 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
             raise RuntimeError("Not writable after connection wait: " + ", ".join(sorted(pending)))
         stop.wait(.1)
     sources=tuple(f"ax{axis}.{s}" for s in
-                  ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error","exc.state"))
+                  ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error")) + ("mcu.exc.state",)
     sampler=FastSampler(client,prefix)
     if not sampler.streaming_available():
         raise RuntimeError("Streaming sampler unavailable")
@@ -91,7 +93,7 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                 cancel.set()
                 return
             if not stopping:
-                client.put(pv("Stop"),1,wait=True)
+                client.put(pv("Stop"),axis,wait=True)
                 stopping=True
         if settings is None:
             if now<ready_at: return
@@ -118,11 +120,12 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
                 if stop.is_set(): cancel.set(); return
                 if client.optional_write_access(pv(key)) is not True:
                     raise RuntimeError("Not writable: "+pv(key))
+            select_axis(client, prefix, axis)
             for key,value in p.items():
                 if stop.is_set(): cancel.set(); return
                 client.put(pv(key),value,wait=True)
             if stop.is_set(): cancel.set(); return
-            client.put(pv("Validate"),1,wait=True)
+            client.put(pv("Validate"),axis,wait=True)
             client.put(pv("AbortReason.PROC"),1,wait=True)
             reason=float(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
             if reason!=0:
@@ -145,7 +148,8 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
             losses=(meta["missing"],meta["dropped"])
             active=False
             deadline=time.monotonic()+settings["Duration"]+10
-            client.put(pv("Execute"),1,wait=True)
+            assert_axis(client, prefix, axis)
+            client.put(pv("Execute"),axis,wait=True)
             report("Acquiring", rate=meta["rate"], missing=0, dropped=0)
             progress(f"Point {index+1}/{len(plan)}: {settings['Freq']:.5g} Hz — acquiring")
             return
@@ -208,4 +212,4 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
         if stop.is_set() and not completed:
             report("Stopped")
         if settings is not None and boundary is not None:
-            client.put(pv("Stop"),1,wait=True)
+            client.put(pv("Stop"),axis,wait=True)

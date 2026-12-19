@@ -35,7 +35,7 @@ def stepped_sine(fs, frequencies, amplitude, settle_cycles=5, measure_cycles=10,
         cursor+=n+gap
     return np.arange(total)/fs,u,segments
 
-def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., seed=1):
+def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., seed=1, ramp_seconds=None):
     """Offline preview, relative engineering units. No hardware side effects."""
     fs, amplitude, duration, frequency, end_frequency = map(float,
         (fs,amplitude,duration,frequency,end_frequency))
@@ -46,7 +46,7 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
         raise ValueError("Waveform length outside supported range")
     t=np.arange(round(count))/fs
     if kind=="step":
-        u=np.where((t>=duration*.25)&(t<duration*.75),amplitude,0.)
+        u=np.full(len(t),amplitude)
     else:
         if not 0<frequency<=fs/10:
             raise ValueError("Require at least ten samples per cycle or bit")
@@ -70,4 +70,13 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
             u=bits[indices]
         else:
             raise ValueError("Unknown waveform")
+    if kind in ("step", "chirp"):
+        ramp = duration/4 if ramp_seconds is None else float(ramp_seconds)
+        if not np.isfinite(ramp) or ramp <= 0:
+            raise ValueError("Positive ramp required")
+        ramp = np.ceil(ramp*fs)/fs
+        if ramp*fs < 2 or 2*ramp >= duration:
+            raise ValueError("Ramp leaves no hold interval")
+        x=np.clip(np.minimum(t,duration-t)/ramp,0,1)
+        u *= x**3*(10+x*(-15+6*x))
     return t,u

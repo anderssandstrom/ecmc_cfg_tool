@@ -8,16 +8,19 @@ LIMITS=dict(MinPos=-1,MaxPos=1,MaxVel=.2,MaxAcc=.5,MaxLag=.1,RampTime=0)
 
 class Client:
     def __init__(self):
+        self.axis=1
         self.writes=[]
         self.reason=0
         self.state=0
         self.executed=0
     def get(self,name,**kw):
+        if name.endswith("-Axis"): return self.axis
         if name.endswith("AbortReason"): return self.reason
         if name.endswith("State"): return self.state
         return 0
     def put(self,name,value,**kw):
         self.writes.append((name,value))
+        if name.endswith("-Axis"): self.axis=value
         if name.endswith("-Execute"):
             self.executed+=1
             self.state=1
@@ -64,7 +67,7 @@ class SweepTests(unittest.TestCase):
             if stop_after_first: stop.set()
         with patch("autotune.sweep.FastSampler") as sampler, \
              patch("autotune.sweep.time.monotonic",side_effect=lambda:clock[0]), \
-             patch("autotune.sweep.measurement_response",side_effect=lambda *a,**k:{"gain":1}) as fit:
+             patch("autotune.sweep.measurement_response",side_effect=lambda *a,**k:{"gain":1,"quality":"Good","r2_actual":1}) as fit:
             sampler.return_value.streaming_available.return_value=True
             sampler.return_value.stream.side_effect=stream
             run_sweep(client,"SIMIOC",1,"SIMIOC:M1",self.plan(),0,stop,lambda *a:None,result)

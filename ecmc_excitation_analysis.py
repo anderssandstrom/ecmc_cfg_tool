@@ -8,6 +8,16 @@ from ecmc_tuning_qt import QtWidgets, QtCore, QtGui
 from autotune.notch import notch_candidate, response_features
 
 
+def frequency_rows(rows):
+    """Step traces remain stored; chirp bins are exploratory frequency overlays."""
+    output=[]
+    for row in rows:
+        if row.get("mode") == "step": continue
+        if row.get("mode") == "chirp": output.extend(row.get("response", []))
+        else: output.append(row)
+    return output
+
+
 class BodePlot(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -117,7 +127,7 @@ class FitTrace(QtWidgets.QWidget):
         p=QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         t=self.trace["t"]
-        for i,(keys,label) in enumerate(((("actual","fitted"),"Actual (blue) / fitted with drift (orange)"),(("residual",),"Residual"))):
+        for i,(keys,label) in enumerate(((("actual","fitted"),"Actual (blue) / command (orange)" if self.trace.get("command") else "Actual (blue) / fitted with drift (orange)"),(("residual",),"Residual"))):
             x0,x1=65,self.width()-15
             h=(self.height()-70)/2
             y0=25+i*(h+30)
@@ -142,7 +152,7 @@ class FitTrace(QtWidgets.QWidget):
 
 
 class ExcitationAnalysis(QtWidgets.QWidget):
-    columns = (("frequency","Hz"),("amplitude","Amplitude"),
+    columns = (("mode","Mode"),("frequency","Hz"),("amplitude","Amplitude"),
                ("gain","Gain"),("gain_db","Gain [dB]"),("phase_deg","Phase [deg]"),
                ("r2_set","R² set"),("r2_actual","R² actual"),
                ("r2_detrended","R² detrended"),("drift_per_s","Drift / s"),("detrended_gain_db","Detrended dB"),("detrended_phase_deg","Detrended phase"),("error_rms","RMS error"),("error_peak","Peak error"),
@@ -275,7 +285,8 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 value=r.get(key)
                 self.table.setItem(i,j,QtWidgets.QTableWidgetItem(
                     str(value) if isinstance(value,str) else f"{value:.6g}" if value is not None else "—"))
-        features=response_features(self.rows)
+        sine_rows=[r for r in self.rows if r.get("mode", "sine")=="sine"]
+        features=response_features(sine_rows)
         self.plot.features=features
         parts=[]
         if features:
@@ -285,12 +296,12 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 if features['q'] is not None: parts.append(f"Bandwidth ~{features['bandwidth']:.3g} Hz; response Q ~{features['q']:.3g}")
                 parts.append(f"Local minimum R² {features['quality']:.2f}")
         self.features.setText('Preliminary (dashed trend; not a notch setting): '+ '; '.join(parts) if parts else 'Preliminary: no resolved feature yet')
-        self.plot.comparisons=[(name,rows,color) for name,rows,color,_ in self.comparisons]
+        self.plot.comparisons=[(name,frequency_rows(rows),color) for name,rows,color,_ in self.comparisons]
         self.comparison_legend.setText(" | ".join(name+" ("+color+")" for name,_,color,_ in self.comparisons))
-        self.plot.reference=self.reference
-        self.plot.rows=self.rows
+        self.plot.reference=frequency_rows(self.reference)
+        self.plot.rows=frequency_rows(self.rows)
         self.plot.update()
-        candidate=notch_candidate(self.rows, min_quality=.95)
+        candidate=notch_candidate(sine_rows, min_quality=.95)
         if candidate is None:
             self.notch.setText("Notch candidate: no clearly resolved interior resonance")
         else:
@@ -305,10 +316,14 @@ class ExcitationAnalysis(QtWidgets.QWidget):
             return
         r=self.rows[i]
         dialog=QtWidgets.QDialog(self)
-        dialog.setWindowTitle(f"Fit inspection — {r['frequency']:.5g} Hz")
+        dialog.setWindowTitle("Waveform inspection" if r.get("mode") in ("step","chirp") else f"Fit inspection — {r['frequency']:.5g} Hz")
         layout=QtWidgets.QVBoxLayout(dialog)
-        layout.addWidget(QtWidgets.QLabel(f"Original R² {r['r2_actual']:.4f}; detrended R² {r['r2_detrended']:.4f}; drift {r['drift_per_s']:.5g} EGU/s"))
-        layout.addWidget(FitTrace(r["trace"],dialog))
+        if r.get("mode") in ("step","chirp"):
+            layout.addWidget(QtWidgets.QLabel(r["summary"]+"\n"+r.get("metric_note", "")))
+        else:
+            layout.addWidget(QtWidgets.QLabel(f"Original R² {r['r2_actual']:.4f}; detrended R² {r['r2_detrended']:.4f}; drift {r['drift_per_s']:.5g} EGU/s"))
+        trace=dict(r["trace"], command=r.get("mode") in ("step","chirp"))
+        layout.addWidget(FitTrace(trace,dialog))
         dialog.resize(850,500)
         dialog.exec()
 
@@ -370,10 +385,18 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 raise ValueError("Unsupported sweep format")
             rows=doc["rows"]
             for r in rows:
-                for key in ("frequency","gain","gain_db","phase_deg","r2_set","r2_actual"):
+                broadband = r.get("mode") in ("step", "chirp")
+                if broadband:
+                    if not isinstance(r.get("raw_capture"),dict) or not isinstance(r.get("settings"),dict):
+                        raise ValueError("Missing broadband capture")
+                    if not isinstance(r.get("summary"), str): raise ValueError("Invalid waveform summary")
+                    for point in r.get("response", []):
+                        if not all(isinstance(point.get(k),(int,float)) and math.isfinite(point[k]) for k in ("frequency","gain","gain_db","phase_deg")) or min(point["frequency"],point["gain"])<=0:
+                            raise ValueError("Invalid chirp spectrum")
+                for key in (() if broadband else ("frequency","gain","gain_db","phase_deg","r2_set","r2_actual")):
                     if not isinstance(r[key],(int,float)) or not math.isfinite(r[key]):
                         raise ValueError("Invalid "+key)
-                if r["frequency"]<=0 or r["gain"]<=0:
+                if not broadband and (r["frequency"]<=0 or r["gain"]<=0):
                     raise ValueError("Invalid frequency or gain")
                 for key,_ in self.columns:
                     if key in r and r[key] is not None and not isinstance(r[key],(str,int,float)):

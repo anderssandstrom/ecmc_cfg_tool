@@ -4,25 +4,35 @@ import time
 from threading import Event
 from ecmc_fast_sampler import FastSampler
 from .stream_capture import measurement_response
+from .central import pv_prefix, select_axis, assert_axis
+from .broadband import broadband_response
 
-def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda message: None):
+def run_waveform(client, prefix, axis, base, settings, stop, update, progress=lambda message: None):
     """Blocking worker entry; caller owns worker and explicit operator controls."""
     required = ("MinPos","MaxPos","MaxVel","MaxAcc","MaxLag","Amp","Freq","Duration","RampTime")
     v = {k: float(settings[k]) for k in required}
     if not all(math.isfinite(x) for x in v.values()) or v["MinPos"] >= v["MaxPos"] or any(v[k]<=0 for k in required[2:-1]) or v["RampTime"]<0:
         raise ValueError("Invalid excitation limits or waveform")
+    mode = int(settings.get("Mode", 0))
+    if mode not in (0, 1, 2): raise ValueError("Invalid waveform mode")
+    v.update(Mode=mode, EndFreq=float(settings.get("EndFreq", v["Freq"])))
+    if mode and (v["RampTime"] <= 0 or 2*v["RampTime"] >= v["Duration"]):
+        raise ValueError("Step and chirp require a positive ramp and hold interval")
+    if mode == 2 and (not math.isfinite(v["EndFreq"]) or v["EndFreq"] < v["Freq"]):
+        raise ValueError("Invalid chirp frequency range")
+    required = (*required, "Mode", "EndFreq")
     omega=2*math.pi*v["Freq"]
     peak_velocity=v["Amp"]*omega
     peak_acceleration=peak_velocity*omega
-    if peak_velocity>v["MaxVel"]:
+    if mode == 0 and peak_velocity>v["MaxVel"]:
         raise ValueError(f"Required sine velocity {peak_velocity:.4g} exceeds MaxVel {v['MaxVel']:g}")
-    if peak_acceleration>v["MaxAcc"]:
+    if mode == 0 and peak_acceleration>v["MaxAcc"]:
         raise ValueError(f"Required sine acceleration {peak_acceleration:.4g} exceeds MaxAcc {v['MaxAcc']:g}")
     if 2*v["Amp"]>=v["MaxPos"]-v["MinPos"]:
         raise ValueError("Sine amplitude leaves no room within position bounds")
-    if v["Duration"]*v["Freq"]<3:
+    if mode == 0 and v["Duration"]*v["Freq"]<3:
         raise ValueError("At least three measurement cycles required")
-    pv=lambda suffix: base+"-Excite-"+suffix
+    pv=lambda suffix: pv_prefix(prefix)+suffix
     progress('Checking streaming sampler and excitation PVs…')
     sampler=FastSampler(client,prefix)
     if not sampler.streaming_available():
@@ -35,7 +45,7 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
     state=float(client.get(pv("State"),as_string=False,use_monitor=False))
     if state in (1,2,3,5,7):
         raise RuntimeError("Excitation already active")
-    sources=tuple(f"ax{axis}.{s}" for s in ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error","exc.state"))
+    sources=tuple(f"ax{axis}.{s}" for s in ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error")) + ("mcu.exc.state",)
     ramp=v["RampTime"] or 1/v["Freq"]
     window=v["Duration"]+2*ramp+10
     cancel=Event()
@@ -64,9 +74,10 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
                 cancel.set()
                 return
             if not stopped:
-                client.put(pv("Stop"),1,wait=True)
+                client.put(pv("Stop"),axis,wait=True)
                 stopped=True
         if not started:
+            select_axis(client, prefix, axis)
             for k in required:
                 if stop.is_set():
                     cancel.set()
@@ -80,7 +91,8 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
             started=True
             deadline=time.monotonic()+window
             progress("RT streaming active — requesting excitation")
-            client.put(pv("Execute"),1,wait=True)
+            assert_axis(client, prefix, axis)
+            client.put(pv("Execute"),axis,wait=True)
             progress("Execute written — waiting for excitation state")
             return
         states=[row[1] for row in snapshot[sources[-1]] if row[0]>sample_boundary]
@@ -108,9 +120,18 @@ def run_sine(client, prefix, axis, base, settings, stop, update, progress=lambda
             return None
         if not active or completed_at is None or last is None:
             raise RuntimeError("Excitation completion not observed")
-        result=measurement_response(*last,axis,v["Freq"],detailed=True)
+        snapshot, metadata = last
+        capture = {name:[row for row in rows if row[0] > sample_boundary] for name,rows in snapshot.items()}
+        last = capture, metadata
+        result=(measurement_response(*last,axis,v["Freq"],detailed=True) if mode == 0
+                else broadband_response(*last, axis, v))
         result["amplitude"]=v["Amp"]
         return result
     finally:
         if started and completed_at is None and not stopped:
-            client.put(pv("Stop"),1,wait=True)
+            client.put(pv("Stop"),axis,wait=True)
+
+
+def run_sine(client, prefix, axis, base, settings, *args, **kwargs):
+    """Always select sine, even after an earlier broadband measurement."""
+    return run_waveform(client, prefix, axis, base, dict(settings, Mode=0), *args, **kwargs)

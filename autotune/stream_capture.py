@@ -14,7 +14,8 @@ def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False,
     rate = float(metadata.get("rate", 0))
     if not np.isfinite(rate) or not np.isfinite(frequency) or not 0 < frequency < rate / 2:
         raise ValueError("Invalid sample rate or frequency")
-    names = [f"ax{axis}.exc.state", f"ax{axis}.traj.setpos"]
+    state_name = "mcu.exc.state" if "mcu.exc.state" in snapshot else f"ax{axis}.exc.state"
+    names = [state_name, f"ax{axis}.traj.setpos"]
     names.append(f"ax{axis}.enc.actpos")
     arrays = [np.asarray(snapshot[name], dtype=float) for name in names]
     if any(a.ndim != 2 or a.shape[1] != 2 or len(a) < 4 or

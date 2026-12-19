@@ -1,0 +1,68 @@
+import json
+import unittest
+from unittest.mock import patch
+from threading import Event
+import numpy as np
+from autotune.broadband import broadband_response
+from autotune.excitation import waveform
+from autotune.central import select_axis, assert_axis
+from autotune.live import run_sine, run_waveform
+from test_autotune_live import Client
+
+class BroadbandTests(unittest.TestCase):
+    def capture(self, mode):
+        fs=1000; duration=8; ramp=.5
+        t,u=waveform(mode,fs,.01,duration,2,20,ramp_seconds=ramp)
+        t=np.arange(len(t)+2)/fs
+        u=np.r_[0,u,0]
+        state=np.r_[0,np.where(t[1:-1]<=ramp,1,np.where(t[1:-1]<duration-ramp,2,3)),4]
+        data={k:list(zip(t,v)) for k,v in (("mcu.exc.state",state),("ax2.traj.setpos",u),("ax2.enc.actpos",u))}
+        settings=dict(Mode=1 if mode=="step" else 2, Amp=.01, Freq=2, EndFreq=20, Duration=duration, RampTime=ramp)
+        return data,dict(rate=fs,missing=0,dropped=0),settings
+
+    def test_step_metrics_and_raw_roundtrip(self):
+        data,meta,settings=self.capture('step')
+        result=broadband_response(data,meta,2,settings)
+        self.assertGreater(result['metrics']['rise_time_s'],0)
+        self.assertAlmostEqual(result['metrics']['overshoot_percent'],0)
+        self.assertIsNotNone(result['metrics']['settling_time_s'])
+        restored=json.loads(json.dumps(result,allow_nan=False))
+        self.assertEqual(restored['raw_capture'],{k:[list(v) for v in rows] for k,rows in data.items()})
+
+    def test_chirp_unity_transfer(self):
+        data,meta,settings=self.capture('chirp')
+        result=broadband_response(data,meta,2,settings)
+        self.assertGreater(len(result['response']),3)
+        for row in result['response']:
+            self.assertAlmostEqual(row['gain'],1)
+            self.assertAlmostEqual(row['phase_deg'],0)
+            self.assertAlmostEqual(row['coherence'],1)
+        json.dumps(result,allow_nan=False)
+
+    def test_bad_capture_rejected(self):
+        data,meta,settings=self.capture('step')
+        with self.assertRaisesRegex(ValueError,'Incomplete'):
+            broadband_response(data,dict(meta,missing=1),2,settings)
+        data['ax2.enc.actpos'][50]=(999,0)
+        with self.assertRaisesRegex(ValueError,'synchronized'):
+            broadband_response(data,meta,2,settings)
+
+    def test_smooth_preview(self):
+        _,u=waveform('step',1000,1,3,ramp_seconds=.5)
+        self.assertLess(np.max(np.abs(np.diff(u))),.004)
+        self.assertEqual(u[0],0)
+        self.assertLess(u[-1],1e-6)
+
+    def test_selection_readback_and_race(self):
+        client=Client()
+        select_axis(client,'IOC:',2)
+        self.assertEqual(client.writes[-1],('IOC:MCU-Excite-Axis',2))
+        client.axis=3
+        with self.assertRaisesRegex(RuntimeError,'changed'): assert_axis(client,'IOC',2)
+        client.state=7
+        with self.assertRaisesRegex(RuntimeError,'active'): select_axis(client,'IOC',2)
+
+    def test_sine_forces_mode(self):
+        with patch('autotune.live.run_waveform') as worker:
+            run_sine(None,'IOC',2,'IOC:M2',dict(Mode=2),None,None)
+            self.assertEqual(worker.call_args.args[4]['Mode'],0)

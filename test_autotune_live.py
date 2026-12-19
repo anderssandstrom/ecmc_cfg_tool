@@ -10,15 +10,18 @@ SETTINGS = dict(MinPos=-1, MaxPos=1, MaxVel=.2, MaxAcc=.5, MaxLag=.1,
 
 class Client:
     def __init__(self):
+        self.axis=1
         self.writes=[]
         self.reason=6
         self.state=0
     def get(self, name, **kw):
+        if name.endswith("-Axis"): return self.axis
         return self.reason if name.endswith("AbortReason") else self.state
     def optional_write_access(self, name):
         return True
     def put(self, name, value, **kw):
         self.writes.append((name,value))
+        if name.endswith("-Axis"): self.axis=value
 
 class LiveTests(unittest.TestCase):
     def setUp(self):

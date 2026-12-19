@@ -7,7 +7,8 @@ from pathlib import Path
 import time
 from ecmc_epics import EpicsClient
 from ecmc_pv_subscriptions import shared_subscriptions
-from autotune.live import run_sine
+from autotune.live import run_waveform
+from autotune.central import pv_prefix, select_axis
 from autotune.sweep import sweep_plan, run_sweep
 from ecmc_command_client import CommandClient
 from datetime import datetime, timezone
@@ -48,20 +49,21 @@ REASONS = {0:"Valid",1:"Stopped by operator",2:"Position limit",3:"Invalid feedb
 
 class ValidationWorker(QtCore.QThread):
     result = Signal(str)
-    def __init__(self, base, settings, parent):
+    def __init__(self, prefix, axis, settings, parent):
         super().__init__(parent)
-        self.base, self.settings = base, settings
+        self.prefix, self.axis, self.settings = prefix, axis, settings
     def run(self):
         try:
             client=EpicsClient()
-            pv=lambda suffix:self.base+"-Excite-"+suffix
+            pv=lambda suffix:pv_prefix(self.prefix)+suffix
+            select_axis(client, self.prefix, self.axis)
             if client.optional_write_access(pv("Validate")) is not True:
                 raise RuntimeError("IOC validation command unavailable")
             for key,value in self.settings.items():
                 if client.optional_write_access(pv(key)) is not True:
                     raise RuntimeError("Not writable: "+pv(key))
                 client.put(pv(key),value,wait=True)
-            client.put(pv("Validate"),1,wait=True)
+            client.put(pv("Validate"),self.axis,wait=True)
             client.put(pv("AbortReason")+".PROC",1,wait=True)
             reason=int(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
             message=REASONS.get(reason,f"Reason {reason}")
@@ -118,7 +120,7 @@ class ExcitationWorker(QtCore.QThread):
                 status='stopped'
                 return
             if self.sweep is None:
-                self.result.emit(run_sine(client, *self.args, self.stop, self.live.emit, self.progress.emit))
+                self.result.emit(run_waveform(client, *self.args, self.stop, self.live.emit, self.progress.emit))
             else:
                 prefix,axis,base,_=self.args
                 plan,gap=self.sweep
@@ -154,13 +156,13 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.validator = None
         self.readbacks = {}
         self.leases = []
-        self.notice=QtWidgets.QLabel('Experimental single and stepped sine commissioning. Other waveforms are preview only.')
+        self.notice=QtWidgets.QLabel('Experimental commissioning: sine, stepped sine, smooth step and linear chirp. One axis per IOC.')
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet('font-weight: bold;')
         layout.addWidget(self.notice)
         self.mode=QtWidgets.QComboBox()
         for label,key in (("Step response","step"),("Single sine","sine"),
-                          ("Stepped sine","stepped"),("Chirp","chirp"),("PRBS","prbs")):
+                          ("Stepped sine","stepped"),("Chirp","chirp")):
             self.mode.addItem(label,key)
         row=QtWidgets.QHBoxLayout()
         row.setSpacing(4)
@@ -178,7 +180,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.labels={}
         for i,(key,label,default) in enumerate((
                 ("fs","Sample rate [Hz]","1000"),("amplitude","Amplitude [EGU]","0.05"),
-                ("duration","Duration [s]","10"),("frequency","Start frequency / bit rate [Hz]","1"),
+                ("duration","Duration [s]","10"),("frequency","Start frequency [Hz]","1"),
                 ("end","End frequency [Hz]","40"),("count","Frequency count","10"),
                 ("settle","Ramp cycles","1"),("measure","Measurement periods","10"),
                 ("gap","Gap [s]","1"))):
@@ -376,16 +378,21 @@ class ExcitationPreview(QtWidgets.QWidget):
             settings[name]=float(self.fields[key].text())
         if not all(math.isfinite(v) for v in settings.values()):
             raise ValueError("Finite settings required")
+        settings["Mode"]={"sine":0,"stepped":0,"step":1,"chirp":2}[self.mode.currentData()]
+        settings["EndFreq"]=float(self.fields["end"].text()) if settings["Mode"]==2 else settings["Freq"]
         return settings
 
     def settings_changed(self):
-        if self.mode.currentData() not in ("sine","stepped"): return
+        if self.mode.currentData() not in ("sine","stepped","step","chirp"): return
         self.preview()
         if self.mode.currentData()=="stepped":
             self.validation.setText("Each sweep point is individually validated on IOC before motion.")
             return
         try:
             v=self.settings()
+            if v["Mode"]:
+                self.validation.setText("Smooth ramp, hold and return. Validate on IOC for waveform and stopping bounds.")
+                return
             if v["Freq"]<=0 or v["Amp"]<=0 or v["RampTime"]<0:
                 raise ValueError("Positive amplitude and frequency required")
             from autotune.excitation_suggestion import waveform_bounds
@@ -401,7 +408,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         try: settings=self.settings()
         except ValueError as ex:
             self.validation.setText(str(ex)); return
-        self.validator=ValidationWorker(self.base,settings,self)
+        self.validator=ValidationWorker(self.prefix,self.axis,settings,self)
         self.validator.result.connect(self.validation.setText)
         self.validator.finished.connect(self.validation_finished)
         self.validate_button.setEnabled(False)
@@ -425,11 +432,11 @@ class ExcitationPreview(QtWidgets.QWidget):
     def showEvent(self,event):
         super().showEvent(event)
         if self.base and not self.leases:
-            for key in ("EnaAct","EnaCmd-RB","ErrId","Stat","Excite-State","Excite-AbortReason"):
+            for key in ("EnaAct","EnaCmd-RB","ErrId","Stat","Excite-State","Excite-AbortReason","Excite-Axis"):
                 def cb(value=None,severity=None,_key=key,**kwargs):
                     self.axis_sample.emit(_key,None if severity==3 else value)
                 try:
-                    self.leases.append(shared_subscriptions.acquire(self.base+"-"+key,callback=cb,
+                    self.leases.append(shared_subscriptions.acquire((pv_prefix(self.prefix)+key[7:] if key.startswith("Excite-") else self.base+"-"+key),callback=cb,
                         connection_callback=lambda conn=False,_key=key,**kw: self.axis_sample.emit(_key,None) if not conn else None))
                 except Exception:
                     pass
@@ -467,13 +474,14 @@ class ExcitationPreview(QtWidgets.QWidget):
             "  |  Request: "+flag(d.get("EnaCmd-RB"),"ON","OFF")+
             "  |  Busy: "+flag(bit(3),"yes","no")+
             "  |  Error: "+("unknown" if err is None else f"0x{err:x}")+
+            "  |  IOC axis: "+str(d.get("Excite-Axis", "unknown"))+
             "  |  Excitation: "+phase+
             "  |  Abort reason: "+REASONS.get(d.get("Excite-AbortReason"),str(d.get("Excite-AbortReason","unknown"))))
-        self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData()=="sine" and state in (0,4,6)))
+        self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData() in ("sine","step","chirp") and state in (0,4,6)))
         self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None))
         self.suggest_amp.setEnabled(bool(self.base and self.worker is None and self.validator is None and self.mode.currentData()=="sine"))
         self.enable.setEnabled(self.can_enable())
-        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData() in ("sine","stepped") and
+        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData() in ("sine","stepped","step","chirp") and
                                    self.worker is None and self.validator is None and self.writes_allowed() and
                                    state in (0,4,6)))
 
@@ -605,9 +613,9 @@ class ExcitationPreview(QtWidgets.QWidget):
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
-        self.start.setText("Start stepped sine" if mode=="stepped" else "Start single sine")
+        self.start.setText("Start stepped sine" if mode=="stepped" else "Start "+{"sine":"single sine","step":"step response","chirp":"chirp"}.get(mode,mode))
         self.update_axis_status()
-        self.labels["frequency"].setText("Frequency [Hz]" if mode=="sine" else "Start frequency / bit rate [Hz]")
+        self.labels["frequency"].setText("Frequency [Hz]" if mode=="sine" else "Start frequency [Hz]")
         self.labels["fs"].setText("Preview sample rate [Hz]" if mode=="sine" else "Sample rate [Hz]")
         shown={"fs","amplitude"}
         if mode!="stepped": shown.add("duration")
@@ -655,7 +663,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             else:
                 frequency=val("frequency") if mode!="step" else 1.
                 end=val("end") if mode=="chirp" else frequency
-                t,u=waveform(mode,val("fs"),val("amplitude"),val("duration"),frequency,end)
+                t,u=waveform(mode,val("fs"),val("amplitude"),val("duration"),frequency,end, ramp_seconds=float(self.limits["RampTime"].text()) if mode in ("step","chirp") else None)
                 if mode=="sine":
                     ramp=float(self.limits["RampTime"].text()) or 1/frequency
                     if not math.isfinite(ramp) or ramp<=0:
@@ -684,16 +692,14 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):
-        if self.worker is not None or self.validator is not None or self.mode.currentData() not in ("sine","stepped"):
+        if self.worker is not None or self.validator is not None or self.mode.currentData() not in ("sine","stepped","step","chirp"):
             return
         if not self.writes_allowed():
             self.info.setText("Motion writes not permitted for this axis.")
             return
         sweep=None
         try:
-            settings={k:float(v.text()) for k,v in self.limits.items()}
-            for name,key in (("Amp","amplitude"),("Freq","frequency"),("Duration","duration")):
-                settings[name]=float(self.fields[key].text())
+            settings=self.settings()
             if not all(math.isfinite(v) for v in settings.values()):
                 raise ValueError("Finite settings required")
             if self.mode.currentData()=="stepped":
@@ -780,7 +786,7 @@ class ExcitationPreview(QtWidgets.QWidget):
 
     def live_update(self,series,meta):
         origin=time.monotonic()
-        states=series.get(f"ax{self.axis}.exc.state",[])
+        states=series.get("mcu.exc.state",[])
         active=[stamp for stamp,value in states if value in (1,2,3,5)]
         if not active: return
         self.live_plot.freeze(False)
@@ -807,6 +813,10 @@ class ExcitationPreview(QtWidgets.QWidget):
         if result is None:
             self.info.setText("Stopped — no tuning result")
         else:
+            if result.get("mode") in ("step","chirp"):
+                self.info.setText(result["summary"])
+                self.analysis_result.emit(result)
+                return
             self.info.setText(f"{result['frequency']:g} Hz: gain {result['gain']:.4g}, phase {result['phase_deg']:.2f}°, fit R² {min(result['r2_set'],result['r2_actual']):.3f}")
             self.analysis_result.emit(result)
 
@@ -824,9 +834,9 @@ class ExcitationPreview(QtWidgets.QWidget):
             client=EpicsClient()
         except Exception:
             client=None
-        for key in ("Excite-State","Excite-AbortReason","Stat","EnaAct","EnaCmd-RB","ErrId"):
+        for key in ("Excite-State","Excite-AbortReason","Excite-Axis","Stat","EnaAct","EnaCmd-RB","ErrId"):
             try:
-                value=client.get(self.base+"-"+key,as_string=False,use_monitor=False)
+                value=client.get((pv_prefix(self.prefix)+key[7:] if key.startswith("Excite-") else self.base+"-"+key),as_string=False,use_monitor=False)
                 self.receive_axis_status(key,value)
             except Exception:
                 self.receive_axis_status(key,None)
