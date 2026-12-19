@@ -165,7 +165,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.features.setText('Preliminary (dashed trend; not a notch setting): '+ '; '.join(parts) if parts else 'Preliminary: no resolved feature yet')
         self.plot.rows=self.rows
         self.plot.update()
-        candidate=notch_candidate(self.rows)
+        candidate=notch_candidate(self.rows, min_quality=.95)
         if candidate is None:
             self.notch.setText("Notch candidate: no clearly resolved interior resonance")
         else:
