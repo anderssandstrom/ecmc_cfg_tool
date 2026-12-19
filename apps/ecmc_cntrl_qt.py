@@ -237,7 +237,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
             return {'commands': []}
 
     def _build_notch_panel(self):
-        group = QtWidgets.QGroupBox('Optional PID feedback notch')
+        group = QtWidgets.QGroupBox('Optional PID output notch filter')
         group.setToolTip(
             'Filters the PID feedback correction before velocity feedforward. '
             'It is disabled by default and requires ECMC autotune support. Change only with the axis disabled.'
