@@ -294,12 +294,38 @@ class HardwareTrendWindow(QtWidgets.QDialog):
             self._pages.addTab(self._excitation, "Excitation")
             from ecmc_excitation_analysis import ExcitationAnalysis
             self._analysis = ExcitationAnalysis(self)
+            controller_button=QtWidgets.QPushButton("Open controller tuning")
+            controller_button.clicked.connect(self._open_excitation_controller)
+            self._analysis.layout().addWidget(controller_button)
             self._excitation.analysis_result.connect(self._analysis.add_result)
             self._pages.addTab(self._analysis, "Analysis")
             self._pages.tabBar().show()
         if expanded:
             self.show_motion()
         self.setWindowTitle("Motion Analysis & Tuning — " + self._tuning.base)
+
+    def _open_excitation_controller(self):
+        prefix=self._excitation.prefix.strip().rstrip(":")
+        if not prefix or self._tuning.demo:
+            QtWidgets.QMessageBox.information(self,"Controller","Live IOC context required.")
+            return
+        window=getattr(self,"_excitation_controller",None)
+        if window is None:
+            from pathlib import Path
+            from ecmc_cntrl_qt import CntrlWindow
+            root=Path(__file__).resolve().parent.parent
+            try:
+                window=CntrlWindow(catalog_path=str(root/"ecmc_commands_cntrl.json"),
+                    default_cmd_pv=prefix+":MCU-Cmd.AOUT",default_qry_pv=prefix+":MCU-Cmd.AINP",
+                    timeout=2.0,default_axis_id=str(self._excitation.axis),title_prefix=prefix,
+                    error_db_path=str(root/"ecmc_error_codes.json"),axis_id_was_provided=True)
+            except Exception as ex:
+                QtWidgets.QMessageBox.warning(self,"Controller",str(ex))
+                return
+            self._excitation_controller=window
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def show_motion(self):
         if self._tuning is not None and not self._closed:
