@@ -14,19 +14,20 @@ class BodePlot(QtWidgets.QWidget):
         self.rows = []
         self.features = None
         self.reference = []
+        self.comparisons = []
         self.setMinimumHeight(240)
 
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.setPen(self.palette().text().color())
-        if not self.rows and not self.reference:
+        if not self.rows and not self.reference and not self.comparisons:
             p.drawText(self.rect(), QtCore.Qt.AlignCenter, "Run an excitation to acquire frequency response")
             return
         left, right = 65, self.width()-20
         top, height = 25, max(35, (self.height()-85)/2)
         xs = [math.log10(r["frequency"]) for r in self.rows]
-        all_x = xs + [math.log10(r["frequency"]) for r in self.reference]
+        all_x = xs + [math.log10(r["frequency"]) for r in self.reference] + [math.log10(r["frequency"]) for _,rows,_ in self.comparisons for r in rows]
         lo, hi = min(all_x), max(all_x)
         if hi-lo < .5:
             mid = (lo+hi)/2
@@ -36,7 +37,7 @@ class BodePlot(QtWidgets.QWidget):
                 ("phase_deg", "Phase [deg]", "#d06d22"))):
             y0 = top+n*(height+30)
             ys = [r[key] for r in self.rows]
-            all_y = ys + [r[key] for r in self.reference]
+            all_y = ys + [r[key] for r in self.reference] + [r[key] for _,rows,_ in self.comparisons for r in rows]
             low, high = min(all_y+[0]), max(all_y+[0])
             pad = max((high-low)*.1, 1 if n==0 else 5)
             low, high = low-pad, high+pad
@@ -58,6 +59,12 @@ class BodePlot(QtWidgets.QWidget):
             if self.reference:
                 p.setPen(QtGui.QPen(QtGui.QColor("#888888"),1.5))
                 for r in self.reference:
+                    x=left+(math.log10(r["frequency"])-lo)/(hi-lo)*(right-left)
+                    y=y0+(high-r[key])/(high-low)*height
+                    p.drawRect(QtCore.QRectF(x-3,y-3,6,6))
+            for name,rows,color_ref in self.comparisons:
+                p.setPen(QtGui.QPen(QtGui.QColor(color_ref),1.5))
+                for r in rows:
                     x=left+(math.log10(r["frequency"])-lo)/(hi-lo)*(right-left)
                     y=y0+(high-r[key])/(high-low)*height
                     p.drawRect(QtCore.QRectF(x-3,y-3,6,6))
@@ -136,6 +143,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.rows=[]
         self.reference=[]
         self.session={}
+        self.comparisons=[]
         self.acquiring=False
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5,5,5,5)
@@ -171,6 +179,15 @@ class ExcitationAnalysis(QtWidgets.QWidget):
             button.clicked.connect(callback)
             compare.addWidget(button)
         layout.addLayout(compare)
+        extra=QtWidgets.QHBoxLayout()
+        for label,callback in (("Add comparison",self.add_comparison),("Clear comparisons",self.clear_comparisons)):
+            button=QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            extra.addWidget(button)
+        self.comparison_legend=QtWidgets.QLabel()
+        self.comparison_legend.setWordWrap(True)
+        extra.addWidget(self.comparison_legend,1)
+        layout.addLayout(extra)
 
     def begin_session(self, metadata):
         self.session=dict(metadata)
@@ -188,7 +205,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         layout=QtWidgets.QVBoxLayout(dialog)
         view=QtWidgets.QPlainTextEdit()
         view.setReadOnly(True)
-        view.setPlainText(json.dumps(self.session,indent=2,default=str))
+        view.setPlainText(json.dumps({"current":self.session,"comparisons":[{"name":name,"metadata":metadata} for name,_,_,metadata in self.comparisons]},indent=2,default=str))
         layout.addWidget(view)
         dialog.resize(700,500)
         dialog.exec()
@@ -225,6 +242,8 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 if features['q'] is not None: parts.append(f"Bandwidth ~{features['bandwidth']:.3g} Hz; response Q ~{features['q']:.3g}")
                 parts.append(f"Local minimum R² {features['quality']:.2f}")
         self.features.setText('Preliminary (dashed trend; not a notch setting): '+ '; '.join(parts) if parts else 'Preliminary: no resolved feature yet')
+        self.plot.comparisons=[(name,rows,color) for name,rows,color,_ in self.comparisons]
+        self.comparison_legend.setText(" | ".join(name+" ("+color+")" for name,_,color,_ in self.comparisons))
         self.plot.reference=self.reference
         self.plot.rows=self.rows
         self.plot.update()
@@ -322,6 +341,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                         raise ValueError("Invalid trace")
                     if not trace["t"] or any(len(trace[k])!=len(trace["t"]) or not all(isinstance(v,(int,float)) and math.isfinite(v) for v in trace[k]) for k in ("t","actual","fitted","residual")):
                         raise ValueError("Invalid trace samples")
+            self._loaded_name=Path(path).stem
             return rows,doc.get("session",{})
         except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as ex:
             QtWidgets.QMessageBox.warning(self,"Load failed",str(ex))
@@ -347,6 +367,22 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         if loaded is not None:
             self.reference=loaded[0]
             self.refresh()
+
+    def add_comparison(self):
+        loaded=self._read_sweep()
+        if loaded is None: return
+        rows,metadata=loaded
+        if not rows: return
+        colors=("#168b80","#8055b5","#b05c24","#ad3879","#397b9c")
+        if len(self.comparisons)>=len(colors):
+            QtWidgets.QMessageBox.information(self,"Comparisons","Clear comparisons before adding more (maximum five).")
+            return
+        self.comparisons.append((self._loaded_name,rows,colors[len(self.comparisons)],metadata))
+        self.refresh()
+
+    def clear_comparisons(self):
+        self.comparisons=[]
+        self.refresh()
 
     def clear_reference(self):
         self.reference=[]
