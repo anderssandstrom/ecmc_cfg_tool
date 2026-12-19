@@ -34,6 +34,16 @@ class StreamCaptureTests(unittest.TestCase):
         self.assertAlmostEqual(r["error_peak"],np.max(np.abs(error)))
         self.assertEqual(r["samples"],4000)
 
+    def test_low_quality_retained(self):
+        self.data["ax1.enc.actpos"] = list(zip(self.t, self.y+.05*np.sin(2*np.pi*10*self.t)))
+        with self.assertRaises(ValueError):
+            measurement_response(self.data,self.meta,1,5)
+        r=measurement_response(self.data,self.meta,1,5,detailed=True,retain_low_quality=True,settling_cycles=3)
+        self.assertAlmostEqual(r["gain"],.8)
+        self.assertEqual(r["quality"],"Poor")
+        self.assertAlmostEqual(r["residual_peak_hz"],10)
+        self.assertEqual(r["samples"],3400)
+
     def test_missing(self):
         for field in ("missing","dropped"):
             with self.assertRaises(ValueError):
