@@ -28,7 +28,7 @@ def controller_snapshot(client, prefix, axis, stop=None):
         try:
             value=float(command.query(f'{name}({int(axis)})'))
             if not math.isfinite(value): raise ValueError('Nonfinite readback')
-            values[name[3:]]=value
+            values[name]=value
         except Exception:
             unavailable.append(name)
     return dict(values=values,unavailable=unavailable)
