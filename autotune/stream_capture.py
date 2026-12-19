@@ -70,6 +70,19 @@ def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False,
     X = np.column_stack((np.sin(2*np.pi*f*tt), np.cos(2*np.pi*f*tt), np.ones_like(tt)))
     fitted = X @ np.linalg.lstsq(X, actual, rcond=None)[0]
     residual = actual-fitted
+    # Fit drift jointly with the sinusoid, not as a preprocessing filter.
+    D = np.column_stack((X, tt-tt.mean()))
+    bu = np.linalg.lstsq(D, arrays[1][phase,1], rcond=None)[0]
+    by = np.linalg.lstsq(D, actual, rcond=None)[0]
+    drift_fit = D @ by
+    drift_residual = actual-drift_fit
+    oscillatory = actual-by[3]*(tt-tt.mean())
+    r2_detrended = 1-np.sum(drift_residual**2)/(np.sum((oscillatory-oscillatory.mean())**2)+1e-12)
+    du = complex(bu[1],-bu[0])
+    dy = complex(by[1],-by[0])
+    dh = dy/du if abs(du)>1e-12 and abs(dy)>1e-12 else None
+    # Bound stored display traces; scalar analysis always uses every sample.
+    stride = max(1, int(np.ceil(len(tt)/4000)))
     spectrum = np.abs(np.fft.rfft(residual*np.hanning(len(residual))))
     freqs = np.fft.rfftfreq(len(residual), 1/rate)
     peak = int(np.argmax(spectrum[1:]))+1
@@ -84,4 +97,9 @@ def measurement_response(snapshot, metadata, axis, frequency, *, detailed=False,
                 quality="Good" if min(ru,ry)>=.95 else "Investigate" if min(ru,ry)>=.8 else "Poor",
                 residual_rms=float(np.sqrt(np.mean(residual**2))),
                 residual_peak_hz=float(freqs[peak]) if spectrum[peak]>1e-12 else None,
+                drift_per_s=float(by[3]), r2_detrended=float(r2_detrended),
+                detrended_gain_db=float(20*np.log10(abs(dh))) if dh is not None else None,
+                detrended_phase_deg=float(np.angle(dh,deg=True)) if dh is not None else None,
+                trace=dict(t=tt[::stride].tolist(), actual=actual[::stride].tolist(),
+                           fitted=drift_fit[::stride].tolist(), residual=drift_residual[::stride].tolist()),
                 settling_cycles=float(settling_cycles))
