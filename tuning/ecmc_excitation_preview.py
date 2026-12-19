@@ -166,6 +166,9 @@ class ExcitationPreview(QtWidgets.QWidget):
         row.setSpacing(4)
         row.addWidget(QtWidgets.QLabel("Excitation"))
         row.addWidget(self.mode)
+        self.advanced=QtWidgets.QCheckBox('Advanced settings')
+        self.advanced.setToolTip('Show timing and sampling parameters. Motion protection is always visible and active.')
+        row.addWidget(self.advanced)
         row.addStretch()
         layout.addLayout(row)
         grid=QtWidgets.QGridLayout()
@@ -186,6 +189,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.fields[key]=field
             self.labels[key]=caption
         self.fields["measure"].setToolTip("Minimum number of full-amplitude periods per frequency, excluding both ramps. An extra period is included for capture margin.")
+        self.parameter_grid=grid
         layout.addLayout(grid)
         self.plot=Trend([("command","Relative command","#287bc0")])
         self.plot.setMinimumHeight(145)
@@ -287,6 +291,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.start.clicked.connect(self.start_live)
         self.stop.clicked.connect(self.stop_live)
         self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.advanced.toggled.connect(self._mode_changed)
         self.mode.setCurrentIndex(self.mode.findData("sine"))
         self._mode_changed()
         for field in (*self.fields.values(),*self.limits.values()):
@@ -326,6 +331,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         for widget,value in values:
             widget.setText(format(value,".12g"))
         self.mode.setCurrentIndex(self.mode.findData(data["mode"]))
+        self._mode_changed()
         self.settings_changed()
         self.info.setText("Parameters loaded locally; review axis limits before Start.")
 
@@ -602,9 +608,16 @@ class ExcitationPreview(QtWidgets.QWidget):
         if mode!="step": shown.add("frequency")
         if mode in ("stepped","chirp"): shown.add("end")
         if mode=="stepped": shown.update(("count","settle","measure","gap"))
+        if mode=='stepped' and not self.advanced.isChecked():
+            shown.intersection_update(('amplitude','frequency','end','count'))
+        for i,key in enumerate(k for k in self.fields if k in shown):
+            self.parameter_grid.addWidget(self.labels[key],i//4*2,i%4)
+            self.parameter_grid.addWidget(self.fields[key],i//4*2+1,i%4)
         for key,field in self.fields.items():
             field.setVisible(key in shown)
             self.labels[key].setVisible(key in shown)
+        if mode=='stepped':
+            self.advanced.setToolTip('Timing: '+', '.join(self.labels[k].text()+' = '+self.fields[k].text() for k in ('fs','settle','measure','gap'))+'; motion limits always visible.')
 
     def make_sweep_plan(self):
         val=lambda key:float(self.fields[key].text())
