@@ -157,37 +157,56 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.table.verticalHeader().hide()
+        details=QtWidgets.QPushButton('Show measurement details')
+        details.setCheckable(True)
+        details.toggled.connect(self.table.setVisible)
+        details.toggled.connect(lambda checked: details.setText('Hide measurement details' if checked else 'Show measurement details'))
+        layout.addWidget(details)
         layout.addWidget(self.table,1)
+        self.table.hide()
         self.notch=QtWidgets.QLabel("Notch candidate: acquire at least five well-fitted points around a resonance")
         self.notch.setWordWrap(True)
         self.notch.setToolTip("Suggestion only. Verify mechanics and stability before enabling the controller notch.")
         layout.addWidget(self.notch)
         self.features=QtWidgets.QLabel()
         self.features.setWordWrap(True)
+        self.features.setStyleSheet('font-weight: bold;')
         layout.addWidget(self.features)
         row=QtWidgets.QHBoxLayout()
-        for label, callback in (("Inspect fit",self.inspect_fit),("Remove selected",self.remove_selected),
-                                ("Clear",self.clear),("Export CSV",self.export_csv)):
-            button=QtWidgets.QPushButton(label)
-            button.clicked.connect(callback)
+        save=QtWidgets.QPushButton("Save measurement")
+        save.setToolTip("Save scan results, captured waveforms and controller snapshots together.")
+        save.clicked.connect(self.save_sweep)
+        row.addWidget(save)
+        for label, items in (
+            ("Measurement", (("Load measurement",self.load_sweep,"Open a saved scan without writing to the IOC."),
+                             ("Session info",self.show_session,"Inspect controller snapshots and excitation settings."),
+                             ("Export CSV",self.export_csv,"Export scalar frequency response results."))),
+            ("Compare", (("Add comparison",self.add_comparison,"Overlay a saved scan."),
+                         ("Use current as reference",self.use_reference,"Keep this curve visible during the next scan."),
+                         ("Load reference",self.load_reference,"Load a saved baseline."),
+                         ("Clear reference",self.clear_reference,"Remove the baseline overlay."),
+                         ("Clear comparisons",self.clear_comparisons,"Remove additional comparison curves."))),
+            ("Advanced", (("Inspect selected fit",self.inspect_fit,"Inspect measured and fitted waveforms."),
+                          ("Remove selected points",self.remove_selected,"Remove selected rows from the current results."),
+                          ("Clear results",self.clear,"Clear current results, retaining comparisons.")))):
+            button=QtWidgets.QPushButton(label+"…")
+            menu=QtWidgets.QMenu(button)
+            for name,callback,tip in items:
+                action=menu.addAction(name)
+                action.setToolTip(tip)
+                action.triggered.connect(callback)
+            menu.setToolTipsVisible(True)
+            button.setMenu(menu)
             row.addWidget(button)
+        self.controller_button=QtWidgets.QPushButton("Tune controller")
+        self.controller_button.setToolTip("Open live controller settings; no settings are applied automatically.")
+        self.controller_button.hide()
+        row.addWidget(self.controller_button)
         row.addStretch()
         layout.addLayout(row)
-        compare=QtWidgets.QHBoxLayout()
-        for label, callback in (("Save measurement",self.save_sweep),("Load measurement",self.load_sweep),("Session info",self.show_session),("Use as reference",self.use_reference),("Load reference",self.load_reference),("Clear reference",self.clear_reference)):
-            button=QtWidgets.QPushButton(label)
-            button.clicked.connect(callback)
-            compare.addWidget(button)
-        layout.addLayout(compare)
-        extra=QtWidgets.QHBoxLayout()
-        for label,callback in (("Add comparison",self.add_comparison),("Clear comparisons",self.clear_comparisons)):
-            button=QtWidgets.QPushButton(label)
-            button.clicked.connect(callback)
-            extra.addWidget(button)
         self.comparison_legend=QtWidgets.QLabel()
         self.comparison_legend.setWordWrap(True)
-        extra.addWidget(self.comparison_legend,1)
-        layout.addLayout(extra)
+        layout.addWidget(self.comparison_legend)
 
     def begin_session(self, metadata):
         self.session=dict(metadata)
