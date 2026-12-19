@@ -247,7 +247,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
         outer.addLayout(row)
         row.setContentsMargins(6, 4, 6, 4)
         row.setSpacing(5)
-        self.notch_enable = QtWidgets.QCheckBox('Enabled')
+        self.notch_enable = QtWidgets.QCheckBox('Enable on Apply')
         self.notch_frequency = QtWidgets.QDoubleSpinBox()
         self.notch_frequency.setRange(0.001, 100000.0)
         self.notch_frequency.setDecimals(3)
@@ -262,36 +262,38 @@ class CntrlWindow(QtWidgets.QMainWindow):
         apply = QtWidgets.QPushButton('Apply')
         read.clicked.connect(self._read_notch)
         apply.clicked.connect(self._apply_notch)
-        self.notch_status = QtWidgets.QLabel('Disabled until explicitly enabled')
-        row.addWidget(self.notch_enable)
-        row.addWidget(QtWidgets.QLabel('Frequency'))
+        self.notch_status = QtWidgets.QLabel('IOC: not read')
+        row.addWidget(QtWidgets.QLabel('Center frequency'))
         row.addWidget(self.notch_frequency)
         row.addWidget(QtWidgets.QLabel('Q'))
         row.addWidget(self.notch_q)
+        row.addWidget(self.notch_enable)
         row.addWidget(read)
         row.addWidget(apply)
         row.addWidget(self.notch_status, 1)
         preview = QtWidgets.QPushButton('Filter response')
-        preview.setCheckable(True)
         row.addWidget(preview)
+        self.notch_dialog = QtWidgets.QDialog(self)
+        self.notch_dialog.setWindowTitle('Proposed PID output notch response')
+        preview_layout = QtWidgets.QVBoxLayout(self.notch_dialog)
+        preview_layout.addWidget(QtWidgets.QLabel('Proposed filter, independent of Enable on Apply. IOC state is shown in the controller panel.'))
         self.notch_preview = QtWidgets.QLabel()
         self.notch_preview.setMinimumHeight(250)
-        self.notch_preview.hide()
-        outer.addWidget(self.notch_preview)
-        preview.toggled.connect(self._toggle_notch_preview)
+        preview_layout.addWidget(self.notch_preview)
+        preview.clicked.connect(lambda: self._toggle_notch_preview(True))
         self.notch_frequency.valueChanged.connect(self._update_notch_preview)
         self.notch_q.valueChanged.connect(self._update_notch_preview)
         self.notch_enable.toggled.connect(self._update_notch_preview)
         return group
 
     def _toggle_notch_preview(self, visible):
-        self.notch_preview.setVisible(visible)
+        self.notch_dialog.setVisible(visible)
         if visible:
             self._sample_rate()
             self._update_notch_preview()
 
     def _update_notch_preview(self, *_):
-        if self.notch_preview.isHidden():
+        if not self.notch_dialog.isVisible():
             return
         rate = self._display_rate_by_prefix.get(self._ioc_prefix_for_title())
         f0 = self.notch_frequency.value()
@@ -314,7 +316,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
             span = math.log(hi / lo)
             w0 = 2 * math.pi * f0 / rate
             alpha = math.sin(w0) / (2 * q)
-            enabled = self.notch_enable.isChecked()
+            enabled = True  # Preview the proposed filter even when bypassed.
             painter.setPen(foreground)
             painter.drawText(5, 13, 'Magnitude (dB)')
             painter.drawText(5, 130, 'Phase (deg)')
@@ -390,7 +392,14 @@ class CntrlWindow(QtWidgets.QMainWindow):
         except (TypeError, ValueError):
             self.notch_status.setText('Invalid notch readback')
             return
-        self.notch_status.setText('Requested enabled' if enabled else 'Requested disabled')
+        self.notch_status.setText('IOC requested: enabled' if enabled else 'IOC requested: bypassed')
+
+    def stage_notch(self, frequency, q):
+        self.notch_frequency.setValue(float(frequency))
+        self.notch_q.setValue(float(q))
+        self.notch_enable.setChecked(False)
+        self.notch_status.setText('Staged only — Read for IOC state')
+        self._toggle_notch_preview(True)
 
     def _apply_notch(self):
         axis = self.axis_all_edit.text().strip() or self.default_axis_id
