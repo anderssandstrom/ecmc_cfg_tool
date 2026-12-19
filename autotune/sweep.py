@@ -42,6 +42,19 @@ def run_sweep(client,prefix,axis,base,plan,gap,stop,update,result,progress=lambd
     """Keep one sampler session; only accept contiguous per-point captures."""
     if not plan or stop.is_set(): return
     pv=lambda key:base+"-Excite-"+key
+    # Resolve access before starting the RT stream; never retry motion writes.
+    pending = {pv(key) for key in (*plan[0], "Validate", "AbortReason.PROC", "Execute", "Stop")}
+    until = time.monotonic() + 5.
+    progress("Waiting for excitation PV write access")
+    while pending:
+        if stop.is_set():
+            return
+        pending = {name for name in pending if client.optional_write_access(name) is not True}
+        if not pending:
+            break
+        if time.monotonic() >= until:
+            raise RuntimeError("Not writable after connection wait: " + ", ".join(sorted(pending)))
+        stop.wait(.1)
     sources=tuple(f"ax{axis}.{s}" for s in
                   ("traj.setpos","enc.actpos","traj.setvel","enc.actvel","cntrl.error","exc.state"))
     sampler=FastSampler(client,prefix)
