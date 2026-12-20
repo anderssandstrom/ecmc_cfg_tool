@@ -1,5 +1,6 @@
 """Single sine commissioning using the existing synchronized streaming sampler."""
 import math
+import sys
 import time
 from threading import Event
 from ecmc_fast_sampler import FastSampler
@@ -143,7 +144,14 @@ def run_waveform(client, prefix, axis, base, settings, stop, update, progress=la
         return result
     finally:
         if started and completed_at is None and not stopped:
-            client.put(pv("Stop"),axis,wait=True)
+            original = sys.exc_info()[1]
+            try:
+                client.put(pv("Stop"),axis,wait=True)
+            except Exception as stop_error:
+                message = f"Excitation Stop could not be confirmed: {stop_error}. Check IOC and axis state immediately."
+                if original is not None:
+                    raise RuntimeError(f"{original}; {message}") from original
+                raise RuntimeError(message) from stop_error
 
 
 def run_sine(client, prefix, axis, base, settings, *args, **kwargs):
