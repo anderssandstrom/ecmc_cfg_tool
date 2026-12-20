@@ -10,6 +10,25 @@ MAX_SAMPLES=65536
 TERMINAL={3,4,5}
 ACK_TIMEOUT=3
 
+# The IOC exports these read-only central excitation diagnostics. Keep generic
+# MCU parameters out of the sampler namespace.
+CENTRAL_EXCITATION_SOURCES = frozenset(
+    "mcu.exc." + field for field in
+    ("state", "progress", "pos", "vel", "acc", "abortreason"))
+
+
+def validate_sources(sources):
+    sources = tuple(sources)
+    if not 1 <= len(sources) <= MAX_CHANNELS or len(set(sources)) != len(sources):
+        raise ValueError("Select 1–32 distinct sources")
+    for slot, source in enumerate(sources, 1):
+        if not isinstance(source, str) or len(source) > 95 or not (
+                source in CENTRAL_EXCITATION_SOURCES or re.fullmatch(
+                    r"(?:ax[0-9]+|plcs|ec[0-9]+\.s[0-9]+)\.[a-zA-Z0-9_.]+", source)):
+            raise ValueError(f"Source {slot} ({source}) has an invalid sampler name")
+    return sources
+
+
 class CaptureCancelled(Exception):
     pass
 
@@ -46,14 +65,7 @@ class FastSampler:
         return None
 
     def capture(self,sources,samples,divisor=1,cancel=None,timeout=610):
-        sources=tuple(sources)
-        if not 1<=len(sources)<=MAX_CHANNELS or len(set(sources))!=len(sources):
-            raise ValueError("Select 1–32 distinct sources")
-        for slot, source in enumerate(sources, 1):
-            if len(source) > 95 or not re.fullmatch(
-                r"(?:ax[0-9]+|plcs|ec[0-9]+\.s[0-9]+)\.[a-zA-Z0-9_.]+", source
-            ):
-                raise ValueError(f"Source {slot} ({source}) has an invalid sampler name")
+        sources=validate_sources(sources)
         if not isinstance(samples,int) or not 1<=samples<=MAX_SAMPLES or not isinstance(divisor,int) or not 1<=divisor<=65536:
             raise ValueError("Invalid sample count or divisor")
         def check_cancelled():
@@ -166,13 +178,7 @@ class FastSampler:
         The callback only queues data; processing, IOC commands and snapshots
         happen on the caller's worker thread. One client owns the IOC sampler.
         """
-        sources=tuple(sources)
-        if not 1<=len(sources)<=MAX_CHANNELS or len(set(sources))!=len(sources):
-            raise ValueError("Select 1–32 distinct sources")
-        for slot,source in enumerate(sources,1):
-            if len(source)>95 or not re.fullmatch(
-                    r"(?:ax[0-9]+|plcs|ec[0-9]+\.s[0-9]+)\.[a-zA-Z0-9_.]+",source):
-                raise ValueError(f"Source {slot} ({source}) has an invalid sampler name")
+        sources=validate_sources(sources)
         if not isinstance(divisor,int) or not 1<=divisor<=65536:
             raise ValueError("Invalid cycle divisor")
         if not isinstance(publish_rate,int) or not 1<=publish_rate<=100:
