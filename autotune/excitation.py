@@ -70,6 +70,10 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
         raise ValueError("Waveform length outside supported range")
     t=np.arange(round(count))/fs
     if kind=="step":
+        u=np.zeros(len(t))
+        edge=len(t)//4
+        u[edge:len(t)-edge]=amplitude
+    elif kind=="smooth":
         u=np.full(len(t),amplitude)
     else:
         if not 0<frequency<=fs/10:
@@ -94,7 +98,7 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
             u=bits[indices]
         else:
             raise ValueError("Unknown waveform")
-    if kind in ("step", "chirp"):
+    if kind in ("smooth", "chirp"):
         ramp = broadband_ramp(duration, 0 if ramp_seconds is None else ramp_seconds)
         if not np.isfinite(ramp) or ramp <= 0:
             raise ValueError("Positive ramp required")

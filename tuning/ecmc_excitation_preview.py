@@ -8,7 +8,7 @@ import time
 from ecmc_epics import EpicsClient
 from ecmc_pv_subscriptions import shared_subscriptions
 from autotune.live import run_waveform
-from autotune.central import pv_prefix, select_axis
+from autotune.central import pv_prefix, select_axis, assert_reference_step
 from autotune.sweep import sweep_plan, run_sweep
 from ecmc_command_client import CommandClient
 from datetime import datetime, timezone
@@ -45,7 +45,8 @@ REASONS = {0:"Valid",1:"Stopped by operator",2:"Position limit",3:"Invalid feedb
     14:"Axis busy, blocked or not ready",15:"Encoder feedback not ready",16:"Unsupported drive mode",
     17:"Not at target",18:"Following error too large",19:"Active interlock",
     20:"Unsupported trajectory",21:"Insufficient stopping clearance",22:"Axis not homed",
-    23:"Both software limits must be enabled",24:"Waveform rejected (check ramps, limits and cycle count)"}
+    23:"Both software limits must be enabled",24:"Waveform rejected (check ramps, limits and cycle count)",
+    25:"Step measured velocity or controller output exceeds MaxVel",26:"Step measured acceleration exceeds MaxAcc"}
 
 class ValidationWorker(QtCore.QThread):
     result = Signal(str)
@@ -63,6 +64,8 @@ class ValidationWorker(QtCore.QThread):
                 if client.optional_write_access(pv(key)) is not True:
                     raise RuntimeError("Not writable: "+pv(key))
                 client.put(pv(key),value,wait=True)
+            if self.settings.get("Mode")==3:
+                assert_reference_step(client,self.prefix)
             client.put(pv("Validate"),self.axis,wait=True)
             client.put(pv("AbortReason")+".PROC",1,wait=True)
             reason=int(client.get(pv("AbortReason"),as_string=False,use_monitor=False))
@@ -156,12 +159,12 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.validator = None
         self.readbacks = {}
         self.leases = []
-        self.notice=QtWidgets.QLabel('Experimental commissioning: sine, stepped sine, smooth step and linear chirp. One axis per IOC.')
+        self.notice=QtWidgets.QLabel('Experimental commissioning: sine, stepped sine, reference step, smooth move and linear chirp. One axis per IOC.')
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet('font-weight: bold;')
         layout.addWidget(self.notice)
         self.mode=QtWidgets.QComboBox()
-        for label,key in (("Step response","step"),("Single sine","sine"),
+        for label,key in (("Step response","step"),("Smooth move response","smooth"),("Single sine","sine"),
                           ("Stepped sine","stepped"),("Chirp","chirp")):
             self.mode.addItem(label,key)
         row=QtWidgets.QHBoxLayout()
@@ -241,7 +244,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         actions.addWidget(self.suggest_amp)
         layout.addLayout(actions)
         self.live_plot=Trend([("set","Set position","#287bc0"),("act","Actual position","#d06d22")])
-        live_note=QtWidgets.QLabel('Live plot shows absolute position with automatic scaling. Excitation amplitude is half the setpoint peak-to-peak excursion, not the absolute position.')
+        live_note=self.live_note=QtWidgets.QLabel('Live plot shows absolute position with automatic scaling. Excitation amplitude is half the setpoint peak-to-peak excursion, not the absolute position.')
         live_note.setWordWrap(True)
         layout.addWidget(live_note)
         layout.addWidget(self.live_plot,1)
@@ -317,14 +320,17 @@ class ExcitationPreview(QtWidgets.QWidget):
         return None
 
     def parameter_document(self):
-        return dict(version=1, mode=self.mode.currentData(),
+        return dict(version=2, mode=self.mode.currentData(),
                     fields={k:float(v.text()) for k,v in self.fields.items()},
                     limits={k:float(v.text()) for k,v in self.limits.items()})
 
     def apply_parameter_document(self, data):
         if self.worker is not None or self.validator is not None:
             raise ValueError("Cannot load parameters during excitation or validation")
-        if data.get("version")!=1 or self.mode.findData(data.get("mode"))<0:
+        data=dict(data)
+        if data.get("version")==1 and data.get("mode")=="step":
+            data["mode"]="smooth"  # Old presets must not become abrupt commands.
+        if data.get("version") not in (1,2) or self.mode.findData(data.get("mode"))<0:
             raise ValueError("Unsupported excitation parameter file")
         values=[]
         for name, widgets in (("fields",self.fields),("limits",self.limits)):
@@ -378,21 +384,25 @@ class ExcitationPreview(QtWidgets.QWidget):
             settings[name]=float(self.fields[key].text())
         if not all(math.isfinite(v) for v in settings.values()):
             raise ValueError("Finite settings required")
-        settings["Mode"]={"sine":0,"stepped":0,"step":1,"chirp":2}[self.mode.currentData()]
+        settings["Mode"]={"sine":0,"stepped":0,"smooth":1,"chirp":2,"step":3}[self.mode.currentData()]
         settings["EndFreq"]=float(self.fields["end"].text()) if settings["Mode"]==2 else settings["Freq"]
-        if settings["Mode"]:
+        if settings["Mode"] in (1,2):
             from autotune.excitation import broadband_ramp
             settings["RampTime"]=broadband_ramp(settings["Duration"],settings["RampTime"])
         return settings
 
     def settings_changed(self):
-        if self.mode.currentData() not in ("sine","stepped","step","chirp"): return
+        if self.mode.currentData() not in ("sine","stepped","step","smooth","chirp"): return
         self.preview()
         if self.mode.currentData()=="stepped":
             self.validation.setText("Each sweep point is individually validated on IOC before motion.")
             return
         try:
             v=self.settings()
+            if v["Mode"]==3:
+                if v["Amp"]>v["MaxLag"]: raise ValueError("Step amplitude exceeds following-error allowance")
+                self.validation.setText("One-cycle reference step; no ramp or velocity feed-forward. MaxVel limits measured velocity and controller output; MaxAcc limits measured acceleration, not the reference edge. Baseline 25%, hold 50%, return observation 25%.")
+                return
             if v["Mode"]:
                 from autotune.excitation import broadband_bounds
                 vel,acc=broadband_bounds(v["Mode"],v["Amp"],v["Duration"],v["Freq"],v["EndFreq"],v["RampTime"])
@@ -484,11 +494,11 @@ class ExcitationPreview(QtWidgets.QWidget):
             "  |  IOC axis: "+str(d.get("Excite-Axis", "unknown"))+
             "  |  Excitation: "+phase+
             "  |  Abort reason: "+REASONS.get(d.get("Excite-AbortReason"),str(d.get("Excite-AbortReason","unknown"))))
-        self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData() in ("sine","step","chirp") and state in (0,4,6)))
+        self.validate_button.setEnabled(bool(self.base and self.prefix and self.worker is None and self.validator is None and self.writes_allowed() and self.mode.currentData() in ("sine","step","smooth","chirp") and state in (0,4,6)))
         self.suggest.setEnabled(bool(self.base and self.worker is None and self.validator is None))
         self.suggest_amp.setEnabled(bool(self.base and self.worker is None and self.validator is None and self.mode.currentData()=="sine"))
         self.enable.setEnabled(self.can_enable())
-        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData() in ("sine","stepped","step","chirp") and
+        self.start.setEnabled(bool(self.base and self.prefix and self.mode.currentData() in ("sine","stepped","step","smooth","chirp") and
                                    self.worker is None and self.validator is None and self.writes_allowed() and
                                    state in (0,4,6)))
 
@@ -620,13 +630,13 @@ class ExcitationPreview(QtWidgets.QWidget):
 
     def _mode_changed(self,*_):
         mode=self.mode.currentData()
-        self.start.setText("Start stepped sine" if mode=="stepped" else "Start "+{"sine":"single sine","step":"step response","chirp":"chirp"}.get(mode,mode))
+        self.start.setText("Start stepped sine" if mode=="stepped" else "Start "+{"sine":"single sine","step":"step response","smooth":"smooth move response","chirp":"chirp"}.get(mode,mode))
         self.update_axis_status()
         self.labels["frequency"].setText("Frequency [Hz]" if mode=="sine" else "Start frequency [Hz]")
         self.labels["fs"].setText("Preview sample rate [Hz]" if mode=="sine" else "Sample rate [Hz]")
         shown={"fs","amplitude"}
         if mode!="stepped": shown.add("duration")
-        if mode!="step": shown.add("frequency")
+        if mode not in ("step","smooth"): shown.add("frequency")
         if mode in ("stepped","chirp"): shown.add("end")
         if mode=="stepped": shown.update(("count","settle","measure","gap"))
         if mode=='stepped' and not self.advanced.isChecked():
@@ -640,6 +650,9 @@ class ExcitationPreview(QtWidgets.QWidget):
         if mode=='stepped':
             self.advanced.setToolTip('Timing: '+', '.join(self.labels[k].text()+' = '+self.fields[k].text() for k in ('fs','settle','measure','gap'))+'; motion limits always visible.')
 
+        self.live_note.setText("Live plot shows absolute position. Amplitude is the position change from baseline to plateau." if mode in ("step","smooth") else "Live plot shows absolute position. Amplitude is half the setpoint peak-to-peak excursion.")
+        self.limits["RampTime"].setEnabled(mode!="step")
+        self.limits["RampTime"].setToolTip("Not used for a one-cycle reference step" if mode=="step" else "0 selects an automatic smooth ramp")
         self.amplitude_note.setVisible(mode=="stepped")
         self.settings_changed()
 
@@ -671,9 +684,9 @@ class ExcitationPreview(QtWidgets.QWidget):
                 u=np.concatenate(chunks)
                 t=np.arange(len(u))/fs
             else:
-                frequency=val("frequency") if mode!="step" else 1.
+                frequency=val("frequency") if mode not in ("step","smooth") else 1.
                 end=val("end") if mode=="chirp" else frequency
-                t,u=waveform(mode,val("fs"),val("amplitude"),val("duration"),frequency,end, ramp_seconds=float(self.limits["RampTime"].text()) if mode in ("step","chirp") else None)
+                t,u=waveform(mode,val("fs"),val("amplitude"),val("duration"),frequency,end, ramp_seconds=float(self.limits["RampTime"].text()) if mode in ("smooth","chirp") else None)
                 if mode=="sine":
                     ramp=float(self.limits["RampTime"].text()) or 1/frequency
                     if not math.isfinite(ramp) or ramp<=0:
@@ -704,7 +717,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):
-        if self.worker is not None or self.validator is not None or self.mode.currentData() not in ("sine","stepped","step","chirp"):
+        if self.worker is not None or self.validator is not None or self.mode.currentData() not in ("sine","stepped","step","smooth","chirp"):
             return
         if not self.writes_allowed():
             self.info.setText("Motion writes not permitted for this axis.")

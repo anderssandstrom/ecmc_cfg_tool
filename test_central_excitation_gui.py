@@ -17,10 +17,10 @@ class CentralGuiTests(unittest.TestCase):
         cls.app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     def test_modes_and_settings(self):
         panel=ExcitationPreview(prefix='IOC',axis=2,base='IOC:M2')
-        self.assertEqual({panel.mode.itemData(i) for i in range(panel.mode.count())},{'sine','stepped','step','chirp'})
+        self.assertEqual({panel.mode.itemData(i) for i in range(panel.mode.count())},{'sine','stepped','step','smooth','chirp'})
         for key,value in dict(MinPos=-1,MaxPos=1,MaxVel=1,MaxAcc=20,MaxLag=.1,RampTime=.5).items():
             panel.limits[key].setText(str(value))
-        for mode,code in [('step',1),('chirp',2),('sine',0)]:
+        for mode,code in [('step',3),('smooth',1),('chirp',2),('sine',0)]:
             panel.mode.setCurrentIndex(panel.mode.findData(mode))
             self.assertEqual(panel.settings()['Mode'],code)
         panel.close()
@@ -30,19 +30,37 @@ class CentralGuiTests(unittest.TestCase):
             panel.limits[key].setText(str(value))
         for key,value in dict(fs=1000,amplitude=.05,duration=10,frequency=2,end=20).items():
             panel.fields[key].setText(str(value))
-        for mode in ('step','chirp'):
+        for mode in ('smooth','chirp'):
             panel.mode.setCurrentIndex(panel.mode.findData(mode))
             self.assertIn('Offline preview',panel.info.text())
             self.assertNotIn('sweep point',panel.validation.text())
             self.assertEqual(panel.settings()['RampTime'],2.5)
             values=[row[1] for row in panel.plot.samples['command']]
             self.assertGreater(max(values),.049)
-            if mode=='step': self.assertGreaterEqual(min(values),0)
+            if mode=='smooth': self.assertGreaterEqual(min(values),0)
             else: self.assertLess(min(values),-.049)
         panel.limits['RampTime'].setText('6')
         panel.preview()
         self.assertIn('Preview failed',panel.info.text())
         self.assertFalse(panel.plot.samples['command'])
+        panel.close()
+
+    def test_step_preview_and_legacy_presets(self):
+        panel=ExcitationPreview()
+        panel.mode.setCurrentIndex(panel.mode.findData('step'))
+        panel.preview()
+        values=[row[1] for row in panel.plot.samples['command']]
+        self.assertEqual(set(values),{0.,float(panel.fields['amplitude'].text())})
+        self.assertFalse(panel.limits['RampTime'].isEnabled())
+        for field in panel.limits.values(): field.setText('0.1')
+        doc=panel.parameter_document()
+        self.assertEqual(doc['version'],2)
+        # Populate missing limits before exercising document loading.
+        for key in doc['limits']: doc['limits'][key]=0.1
+        doc['version']=1
+        panel.apply_parameter_document(doc)
+        self.assertEqual(panel.mode.currentData(),'smooth')
+        self.assertEqual(panel.settings()['Mode'],1)
         panel.close()
 
     def test_broadband_session_round_trip(self):

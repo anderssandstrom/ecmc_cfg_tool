@@ -4,7 +4,7 @@ import time
 from threading import Event
 from ecmc_fast_sampler import FastSampler
 from .stream_capture import measurement_response
-from .central import pv_prefix, select_axis, assert_axis
+from .central import pv_prefix, select_axis, assert_axis, assert_reference_step
 from .broadband import broadband_response
 from .excitation import broadband_ramp, broadband_bounds
 
@@ -15,19 +15,23 @@ def run_waveform(client, prefix, axis, base, settings, stop, update, progress=la
     if not all(math.isfinite(x) for x in v.values()) or v["MinPos"] >= v["MaxPos"] or any(v[k]<=0 for k in required[2:-1]) or v["RampTime"]<0:
         raise ValueError("Invalid excitation limits or waveform")
     mode = int(settings.get("Mode", 0))
-    if mode not in (0, 1, 2): raise ValueError("Invalid waveform mode")
+    if mode not in (0, 1, 2, 3): raise ValueError("Invalid waveform mode")
     v.update(Mode=mode, EndFreq=float(settings.get("EndFreq", v["Freq"])))
-    if mode:
+    if mode in (1, 2):
         v["RampTime"] = broadband_ramp(v["Duration"], v["RampTime"])
     if mode == 2 and (not math.isfinite(v["EndFreq"]) or v["EndFreq"] < v["Freq"]):
         raise ValueError("Invalid chirp frequency range")
-    if mode:
+    if mode in (1, 2):
         velocity, acceleration = broadband_bounds(mode, v["Amp"], v["Duration"],
             v["Freq"], v["EndFreq"], v["RampTime"])
         for name, value, limit in (("velocity", velocity, "MaxVel"),
                                    ("acceleration", acceleration, "MaxAcc")):
             if value > v[limit]:
                 raise ValueError(f"Required waveform {name} bound {value:.4g} exceeds {limit} {v[limit]:g}; reduce amplitude or chirp end frequency")
+    if mode == 3:
+        v["RampTime"] = 0
+        if v["Amp"] > v["MaxLag"]:
+            raise ValueError("Step amplitude exceeds the following-error allowance")
     required = (*required, "Mode", "EndFreq")
     omega=2*math.pi*v["Freq"]
     peak_velocity=v["Amp"]*omega
@@ -95,6 +99,8 @@ def run_waveform(client, prefix, axis, base, settings, stop, update, progress=la
             if stop.is_set():
                 cancel.set()
                 return
+            if mode == 3:
+                assert_reference_step(client, prefix)
             sample_boundary=snapshot[sources[-1]][-1][0]
             started=True
             deadline=time.monotonic()+window

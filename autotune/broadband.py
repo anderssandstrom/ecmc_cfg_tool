@@ -27,7 +27,7 @@ def broadband_response(snapshot, metadata, axis, settings):
     u, y = data[1][start:end, 1], data[2][start:end, 1]
     phase = states[start:end]
     stride = max(1, int(np.ceil(len(tt)/4000)))
-    result = dict(mode="step" if int(settings["Mode"]) == 1 else "chirp",
+    result = dict(mode="step" if int(settings["Mode"]) in (1,3) else "chirp",
                   sample_rate=rate, samples=len(tt), settings=dict(settings),
                   raw_capture={k: np.asarray(v, dtype=float).tolist() for k, v in snapshot.items()},
                   trace=dict(t=tt[::stride].tolist(), actual=y[::stride].tolist(),
@@ -35,10 +35,12 @@ def broadband_response(snapshot, metadata, axis, settings):
                   error_rms=float(np.sqrt(np.mean((y-u)**2))))
     if result["mode"] == "step":
         hold = np.flatnonzero(phase == 2)
-        baseline = y[0]
+        is_step = int(settings["Mode"]) == 3
+        edge = int(hold[0]) if is_step else 0
+        baseline = float(np.mean(y[:edge])) if edge else y[0]
         amplitude = float(settings["Amp"])
         z = (y-baseline)/amplitude
-        rising = np.arange(hold[-1]+1)
+        rising = np.arange(edge,hold[-1]+1)
         def crossing(level):
             ix = rising[z[rising] >= level]
             if not len(ix): return None
@@ -48,18 +50,21 @@ def broadband_response(snapshot, metadata, axis, settings):
         t10, t90 = crossing(.1), crossing(.9)
         outside = hold[np.abs(z[hold]-1) > .02]
         settled = int(outside[-1]+1) if len(outside) else int(hold[0])
-        settling = (float(tt[settled]) if settled <= hold[-1] and
+        settling = (float(tt[settled]-tt[edge]) if settled <= hold[-1] and
                     (hold[-1]-settled)/rate >= max(.1, 10/rate) else None)
         metrics = dict(rise_time_s=None if t10 is None or t90 is None else t90-t10,
                        overshoot_percent=float(max(0, np.max(z[rising])-1)*100),
                        settling_time_s=settling, settling_band_percent=2,
                        hold_duration_s=len(hold)/rate)
-        result.update(metrics=metrics, quality="Measured smooth-step response",
-                      summary="Smooth step complete: "+", ".join(
+        title="Reference step" if is_step else "Smooth move"
+        result.update(metrics=metrics, quality="Measured "+title.lower()+" response",
+                      summary=title+" complete: "+", ".join(
                           f"{label} {metrics[key]:.4g} {unit}" if metrics[key] is not None else f"{label} unresolved"
                           for key, label, unit in (("rise_time_s", "rise", "s"),
                               ("overshoot_percent", "overshoot", "%"), ("settling_time_s", "settling", "s"))))
-        result["metric_note"] = "Timings include the commanded smooth ramp; settling is assessed only before return to origin."
+        result["metric_note"] = ("Rise time is 10–90%; settling is measured from the reference edge and assessed only before return. Velocity feed-forward is suppressed." if is_step else
+            "Timings include the commanded smooth ramp; settling is assessed only before return to origin.")
+        if is_step: result["metrics"]["step_time_s"]=float(tt[edge])
         return result
     # Welch H1 estimate. Coherence is a consistency diagnostic for this
     # nonstationary sweep, not a substitute for repeated independent runs.
