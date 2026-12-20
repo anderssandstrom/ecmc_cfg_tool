@@ -10,6 +10,25 @@ MAX_SAMPLES=65536
 TERMINAL={3,4,5}
 ACK_TIMEOUT=3
 
+# The IOC exports these read-only central excitation diagnostics. Keep generic
+# MCU parameters out of the sampler namespace.
+CENTRAL_EXCITATION_SOURCES = frozenset(
+    "mcu.exc." + field for field in
+    ("state", "progress", "pos", "vel", "acc", "abortreason"))
+
+
+def validate_sources(sources):
+    sources = tuple(sources)
+    if not 1 <= len(sources) <= MAX_CHANNELS or len(set(sources)) != len(sources):
+        raise ValueError("Select 1–32 distinct sources")
+    for slot, source in enumerate(sources, 1):
+        if not isinstance(source, str) or len(source) > 95 or not (
+                source in CENTRAL_EXCITATION_SOURCES or re.fullmatch(
+                    r"(?:ax[0-9]+|plcs|ec[0-9]+\.s[0-9]+)\.[a-zA-Z0-9_.]+", source)):
+            raise ValueError(f"Source {slot} ({source}) has an invalid sampler name")
+    return sources
+
+
 class CaptureCancelled(Exception):
     pass
 
@@ -35,6 +54,39 @@ class FastSampler:
     def write(self,name,value):
         self.client.put(self.pv(name),value,wait=True)
 
+    def fresh(self, name):
+        self.write(name+".PROC",1)
+        return self.read(name)
+
+    def recover(self, expected_session):
+        """Explicit operator recovery, never an automatic takeover on start."""
+        from autotune.central import pv_prefix, ACTIVE
+        def check():
+            pv=pv_prefix(self.prefix[:-len(":MCU-Sampler-")])+"State"
+            self.client.put(pv+".PROC",1,wait=True)
+            state=int(self.client.get(pv,as_string=False,use_monitor=False))
+            if state in ACTIVE or state not in (0,4,6):
+                raise RuntimeError("Cannot recover sampler while excitation is active or unavailable")
+            if int(self.fresh("Session"))!=expected_session:
+                raise RuntimeError("Sampler session changed; recovery cancelled")
+        check()
+        state=int(self.fresh("State"))
+        if state in (1,2):
+            check()
+            self.write("Cmd",0)
+            deadline=time.monotonic()+ACK_TIMEOUT
+            while int(self.fresh("State")) in (1,2):
+                check()
+                if time.monotonic()>=deadline:
+                    raise TimeoutError("Sampler did not acknowledge stop; not reset")
+                time.sleep(.05)
+        check()
+        if int(self.fresh("State")) in TERMINAL:
+            self.write("Cmd",2)
+        check()
+        if int(self.fresh("State"))!=0:
+            raise RuntimeError("Sampler did not return to idle")
+
     def _invalid_source(self, sources):
         try:
             self.write("InvalidChannel.PROC", 1)
@@ -46,14 +98,7 @@ class FastSampler:
         return None
 
     def capture(self,sources,samples,divisor=1,cancel=None,timeout=610):
-        sources=tuple(sources)
-        if not 1<=len(sources)<=MAX_CHANNELS or len(set(sources))!=len(sources):
-            raise ValueError("Select 1–32 distinct sources")
-        for slot, source in enumerate(sources, 1):
-            if len(source) > 95 or not re.fullmatch(
-                r"(?:ax[0-9]+|plcs|ec[0-9]+\.s[0-9]+)\.[a-zA-Z0-9_.]+", source
-            ):
-                raise ValueError(f"Source {slot} ({source}) has an invalid sampler name")
+        sources=validate_sources(sources)
         if not isinstance(samples,int) or not 1<=samples<=MAX_SAMPLES or not isinstance(divisor,int) or not 1<=divisor<=65536:
             raise ValueError("Invalid sample count or divisor")
         def check_cancelled():
@@ -166,13 +211,7 @@ class FastSampler:
         The callback only queues data; processing, IOC commands and snapshots
         happen on the caller's worker thread. One client owns the IOC sampler.
         """
-        sources=tuple(sources)
-        if not 1<=len(sources)<=MAX_CHANNELS or len(set(sources))!=len(sources):
-            raise ValueError("Select 1–32 distinct sources")
-        for slot,source in enumerate(sources,1):
-            if len(source)>95 or not re.fullmatch(
-                    r"(?:ax[0-9]+|plcs|ec[0-9]+\.s[0-9]+)\.[a-zA-Z0-9_.]+",source):
-                raise ValueError(f"Source {slot} ({source}) has an invalid sampler name")
+        sources=validate_sources(sources)
         if not isinstance(divisor,int) or not 1<=divisor<=65536:
             raise ValueError("Invalid cycle divisor")
         if not isinstance(publish_rate,int) or not 1<=publish_rate<=100:
@@ -191,7 +230,7 @@ class FastSampler:
             return self.read(name)
         check_cancelled()
         if int(fresh("State")) in (1,2):
-            raise RuntimeError("Sampler already running")
+            raise RuntimeError("Sampler already running — stop its owning capture or use Recover sampler after a GUI crash")
         previous=int(fresh("Session"))
         leases=[]
         incoming=Queue(maxsize=512)

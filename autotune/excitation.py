@@ -3,6 +3,30 @@ import numpy as np
 
 MAX_SAMPLES = 2_000_000
 
+def broadband_ramp(duration, ramp_seconds):
+    """Resolve UI auto ramp before preview, validation or IOC execution."""
+    duration, ramp = float(duration), float(ramp_seconds)
+    if not np.isfinite(duration) or duration <= 0 or not np.isfinite(ramp) or ramp < 0:
+        raise ValueError("Invalid duration or ramp")
+    ramp = duration / 4 if ramp == 0 else ramp
+    if 2 * ramp >= duration:
+        raise ValueError("Ramp leaves no hold interval")
+    return ramp
+
+def broadband_bounds(mode, amplitude, duration, frequency, end_frequency, ramp_seconds):
+    """Conservative IOC derivative bounds before cycle rounding of the ramp."""
+    ramp = broadband_ramp(duration, ramp_seconds)
+    values = (amplitude, frequency, end_frequency)
+    if not all(np.isfinite(v) for v in values) or amplitude <= 0 or mode not in (1, 2):
+        raise ValueError("Invalid waveform parameters")
+    if mode == 2 and (frequency <= 0 or end_frequency < frequency):
+        raise ValueError("Invalid chirp frequency range")
+    omega = 0 if mode == 1 else 2*np.pi*end_frequency
+    slope = 0 if mode == 1 else 2*np.pi*(end_frequency-frequency)/duration
+    velocity = amplitude*(omega+1.875/ramp)
+    acceleration = amplitude*(omega**2+slope+3.75*omega/ramp+6/ramp**2)
+    return float(velocity), float(acceleration)
+
 def stepped_sine(fs, frequencies, amplitude, settle_cycles=5, measure_cycles=10, gap_s=1., taper_cycles=1.):
     fs,amplitude,gap_s,taper_cycles=map(float,(fs,amplitude,gap_s,taper_cycles))
     f=np.asarray(frequencies,dtype=float)
@@ -35,7 +59,7 @@ def stepped_sine(fs, frequencies, amplitude, settle_cycles=5, measure_cycles=10,
         cursor+=n+gap
     return np.arange(total)/fs,u,segments
 
-def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., seed=1):
+def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., seed=1, ramp_seconds=None):
     """Offline preview, relative engineering units. No hardware side effects."""
     fs, amplitude, duration, frequency, end_frequency = map(float,
         (fs,amplitude,duration,frequency,end_frequency))
@@ -46,7 +70,11 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
         raise ValueError("Waveform length outside supported range")
     t=np.arange(round(count))/fs
     if kind=="step":
-        u=np.where((t>=duration*.25)&(t<duration*.75),amplitude,0.)
+        u=np.zeros(len(t))
+        edge=len(t)//4
+        u[edge:len(t)-edge]=amplitude
+    elif kind=="smooth":
+        u=np.full(len(t),amplitude)
     else:
         if not 0<frequency<=fs/10:
             raise ValueError("Require at least ten samples per cycle or bit")
@@ -70,4 +98,13 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
             u=bits[indices]
         else:
             raise ValueError("Unknown waveform")
+    if kind in ("smooth", "chirp"):
+        ramp = broadband_ramp(duration, 0 if ramp_seconds is None else ramp_seconds)
+        if not np.isfinite(ramp) or ramp <= 0:
+            raise ValueError("Positive ramp required")
+        ramp = np.ceil(ramp*fs)/fs
+        if ramp*fs < 2 or 2*ramp >= duration:
+            raise ValueError("Ramp leaves no hold interval")
+        x=np.clip(np.minimum(t,duration-t)/ramp,0,1)
+        u *= x**3*(10+x*(-15+6*x))
     return t,u

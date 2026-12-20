@@ -5,6 +5,8 @@ DEFAULTS = {
     'AxisCntrlKp': '10', 'AxisCntrlKi': '0.05', 'AxisCntrlKd': '50',
     'AxisCntrlInnerKp': '5', 'AxisCntrlInnerKi': '0.01', 'AxisCntrlInnerKd': '0',
     'AxisCntrlInnerTol': '0.01', 'AxisCntrlKff': '1',
+    'AxisCntrlNotchFrequency': '50', 'AxisCntrlNotchQ': '5',
+    'AxisCntrlNotchEnable': '0',
     'AxisCntrlIPartLL': '-100', 'AxisCntrlIPartHL': '100',
     'AxisCntrlOutLL': '-100', 'AxisCntrlOutHL': '100',
     'AxisCntrlDeadband': '0.001', 'AxisCntrlDeadbandTime': '50',

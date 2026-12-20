@@ -51,6 +51,13 @@ SCHEMA = {
     18: (ITEM, OP, VALUE, ("arg:true_step", "True step", "target", ""),
          ("arg:false_step", "False step (optional)", "optional_target", "")),
     19: (("arg:target", "Target step", "target", ""),),
+    20: (("arg:profile", "PVT profile", "profile", ""), TO, WAIT),
+    21: (("Position", "Start (ms)", "nonnegative", ""),
+         ("Velocity", "Period (ms)", "positive", ""),
+         ("Acceleration", "Pulse count", "positive_int", ""), ("Deceleration", "Pulse duration (ms)", "positive", "")),
+    22: (TO,),
+    23: (TO,),
+    24: (TO,),
 }
 ALIASES = {"true_step": ("true",), "false_step": ("false",)}
 COMMON = (("Name", "Name (optional)", "text", ""), ("Enable", "Step enabled", "bool", ""))
@@ -89,6 +96,13 @@ def edit_field(step, field, value):
         value = int(value)
         if not 0 <= value <= 2147483647:
             raise ValueError("Trigger ID must be a nonnegative integer")
+    elif kind == "profile":
+        if str(value).strip() == "":
+            value = ""
+        else:
+            value = int(value)
+            if not 0 <= value <= 31:
+                raise ValueError("Profile ID must be 0–31")
     elif kind in ("integer", "axis", "sequence", "target", "optional_target", "positive_int"):
         if kind == "optional_target" and str(value).strip() == "":
             value = ""
@@ -137,6 +151,9 @@ def step_summary(step, axes=None):
         return f"Move {axis} at {step['Velocity']:g}"
     if action in (7, 8, 16, 18):
         return f"{ACTIONS[action]} {arg_value(step, 'item')}"
+    if action == 20:
+        profile = arg_value(step, "profile")
+        return "Move PVT " + (f"profile {profile}" if profile else "(asyn)")
     if action == 19:
         return f"Goto step {arg_value(step, 'target')}"
     return ACTIONS[action]

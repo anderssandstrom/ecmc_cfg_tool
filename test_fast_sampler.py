@@ -1,6 +1,7 @@
 import unittest
 from threading import Event
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from ecmc_fast_sampler import CaptureCancelled, FastSampler
 
@@ -34,6 +35,59 @@ class TestSampler(unittest.TestCase):
                 result = FastSampler(client, "IOC").capture([source], 3)
                 self.assertIn(("IOC:MCU-Sampler-Source1", source), client.writes)
                 self.assertEqual(len(result[source]), 3)
+
+    def test_central_excitation_capture_sources(self):
+        for field in ("state", "progress", "pos", "vel", "acc", "abortreason"):
+            source = "mcu.exc." + field
+            with self.subTest(source=source):
+                client = Fake()
+                result = FastSampler(client, "IOC").capture([source], 3)
+                self.assertEqual(len(result[source]), 3)
+                self.assertIn(("IOC:MCU-Sampler-Source1", source), client.writes)
+
+    def test_central_excitation_stream_with_axis_feedback(self):
+        sources = tuple("ax2."+field for field in
+                        ("traj.setpos", "enc.actpos", "traj.setvel", "enc.actvel", "cntrl.error")) + ("mcu.exc.state",)
+        cancel = Event()
+        callbacks, closed, snapshots = [], [], []
+        def subscribe(pv, callback):
+            callbacks.append(callback)
+            return SimpleNamespace(close=lambda: closed.append(pv))
+        class Streaming(Fake):
+            def put(self, pv, value, **kw):
+                super().put(pv, value, **kw)
+                if pv.endswith("-Cmd"):
+                    if value == 1:
+                        self.state = 2
+                        for callback in callbacks:
+                            callback(value=[self.session, 0, 100, 1000, 2, 0, 1, 2])
+                    elif value == 0:
+                        self.state = 4
+        def update(snapshot, metadata):
+            snapshots.append(snapshot)
+            cancel.set()
+        client = Streaming()
+        result = FastSampler(client, "IOC").stream(sources, cancel=cancel,
+                            subscribe=subscribe, on_update=update)
+        self.assertTrue(snapshots)
+        self.assertEqual(set(result), set(sources))
+        self.assertEqual(result["mcu.exc.state"], [(0., 1.), (.001, 2.)])
+        self.assertIn(("IOC:MCU-Sampler-Source6", "mcu.exc.state"), client.writes)
+        self.assertEqual(len(closed), 6)
+        self.assertEqual(client.state, 4)
+
+    def test_unknown_central_sources_rejected_before_writes(self):
+        for source in ("mcu.exc.execute", "mcu.exc.axis", "mcu.exc.state.0", "mcu.other", "mcu.exc.state\n"):
+            for streaming in (False, True):
+                with self.subTest(source=source, streaming=streaming):
+                    client = Fake()
+                    sampler = FastSampler(client, "IOC")
+                    with self.assertRaisesRegex(ValueError, "invalid sampler name"):
+                        if streaming:
+                            sampler.stream([source], subscribe=lambda *a, **k: None)
+                        else:
+                            sampler.capture([source], 3)
+                    self.assertEqual(client.writes, [])
 
     def test_waveform_count_mismatch_releases_session(self):
         class ShortWaveform(Fake):

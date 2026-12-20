@@ -2155,6 +2155,8 @@ def main():
     parser.add_argument("--demo", action="store_true", help="show an offline example IOC without reading PVs")
     args = parser.parse_args()
     app = QtWidgets.QApplication(sys.argv)
+    from core.ecmc_fault_log import enable_fault_log
+    enable_fault_log()
     window = IocNavigator(args.prefix, args.ssh_host, args.ssh_host_pv, args.timeout, args.caqtdm_dir, args.demo)
     window.show()
     sys.exit(app.exec_())

@@ -21,6 +21,11 @@ ACTION_HELP = {
     16: "Checks the data item once. If the comparison is true, finishes the entire sequence; otherwise continues to the next enabled step. Does not itself command a halt.",
     17: "Sets or clears the encoder homed flag without performing a homing movement. Continues after the flag is set successfully.",
     18: "Checks the data item once and jumps to the True or False destination. If no False destination is specified, continues to the next enabled step. A raw branch is a jump, not an automatic If/Else block.",
+    20: "Executes the selected independent PVT profile (0–31), or the currently bound asyn ProfileMove profile if no ID is selected. By default waits for completion; disable waiting to continue with other steps. Load or prepare the profile separately. Stop or timeout aborts the group.",
+    21: "Arms pulses for the next PVT move in this sequence. Timing is relative to trajectory interpolation, not initial positioning. Uses the configured PVT trigger output.",
+    22: "Waits for completion of a nonblocking PVT move owned by this sequence.",
+    23: "Waits for the armed PVT pulses and final pulse completion. The trajectory may still be moving.",
+    24: "Aborts the PVT move owned by this sequence and waits for standstill.",
     19: "Jumps directly to the selected enabled step. A backward jump creates a loop; no automatic repetition limit is imposed.",
 }
 

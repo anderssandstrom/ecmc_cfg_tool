@@ -28,6 +28,109 @@ class SequencePanelTests(unittest.TestCase):
         self.panel.deleteLater()
         self.app.processEvents()
 
+    def test_save_during_triggered_motion(self):
+        p = self.panel
+        p.insert(dict(new_step(13), id=0, Enable=1), 0)
+        p.insert(dict(new_step(4), id=1, Enable=1), 1)
+        p._running = True
+        p.dirty = True
+        p.refresh_status()
+        p._monitors = {"Running": object()}
+        p._live_timer.start()
+        try:
+            with TemporaryDirectory() as tmp:
+                path = Path(tmp) / "sequence.json"
+                def choose(*args, **kwargs):
+                    self.assertFalse(p._live_timer.isActive())
+                    self.assertTrue(p._running)
+                    return str(path), ""
+                with patch.object(QtWidgets.QFileDialog, "getSaveFileName", side_effect=choose), \
+                     patch.object(p, "online_action", side_effect=AssertionError("Save must not touch IOC")):
+                    p.save_file()
+                    file_save_pool().waitForDone(5000)
+                    self.app.processEvents()
+                self.assertTrue(path.exists())
+                self.assertFalse(p.dirty)
+                self.assertTrue(p._running)
+                self.assertTrue(p._live_timer.isActive())
+                self.assertFalse(p.online_buttons["Apply"].isEnabled())
+                p.dirty = True
+                with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=("", "")):
+                    p.save_file()
+                self.assertTrue(p.dirty)
+                self.assertTrue(p._live_timer.isActive())
+        finally:
+            p._live_timer.stop()
+            p._monitors.clear()
+
+    def test_save_preserves_draft_replaced_during_file_chooser(self):
+        p = self.panel
+        p.insert(dict(new_step(9), id=0, Enable=1), 0)
+        original = p.steps()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sequence.json"
+            def choose(*args, **kwargs):
+                # Simulate a queued read completion inside the dialog loop.
+                p.flow.clear()
+                p.insert(dict(new_step(9), id=0, Enable=1, TimeoutMs=123), 0)
+                p.dirty = True
+                return str(path), ""
+            with patch.object(QtWidgets.QFileDialog, "getSaveFileName", side_effect=choose):
+                p.save_file()
+                file_save_pool().waitForDone(5000)
+                self.app.processEvents()
+            self.assertEqual(loads(path.read_text()), original)
+            self.assertEqual(p.steps()[0]["TimeoutMs"], 123)
+            self.assertTrue(p.dirty)
+
+    def test_bound_pvt_step(self):
+        from sequencer.ecmc_sequence_model import dumps, loads
+        from sequencer.ecmc_sequence_export import startup_commands
+        p = self.panel
+        p.library.setCurrentRow(next(i for i in range(p.library.count())
+                                    if p.library.item(i).data(QtCore.Qt.UserRole) == 20))
+        p.add_step()
+        self.assertEqual(p.steps()[0]["Action"], 20)
+        self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs", "arg:wait", "arg:profile"})
+        p._field_widgets["TimeoutMs"].setText("10000")
+        p._field_widgets["TimeoutMs"].editingFinished.emit()
+        self.assertEqual(p.steps()[0]["TimeoutMs"], 10000)
+        self.assertEqual(loads(dumps(p.steps())), p.steps())
+        self.assertIn("SetMotionSeqStep(0,0,", startup_commands(p.steps(), 0, 32))
+        self.assertIn("asyn ProfileMove", p.action_help.text())
+        profile = p._field_widgets["arg:profile"]
+        self.assertEqual(profile.currentData(), "")
+        index = profile.findData("31")
+        self.assertGreaterEqual(index, 0)
+        profile.setCurrentIndex(index)
+        profile.activated.emit(index)
+        self.assertIn("profile=31", p.steps()[0]["Args"])
+        self.assertEqual(loads(dumps(p.steps())), p.steps())
+        self.assertIn("profile=31", startup_commands(p.steps(), 0, 32))
+        profile = p._field_widgets["arg:profile"]
+        profile.setCurrentIndex(0)
+        profile.activated.emit(0)
+        self.assertNotIn("profile=", p.steps()[0]["Args"])
+
+    def test_pvt_trigger_and_wait_steps(self):
+        from sequencer.ecmc_sequence_model import dumps, loads
+        from sequencer.ecmc_sequence_export import startup_commands
+        p = self.panel
+        p.library.setCurrentRow(next(i for i in range(p.library.count())
+                                    if p.library.item(i).data(QtCore.Qt.UserRole) == 21))
+        p.add_step()
+        self.assertEqual(set(p._field_widgets),
+                         {"id", "Name", "Enable", "Position", "Velocity", "Acceleration", "Deceleration"})
+        for action in (22, 23, 24):
+            p.library.setCurrentRow(next(i for i in range(p.library.count())
+                                        if p.library.item(i).data(QtCore.Qt.UserRole) == action))
+            p.add_step()
+            self.assertEqual(set(p._field_widgets), {"id", "Name", "Enable", "TimeoutMs"})
+        rows = p.steps()
+        self.assertEqual([row["Action"] for row in rows], [21, 22, 23, 24])
+        self.assertEqual(loads(dumps(rows)), rows)
+        self.assertIn("SetMotionSeqStep(", startup_commands(rows, 0, 32))
+
     def test_action_help(self):
         p = self.panel
         self.assertIn("immediately",p.library.item(13).toolTip())

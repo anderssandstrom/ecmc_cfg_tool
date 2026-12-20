@@ -145,6 +145,7 @@ class SequenceEditor(QtWidgets.QWidget):
         for title, callback in (("Load file", self.load_file),
                                 ("Save file", self.save_file),
                                 ("Export IOC commands", self.export_startup),
+                                ("PVT profiles", self.open_pvt_editor),
                                 ("Duplicate", self.duplicate),
                                 ("Delete", self.remove)):
             button = QtWidgets.QPushButton(title)
@@ -245,6 +246,12 @@ class SequenceEditor(QtWidgets.QWidget):
         layout.addWidget(self.status)
         self.view_mode.setCurrentIndex(1)  # Flow is the default view.
         self.refresh_status()
+
+    def open_pvt_editor(self):
+        from .ecmc_pvt_editor import PVTEditor
+        dialog = PVTEditor(self.prefix if not self.demo else "", self.axes,
+                           self.protected or self._running or self._task is not None, self)
+        (getattr(dialog,"exec",None) or dialog.exec_)()
 
     def _change_view(self,index):
         self.views.setCurrentIndex(index)
@@ -739,6 +746,17 @@ class SequenceEditor(QtWidgets.QWidget):
                 widget = QtWidgets.QCheckBox()
                 widget.setChecked(str(value) not in ("", "0", "0.0"))
                 widget.toggled.connect(lambda v, f=field: self._edit_field(f, v))
+            elif kind == "profile":
+                widget = QtWidgets.QComboBox()
+                widget.addItem("asyn ProfileMove", "")
+                for profile in range(32):
+                    widget.addItem(f"Profile {profile}", str(profile))
+                ix = widget.findData(str(value))
+                if ix < 0:
+                    widget.addItem(f"Invalid profile {value}", str(value))
+                    ix = widget.count()-1
+                widget.setCurrentIndex(ix)
+                widget.activated.connect(lambda i, w=widget, f=field: self._edit_field(f, w.itemData(i)))
             elif kind in ("target", "optional_target"):
                 widget = QtWidgets.QComboBox()
                 widget.setEditable(False)
@@ -974,25 +992,32 @@ class SequenceEditor(QtWidgets.QWidget):
         if self.props.styleSheet() or self._invalid_fields:
             QtWidgets.QMessageBox.warning(self, "Save failed", "Correct invalid step properties first.")
             return
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)",
-                                                       options=QtWidgets.QFileDialog.DontUseNativeDialog)
-        if not filename:
-            return
+        # Snapshot before the chooser's nested event loop. Keep live display
+        # updates paused in the chooser, then write on the dedicated file pool.
+        was_active = self._live_timer.isActive()
+        self._live_timer.stop()
         try:
             steps = self.steps()
             if [s["id"] for s in steps] != sorted(s["id"] for s in steps):
                 raise ValueError("Step IDs must be in ascending execution order")
             payload = dumps(steps)
+            filename, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save sequence", "sequence.yaml", "Sequence (*.yaml *.json)",
+                options=QtWidgets.QFileDialog.DontUseNativeDialog)
+            if not filename:
+                return
+            self._file_snapshot = steps
+            self._file_status = "Saving file…"
+            task = FileSaveTask(filename, payload)
+            self._file_task = task
+            task.signals.finished.connect(self._file_saved)
+            self._refresh_live_status()
+            file_save_pool().start(task)
         except Exception as ex:
             QtWidgets.QMessageBox.warning(self, "Save failed", str(ex))
-            return
-        self._file_snapshot = steps
-        self._file_status = "Saving file…"
-        task = FileSaveTask(filename, payload)
-        self._file_task = task
-        task.signals.finished.connect(self._file_saved)
-        self._refresh_live_status()
-        file_save_pool().start(task)
+        finally:
+            if was_active and self.isVisible() and self._monitors:
+                self._live_timer.start()
 
     def _file_saved(self, filename, error):
         snapshot, self._file_snapshot = self._file_snapshot, None
@@ -1001,8 +1026,8 @@ class SequenceEditor(QtWidgets.QWidget):
             self._file_status = "Save failed"
         else:
             self._file_status = "File saved: " + Path(filename).name
-            # The editor remains usable while the worker is writing. Do not
-            # clear edits made since the file snapshot was taken.
+            # Neither a draft replaced during the chooser nor edits made while
+            # writing should be marked saved by an older snapshot.
             if self.steps() == snapshot and not self._invalid_fields and not self.props.styleSheet():
                 self.dirty = False
         self.refresh_status()

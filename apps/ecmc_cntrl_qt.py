@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import math
 import json
 import re
 import time
@@ -235,6 +236,244 @@ class CntrlWindow(QtWidgets.QMainWindow):
         except Exception:
             return {'commands': []}
 
+    def _build_notch_panel(self):
+        group = QtWidgets.QGroupBox('Optional PID output notch filter')
+        group.setToolTip(
+            'Filters the PID feedback correction before velocity feedforward. '
+            'It is disabled by default and requires ECMC autotune support. Change only with the axis disabled.'
+        )
+        outer = QtWidgets.QVBoxLayout(group)
+        row = QtWidgets.QHBoxLayout()
+        outer.addLayout(row)
+        row.setContentsMargins(6, 4, 6, 4)
+        row.setSpacing(5)
+        self._notch_readback = None
+        self.notch_frequency = QtWidgets.QDoubleSpinBox()
+        self.notch_frequency.setRange(0.001, 100000.0)
+        self.notch_frequency.setDecimals(3)
+        self.notch_frequency.setValue(50.0)
+        self.notch_frequency.setSuffix(' Hz')
+        self.notch_q = QtWidgets.QDoubleSpinBox()
+        self.notch_q.setRange(0.01, 1000.0)
+        self.notch_q.setDecimals(3)
+        self.notch_q.setValue(5.0)
+        self.notch_q.setToolTip('Quality factor: higher Q gives a narrower notch')
+        read = QtWidgets.QPushButton('Read')
+        self.notch_apply = apply = QtWidgets.QPushButton('Apply parameters')
+        self.notch_on = QtWidgets.QPushButton('Enable')
+        self.notch_off = QtWidgets.QPushButton('Disable')
+        self.notch_on.clicked.connect(lambda: self._write_notch(1))
+        self.notch_off.clicked.connect(lambda: self._write_notch(0))
+        read.clicked.connect(self._read_notch)
+        apply.clicked.connect(self._apply_notch)
+        self.notch_status = QtWidgets.QLabel('IOC: not read')
+        row.addWidget(QtWidgets.QLabel('Center frequency'))
+        row.addWidget(self.notch_frequency)
+        row.addWidget(QtWidgets.QLabel('Q'))
+        row.addWidget(self.notch_q)
+        row.addWidget(read)
+        row.addWidget(apply)
+        row.addWidget(self.notch_on)
+        row.addWidget(self.notch_off)
+        row.addWidget(self.notch_status, 1)
+        preview = QtWidgets.QPushButton('Filter response')
+        row.addWidget(preview)
+        self.notch_dialog = QtWidgets.QDialog(self)
+        self.notch_dialog.setWindowTitle('Proposed PID output notch response')
+        preview_layout = QtWidgets.QVBoxLayout(self.notch_dialog)
+        preview_layout.addWidget(QtWidgets.QLabel('Proposed filter, independent of activation. IOC state is shown in the controller panel.'))
+        self.notch_magnitude_mode = QtWidgets.QComboBox()
+        for label, mode in (('dB','db'),('Linear gain','linear'),('Tracking %','percent')):
+            self.notch_magnitude_mode.addItem(label, mode)
+        preview_layout.addWidget(self.notch_magnitude_mode)
+        self.notch_magnitude_mode.currentIndexChanged.connect(self._update_notch_preview)
+        self.notch_preview = QtWidgets.QLabel()
+        self.notch_preview.setMinimumHeight(250)
+        preview_layout.addWidget(self.notch_preview)
+        preview.clicked.connect(lambda: self._toggle_notch_preview(True))
+        self.notch_frequency.valueChanged.connect(self._update_notch_preview)
+        self.notch_q.valueChanged.connect(self._update_notch_preview)
+        self.notch_frequency.valueChanged.connect(self._refresh_notch_buttons)
+        self.notch_q.valueChanged.connect(self._refresh_notch_buttons)
+        self.axis_all_edit.textChanged.connect(self._refresh_notch_buttons)
+        self.cmd_pv.textChanged.connect(self._refresh_notch_buttons)
+        self.qry_pv.textChanged.connect(self._refresh_notch_buttons)
+        self._refresh_notch_buttons()
+        return group
+
+    def _toggle_notch_preview(self, visible):
+        self.notch_dialog.setVisible(visible)
+        if visible:
+            self._sample_rate()
+            self._update_notch_preview()
+
+    def _update_notch_preview(self, *_):
+        if not self.notch_dialog.isVisible():
+            return
+        rate = self._display_rate_by_prefix.get(self._ioc_prefix_for_title())
+        f0 = self.notch_frequency.value()
+        q = self.notch_q.value()
+        if not rate or not 0 < f0 < rate / 2:
+            self.notch_preview.clear()
+            self.notch_preview.setText('Preview unavailable: sample rate unknown or frequency outside Nyquist.')
+            return
+        width, height = 760, 250
+        pix = QtGui.QPixmap(width, height)
+        pix.fill(self.palette().base().color())
+        painter = QtGui.QPainter(pix)
+        try:
+            foreground = self.palette().text().color()
+            left, right = 55, width - 20
+            top, bottom = 22, 108
+            phase_top, phase_bottom = 137, 218
+            lo = max(f0 / 10, 1e-9)
+            hi = min(f0 * 10, rate / 2)
+            span = math.log(hi / lo)
+            w0 = 2 * math.pi * f0 / rate
+            alpha = math.sin(w0) / (2 * q)
+            enabled = True  # Preview the proposed filter even when bypassed.
+            painter.setPen(foreground)
+            mode = self.notch_magnitude_mode.currentData()
+            painter.drawText(5, 13, {'db':'Magnitude (dB)','linear':'Linear gain','percent':'Gain (%)'}[mode])
+            painter.drawText(5, 130, 'Phase (deg)')
+            for i in range(4):
+                y = int(top + i*(bottom-top)/3)
+                tick = str(-20*i) if mode=='db' else f'{(1-i/3)*(100 if mode=="percent" else 1):.3g}'
+                painter.drawText(8, y+4, tick)
+                painter.drawLine(left, y, right, y)
+            for deg in (90, 0, -90):
+                y = int(phase_top + (90-deg)*(phase_bottom-phase_top)/180)
+                painter.drawText(8, y+4, str(deg))
+                painter.drawLine(left, y, right, y)
+            centre = left + (right-left)*math.log(f0/lo)/span
+            painter.drawLine(int(centre), top, int(centre), phase_bottom)
+            painter.drawText(int(centre)-25, 238, f'{f0:g} Hz')
+            painter.drawText(left, 238, f'{lo:g} Hz')
+            painter.drawText(right-65, 238, f'{hi:g} Hz')
+            frequencies = sorted({lo*math.exp(span*i/700) for i in range(701)} | {f0})
+            magnitude = QtGui.QPainterPath()
+            phase = QtGui.QPainterPath()
+            phase_started = False
+            for i, hz in enumerate(frequencies):
+                w = 2*math.pi*hz/rate
+                d = math.cos(w)-math.cos(w0)
+                a = alpha*math.sin(w)
+                gain = abs(d)/math.hypot(d, a) if enabled else 1
+                db = max(-60, 20*math.log10(max(gain, .001)))
+                x = left+(right-left)*math.log(hz/lo)/span
+                y = top-db*(bottom-top)/60 if mode=='db' else top+(1-gain)*(bottom-top)
+                (magnitude.moveTo if i == 0 else magnitude.lineTo)(x, y)
+                if enabled and hz == f0:
+                    phase_started = False
+                    continue
+                deg = -math.degrees(math.atan2(a/d, 1)) if enabled and d else 0
+                y = phase_top+(90-deg)*(phase_bottom-phase_top)/180
+                (phase.lineTo if phase_started else phase.moveTo)(x, y)
+                phase_started = True
+            painter.setPen(QtGui.QPen(QtGui.QColor('#24965b'), 2))
+            painter.drawPath(magnitude)
+            painter.setPen(QtGui.QPen(QtGui.QColor('#4085c5'), 2))
+            painter.drawPath(phase)
+        finally:
+            painter.end()
+        self.notch_preview.setPixmap(pix)
+        self.notch_preview.setToolTip(f'Digital response at {rate:g} Hz; approximate bandwidth {f0/q:g} Hz.')
+
+    @staticmethod
+    def _query_result_value(message):
+        return message.split(': ', 1)[1].strip() if ': ' in message else ''
+
+    def _notch_identity(self):
+        return (self.cmd_pv.text().strip(), self.qry_pv.text().strip(), self.axis_all_edit.text().strip() or self.default_axis_id)
+
+    def _refresh_notch_buttons(self,*_):
+        rb=self._notch_readback
+        known=rb is not None and rb[0]==self._notch_identity()
+        active=known and rb[3]
+        dirty=known and (abs(rb[1]-self.notch_frequency.value())>.000500001 or abs(rb[2]-self.notch_q.value())>.000500001)
+        self.notch_frequency.setEnabled(not active)
+        self.notch_q.setEnabled(not active)
+        self.notch_apply.setEnabled(known and not active and dirty)
+        self.notch_on.setEnabled(known and not active and not dirty and rb[1]>0 and rb[2]>0)
+        self.notch_off.setEnabled(bool(active))
+        self.notch_status.setText('Read IOC first' if not known else 'IOC: Enabled — disable before editing' if active else 'IOC: Bypassed — apply modified parameters' if dirty else 'IOC: Bypassed — parameters applied')
+
+    def _read_notch(self, *_ , preserve=False):
+        self._notch_readback=None
+        self._refresh_notch_buttons()
+        axis = self.axis_all_edit.text().strip() or self.default_axis_id
+        if not self._ensure_axis_is_real(axis, purpose='read controller notch'):
+            return
+        commands = (
+            ('AxisCntrlNotchFrequency', f'GetAxisCntrlNotchFrequency({axis})'),
+            ('AxisCntrlNotchQ', f'GetAxisCntrlNotchQ({axis})'),
+            ('AxisCntrlNotchEnable', f'GetAxisCntrlNotchEnable({axis})'),
+        )
+        values = {}
+        for name, command in commands:
+            ok, message = self.read_raw_command(command, quiet=True)
+            if not ok:
+                self.notch_status.setText(summarize_error_text(message, self.error_name_by_code))
+                return
+            value = self._query_result_value(message)
+            values[name] = value
+            self._record_current_value(axis, name, value)
+        try:
+            frequency=float(values['AxisCntrlNotchFrequency'])
+            q=float(values['AxisCntrlNotchQ'])
+            enabled=float(values['AxisCntrlNotchEnable']) != 0
+            if not all(math.isfinite(v) for v in (frequency,q)): raise ValueError('Nonfinite readback')
+            self._notch_readback=(self._notch_identity(),frequency,q,enabled)
+            if not preserve or enabled:
+                self.notch_frequency.setValue(frequency)
+                self.notch_q.setValue(q)
+        except (TypeError, ValueError):
+            self.notch_status.setText('Invalid notch readback')
+            return
+        self._refresh_notch_buttons()
+
+    def stage_notch(self, frequency, q):
+        self._read_notch(preserve=True)
+        if self._notch_readback and self._notch_readback[3]:
+            QtWidgets.QMessageBox.information(self,'Notch','Disable the filter before staging parameters.')
+            return
+        self.notch_frequency.setValue(float(frequency))
+        self.notch_q.setValue(float(q))
+        self._refresh_notch_buttons()
+        self._toggle_notch_preview(True)
+
+    def _apply_notch(self):
+        self._write_notch(0, apply=True)
+
+    def _write_notch(self, enabled, apply=False):
+        self._read_notch(preserve=True)
+        rb=self._notch_readback
+        if rb is None: return
+        if apply and not self.notch_apply.isEnabled(): return
+        if not apply and not (self.notch_on if enabled else self.notch_off).isEnabled(): return
+        axis = self.axis_all_edit.text().strip() or self.default_axis_id
+        if not self._ensure_axis_is_real(axis, purpose='configure controller notch'):
+            return
+        frequency = self.notch_frequency.value()
+        q = self.notch_q.value()
+        if not apply:
+            frequency,q=rb[1:3]
+        command = f'Cfg.SetAxisCntrlNotch({axis},{frequency:.15g},{q:.15g},{enabled})'
+        ok, message = self.send_raw_command(command)
+        if not ok:
+            self.notch_status.setText(summarize_error_text(message, self.error_name_by_code))
+            return
+        values = {
+            'AxisCntrlNotchFrequency': f'{frequency:.15g}',
+            'AxisCntrlNotchQ': f'{q:.15g}',
+            'AxisCntrlNotchEnable': str(enabled),
+        }
+        for name, value in values.items():
+            self._record_change(axis, name, value)
+            self._record_current_value(axis, name, value)
+        self._log_change(f'WRITE axis={axis} controller.notch | {command}')
+        self._read_notch()
+
     def _build_ui(self, default_cmd_pv, default_qry_pv, timeout):
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
@@ -362,6 +601,7 @@ class CntrlWindow(QtWidgets.QMainWindow):
         top_row.addWidget(self.axis_pick_combo)
         layout.addLayout(top_row)
         layout.addWidget(cfg_panel)
+        layout.addWidget(self._build_notch_panel())
 
         search_row = QtWidgets.QHBoxLayout()
         search_row.setSpacing(4)
@@ -396,6 +636,10 @@ class CntrlWindow(QtWidgets.QMainWindow):
         self.copy_read_to_set_btn.setDefault(False)
         self.copy_read_to_set_btn.clicked.connect(self._copy_all_read_to_set)
         search_row.addWidget(self.copy_read_to_set_btn)
+        for label, callback in (('Save params', self._save_controller_params), ('Load params', self._load_controller_params)):
+            button = QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            search_row.addWidget(button)
         for w in (
             self.search,
             self.view_mode,
@@ -1161,6 +1405,9 @@ class CntrlWindow(QtWidgets.QMainWindow):
             'AxisCntrlKi': 'controller.Ki',
             'AxisCntrlKd': 'controller.Kd',
             'AxisCntrlKff': 'controller.Kff',
+            'AxisCntrlNotchFrequency': 'controller.notch.frequency',
+            'AxisCntrlNotchQ': 'controller.notch.Q',
+            'AxisCntrlNotchEnable': 'controller.notch.enabled',
             'AxisCntrlDeadband': 'controller.deadband.tol',
             'AxisCntrlDeadbandTime': 'controller.deadband.time',
             'AxisCntrlOutLL': 'controller.limits.minOutput',
@@ -1188,6 +1435,10 @@ class CntrlWindow(QtWidgets.QMainWindow):
                 continue
             path = self._controller_yaml_key(name)
             if path.startswith(('controller.', 'monitoring.target.', 'monitoring.lag.', 'drive.', 'encoder.')):
+                names.append(name)
+        for name in ('AxisCntrlNotchFrequency', 'AxisCntrlNotchQ',
+                     'AxisCntrlNotchEnable'):
+            if name not in names:
                 names.append(name)
         return names
 
@@ -2144,6 +2395,120 @@ class CntrlWindow(QtWidgets.QMainWindow):
         finally:
             self._set_read_all_busy(False)
             self.cancel_read_all_btn.setText('Cancel Read All')
+
+    def _preset_rows(self):
+        return {r['name']: r for r in self.rows_all
+                if r.get('get') and r.get('set')
+                and self._controller_yaml_key(r['name']).startswith('controller.')
+                and len(_template_args(r['set'])) == 2}
+
+    def _save_controller_params(self):
+        if self._read_all_in_progress:
+            return
+        identity = self._context_identity()
+        axis = identity[1]
+        if not self._ensure_axis_is_real(axis, purpose='save controller parameters'):
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save controller parameters',
+            f'controller_axis{axis}.json', 'JSON (*.json)')
+        if not path:
+            return
+        values, unavailable = {}, []
+        queries = {name: self._cmd_from_template(rd['get'], axis, '')[0]
+                   for name, rd in self._preset_rows().items()}
+        for suffix in ('Frequency', 'Q', 'Enable'):
+            name = 'AxisCntrlNotch' + suffix
+            queries[name] = f'Get{name}({axis})'
+        for name, command in queries.items():
+            if self._context_identity() != identity:
+                return
+            ok, reply = self.read_raw_command(command, quiet=True)
+            try:
+                value = float(self._query_result_value(reply)) if ok else math.nan
+                if not math.isfinite(value):
+                    raise ValueError()
+                values[name] = value
+            except (ValueError, TypeError):
+                unavailable.append(name)
+        if not values or self._context_identity() != identity:
+            return
+        try:
+            Path(path).write_text(json.dumps({'version': 1, 'units': 'runtime',
+                'axis': axis, 'command_pv': identity[0], 'values': values,
+                'unavailable': unavailable}, indent=2, allow_nan=False) + '\n')
+        except (OSError, ValueError) as ex:
+            QtWidgets.QMessageBox.warning(self, 'Save failed', str(ex))
+            return
+        self._log(f'Saved {len(values)} controller readbacks; unavailable: {", ".join(unavailable) or "none"}')
+
+    def _load_controller_params(self):
+        if self._read_all_in_progress:
+            return
+        identity = self._context_identity()
+        axis = identity[1]
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Load controller parameters', '', 'JSON (*.json)')
+        if not path:
+            return
+        rows = self._preset_rows()
+        notch = ('AxisCntrlNotchFrequency', 'AxisCntrlNotchQ', 'AxisCntrlNotchEnable')
+        try:
+            doc = json.loads(Path(path).read_text())
+            if doc['version'] != 1 or doc['units'] != 'runtime' or not isinstance(doc['values'], dict):
+                raise ValueError('Unsupported controller preset')
+            values = doc['values']
+            for name, value in values.items():
+                if name not in rows and name not in notch:
+                    raise ValueError('Unsupported parameter: ' + name)
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    raise ValueError('Invalid value: ' + name)
+            if all(n in values for n in notch):
+                f, q, enabled = (values[n] for n in notch)
+                if not (self.notch_frequency.minimum() <= f <= self.notch_frequency.maximum()
+                        and self.notch_q.minimum() <= q <= self.notch_q.maximum() and enabled in (0, 1)):
+                    raise ValueError('Notch values outside editor range')
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as ex:
+            QtWidgets.QMessageBox.warning(self, 'Load failed', str(ex))
+            return
+        if self._context_identity() != identity:
+            return
+        if QtWidgets.QMessageBox.question(self, 'Review controller preset',
+                f"Source: {doc.get('command_pv', '?')} axis {doc.get('axis', '?')}\n"
+                f"Target: {identity[0]} axis {axis}\n"
+                "Populate set fields only? No IOC writes will be made.",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+            return
+        if self._context_identity() != identity:
+            return
+        # Use the native-unit table rather than converting gains using the
+        # current (possibly different) proportional gain.
+        for i in range(self.view_mode.count()):
+            if self.view_mode.itemText(i) not in ('Diagram', 'Controller Sketch', 'Schematic'):
+                self.view_mode.setCurrentIndex(i)
+                break
+        self.search.clear()
+        self._populate_table()
+        staged = set()
+        for i in range(self.table.rowCount()):
+            item = self.table.item(i, 0)
+            edit = self.table.cellWidget(i, 2)
+            ax = self.table.cellWidget(i, 1)
+            if item is None or edit is None or ax is None or item.text() not in rows or item.text() not in values:
+                continue
+            if ax.text().strip() != axis:
+                continue
+            name = item.text()
+            if self._unit_path(rows[name], edit) in units.REVERSE:
+                continue
+            edit.setText(format(values[name], '.17g'))
+            staged.add(name)
+        if all(n in values for n in notch):
+            self.notch_frequency.setValue(f)
+            self.notch_q.setValue(q)
+            self._refresh_notch_buttons()
+            self.notch_status.setText('Preset staged; not applied')
+            staged.update(notch)
+        self._log(f'Loaded {len(staged)} set fields; not staged: {", ".join(sorted(set(values)-staged)) or "none"}. No IOC writes.')
 
     def _copy_all_read_to_set(self):
         copied = 0
