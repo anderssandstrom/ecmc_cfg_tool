@@ -101,6 +101,33 @@ class CentralGuiTests(unittest.TestCase):
         self.assertIn('estimated damping',panel.waveform_summary.text())
         panel.close()
 
+    def test_basic_layout_keeps_limits_and_recovery_available(self):
+        panel=ExcitationPreview()
+        panel.mode.setCurrentIndex(panel.mode.findData('step'))
+        self.assertTrue(panel.fields['fs'].isHidden())
+        self.assertTrue(panel.limits['RampTime'].isHidden())
+        self.assertTrue(panel.suggest.isHidden())
+        for key in ('MinPos','MaxPos','MaxVel','MaxAcc','MaxLag'):
+            self.assertFalse(panel.limits[key].isHidden())
+        self.assertEqual(panel.plot_tabs.count(),2)
+        self.assertIn(panel.recover_action,panel.tools_menu.actions())
+        panel.advanced.setChecked(True)
+        self.assertFalse(panel.fields['fs'].isHidden())
+        panel.close()
+
+    def test_step_metric_cards_and_optional_details(self):
+        from test_step_metrics import StepMetricsTests
+        panel=ExcitationAnalysis()
+        panel.add_result(StepMetricsTests().response()[0])
+        self.assertFalse(panel.metric_cards.isHidden())
+        self.assertTrue(panel.waveform_summary.isHidden())
+        self.assertTrue(panel.magnitude_mode.isHidden())
+        self.assertIn('0.3',panel.metric_values['damping_ratio_estimate'].text())
+        panel.details.setChecked(True)
+        self.assertFalse(panel.waveform_summary.isHidden())
+        self.assertFalse(panel.reanalyse_button.isHidden())
+        panel.close()
+
     def test_broadband_session_round_trip(self):
         panel=ExcitationAnalysis()
         for mode in ('step','chirp'):

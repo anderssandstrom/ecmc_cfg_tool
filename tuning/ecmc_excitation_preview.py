@@ -173,7 +173,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.recovery = None
         self.readbacks = {}
         self.leases = []
-        self.notice=QtWidgets.QLabel('Experimental commissioning: sine, stepped sine, reference step, smooth move and linear chirp. One axis per IOC.')
+        self.notice=QtWidgets.QLabel('Motion test · experimental')
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet('font-weight: bold;')
         layout.addWidget(self.notice)
@@ -183,9 +183,9 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.mode.addItem(label,key)
         row=QtWidgets.QHBoxLayout()
         row.setSpacing(4)
-        row.addWidget(QtWidgets.QLabel("Excitation"))
+        row.addWidget(QtWidgets.QLabel("Test"))
         row.addWidget(self.mode)
-        self.advanced=QtWidgets.QCheckBox('Advanced settings')
+        self.advanced=QtWidgets.QCheckBox('More settings')
         self.advanced.setToolTip('Show timing and sampling parameters. Motion protection is always visible and active.')
         row.addWidget(self.advanced)
         row.addStretch()
@@ -212,43 +212,49 @@ class ExcitationPreview(QtWidgets.QWidget):
         layout.addLayout(grid)
         self.plot=Trend([("command","Relative command","#287bc0")])
         self.plot.setMinimumHeight(145)
-        layout.addWidget(self.plot,1)
+        self.plot_tabs=QtWidgets.QTabWidget()
+        self.plot_tabs.addTab(self.plot,"Command preview")
+        layout.addWidget(self.plot_tabs,1)
         amplitude_note=self.amplitude_note=QtWidgets.QLabel('Requested amplitude is a maximum. Stepped sine reduces amplitude as needed to respect velocity and acceleration limits, including ramps. See Sweep diagnostics for the effective amplitude at each frequency.')
         amplitude_note.setWordWrap(True)
         layout.addWidget(amplitude_note)
         self.info=QtWidgets.QLabel("Offline preview only. No motion commands are sent.")
         self.info.setWordWrap(True)
-        btn=QtWidgets.QPushButton("Preview waveform")
-        btn.clicked.connect(self.preview)
-        row.addWidget(btn)
-        for label, callback in (("Save params", self.save_parameters),
-                                ("Load params", self.load_parameters),
-                                ("Project preset", self.load_default_parameters)):
-            button=QtWidgets.QPushButton(label)
-            button.clicked.connect(callback)
-            row.addWidget(button)
+        self.tools_button=QtWidgets.QPushButton("Setup / recovery…")
+        self.tools_menu=QtWidgets.QMenu(self.tools_button)
+        for label,callback in (("Refresh preview",self.preview),("Save setup…",self.save_parameters),
+                               ("Load setup…",self.load_parameters),("Project preset",self.load_default_parameters)):
+            self.tools_menu.addAction(label).triggered.connect(callback)
+        self.tools_menu.addSeparator()
+        self.recover_action=self.tools_menu.addAction("Recover sampler…")
+        self.recover_action.triggered.connect(self.recover_sampler)
+        self.tools_button.setMenu(self.tools_menu)
+        row.addWidget(self.tools_button)
+        layout.addWidget(QtWidgets.QLabel("Motion limits"))
         limits=QtWidgets.QGridLayout()
         limits.setHorizontalSpacing(6)
         limits.setVerticalSpacing(1)
         self.limits={}
+        self.limit_labels={}
         for i,(key,label) in enumerate((("MinPos","Min position"),("MaxPos","Max position"),("MaxVel","Max velocity"),("MaxAcc","Max acceleration"),("MaxLag","Max following error"),("RampTime","Ramp [s], 0 = auto"))):
             edit=QtWidgets.QLineEdit("0" if key=="RampTime" else "")
             self.limits[key]=edit
-            limits.addWidget(QtWidgets.QLabel(label),i//3*2,i%3)
+            self.limit_labels[key]=QtWidgets.QLabel(label)
+            limits.addWidget(self.limit_labels[key],i//3*2,i%3)
             limits.addWidget(edit,i//3*2+1,i%3)
         layout.addLayout(limits)
         self.validation=QtWidgets.QLabel("Edit settings to review waveform limits.")
         self.validation.setWordWrap(True)
         layout.addWidget(self.validation)
-        self.validate_button=QtWidgets.QPushButton("Validate on IOC (no motion)")
+        self.validate_button=QtWidgets.QPushButton("Check limits (no motion)")
         self.validate_button.clicked.connect(self.validate_on_ioc)
         actions=QtWidgets.QHBoxLayout()
         actions.setSpacing(4)
         actions.addWidget(self.validate_button)
-        defaults=QtWidgets.QPushButton("Initialize limits from axis")
+        defaults=QtWidgets.QPushButton("Read axis limits")
         defaults.clicked.connect(self.initialize_limits)
         actions.addWidget(defaults)
-        self.suggest = QtWidgets.QPushButton("Suggest all excitation parameters")
+        self.suggest = QtWidgets.QPushButton("Suggest sine setup")
         self.suggest.setToolTip("Use current axis limits to populate a conservative single sine; no IOC writes or motion")
         self.suggest.clicked.connect(self.suggest_parameters)
         actions.addWidget(self.suggest)
@@ -261,10 +267,10 @@ class ExcitationPreview(QtWidgets.QWidget):
         live_note=self.live_note=QtWidgets.QLabel('Live plot shows absolute position with automatic scaling. Excitation amplitude is half the setpoint peak-to-peak excursion, not the absolute position.')
         live_note.setWordWrap(True)
         layout.addWidget(live_note)
-        layout.addWidget(self.live_plot,1)
+        self.plot_tabs.addTab(self.live_plot,"Measured motion")
         self.start=QtWidgets.QPushButton("Start single sine")
         self.stop=QtWidgets.QPushButton("STOP")
-        self.kill=QtWidgets.QPushButton("KILL")
+        self.kill=QtWidgets.QPushButton("Disable drive")
         self.kill.setToolTip("Disable drive and request stop; not a safety-rated emergency stop")
         self.kill.setEnabled(False)
         self.kill.clicked.connect(self.kill_live)
@@ -281,14 +287,14 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.recover_button=QtWidgets.QPushButton("Recover sampler…")
         self.recover_button.setToolTip("Explicitly stop/reset a sampler left running after a GUI crash. No axis motion commands.")
         self.recover_button.clicked.connect(self.recover_sampler)
-        buttons.addWidget(self.recover_button)
+        self.recover_button.hide()
         self.axis_status=QtWidgets.QLabel("Axis status unavailable")
         self.axis_status.setWordWrap(True)
         layout.addWidget(self.axis_status)
         layout.addLayout(buttons)
         layout.addWidget(self.info)
         self.diag_toggle=QtWidgets.QToolButton()
-        self.diag_toggle.setText("Sweep diagnostics")
+        self.diag_toggle.setText("Run details")
         self.diag_toggle.setCheckable(True)
         self.diag_toggle.setChecked(False)
         layout.addWidget(self.diag_toggle)
@@ -410,6 +416,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         return settings
 
     def settings_changed(self):
+        self.validation.setToolTip("")
         if self.mode.currentData() not in ("sine","stepped","step","smooth","chirp"): return
         self.preview()
         if self.mode.currentData()=="stepped":
@@ -419,7 +426,8 @@ class ExcitationPreview(QtWidgets.QWidget):
             v=self.settings()
             if v["Mode"]==3:
                 if v["Amp"]>v["MaxLag"]: raise ValueError("Step amplitude exceeds following-error allowance")
-                self.validation.setText("One-cycle reference step; no ramp or velocity feed-forward. MaxVel limits measured velocity and controller output; MaxAcc limits measured acceleration, not the reference edge. Baseline 25%, hold 50%, return observation 25%.")
+                self.validation.setText("Step, hold, then return. Check limits before starting.")
+                self.validation.setToolTip("One-cycle reference step with no velocity feed-forward. MaxVel checks measured velocity and controller output; MaxAcc checks measured acceleration. Baseline 25%, hold 50%, return observation 25%.")
                 return
             if v["Mode"]:
                 from autotune.excitation import broadband_bounds
@@ -520,7 +528,15 @@ class ExcitationPreview(QtWidgets.QWidget):
                                    self.worker is None and self.validator is None and self.writes_allowed() and
                                    state in (0,4,6)))
 
+        status_details=self.axis_status.text()
+        self.axis_status.setToolTip(status_details)
+        if not self.advanced.isChecked():
+            brief="Drive "+flag(d.get("EnaAct"),"enabled","disabled")+" · "+phase
+            if state==6: brief+=" — "+REASONS.get(d.get("Excite-AbortReason"),"See run details")
+            if err: brief+=f" · Axis error 0x{err:x}"
+            self.axis_status.setText(brief)
         self.recover_button.setEnabled(bool(self.prefix and self.worker is None and self.validator is None and self.recovery is None and self.writes_allowed()))
+        self.recover_action.setEnabled(self.recover_button.isEnabled())
         if self.recovery is not None:
             for button in (self.start,self.enable,self.validate_button,self.suggest,self.suggest_amp): button.setEnabled(False)
 
@@ -686,6 +702,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         if mode not in ("step","smooth"): shown.add("frequency")
         if mode in ("stepped","chirp"): shown.add("end")
         if mode=="stepped": shown.update(("count","settle","measure","gap"))
+        if not self.advanced.isChecked(): shown.discard('fs')
         if mode=='stepped' and not self.advanced.isChecked():
             shown.intersection_update(('amplitude','frequency','end','count'))
         for i,key in enumerate(k for k in self.fields if k in shown):
@@ -700,7 +717,12 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.live_note.setText("Live plot shows absolute position. Amplitude is the position change from baseline to plateau." if mode in ("step","smooth") else "Live plot shows absolute position. Amplitude is half the setpoint peak-to-peak excursion.")
         self.limits["RampTime"].setEnabled(mode!="step")
         self.limits["RampTime"].setToolTip("Not used for a one-cycle reference step" if mode=="step" else "0 selects an automatic smooth ramp")
-        self.amplitude_note.setVisible(mode=="stepped")
+        self.amplitude_note.setVisible(mode=="stepped" and self.advanced.isChecked())
+        self.live_note.setVisible(self.advanced.isChecked())
+        self.suggest.setVisible(self.advanced.isChecked())
+        self.suggest_amp.setVisible(self.advanced.isChecked() and mode=="sine")
+        self.limits["RampTime"].setVisible(mode!="step")
+        self.limit_labels["RampTime"].setVisible(mode!="step")
         self.settings_changed()
 
     def make_sweep_plan(self):
@@ -756,8 +778,8 @@ class ExcitationPreview(QtWidgets.QWidget):
                     self.plot.append("command",origin+float(t[i]),float(u[i]))
             self.plot.freeze(True)
             self.plot.update()
-            self.info.setText(f"Offline preview · {len(t)} samples · {len(t)/val('fs'):.3g} s · "
-                              f"range {min(u):.5g} to {max(u):.5g} EGU. Preview only; no motion sent.")
+            self.info.setText(f"Offline preview · {len(t)/val('fs'):.3g} s · {min(u):.5g} to {max(u):.5g} EGU. No motion sent.")
+            self.info.setToolTip(f"{len(t)} preview samples at {val('fs'):g} Hz")
         except Exception as ex:
             self.plot.clear()
             self.plot.update()
@@ -803,6 +825,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         else:
             self.diag_progress.setRange(0,1)
             self.diag_progress.setValue(0)
+        self.plot_tabs.setCurrentWidget(self.live_plot)
         self.live_plot.history=settings["Duration"]+1.0
         self.worker=ExcitationWorker(self.prefix,self.axis,self.base,settings,self,sweep=sweep)
         self.worker.parameters=self.parameter_document()
@@ -925,7 +948,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             for suffix,value in (("EnaCmd",0),("StpCmd",1)):
                 try: client.put(self.base+"-"+suffix,value,wait=False)
                 except Exception as ex: errors.append(str(ex))
-            self.info.setText("KILL requested — verify disabled readback" if not errors else
+            self.info.setText("Drive disable requested — verify disabled readback" if not errors else
                               "KILL write failed — verify locally: "+"; ".join(errors))
         except Exception as ex:
             self.info.setText("KILL failed — verify locally: "+str(ex))

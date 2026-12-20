@@ -128,16 +128,16 @@ class FitTrace(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         t=self.trace["t"]
         if not t: return
-        for i,(keys,label) in enumerate(((("actual","fitted"),"Actual (blue) / command (orange)" if self.trace.get("command") else "Actual (blue) / fitted with drift (orange)"),(("residual",),"Residual"))):
+        for i,(keys,label) in enumerate(((("actual","fitted"),"Actual (blue) / command (orange)" if self.trace.get("command") else "Actual (blue) / fitted with drift (orange)"),(("residual",),"Tracking error (actual − command)" if self.trace.get("command") else "Residual"))):
             x0,x1=65,self.width()-15
-            h=(self.height()-70)/2
-            y0=25+i*(h+30)
+            h=(self.height()-100)/2
+            y0=35+i*(h+45)
             vals=[v for k in keys for v in self.trace[k]]
             lo,hi=min(vals),max(vals)
             pad=max((hi-lo)*.05,1e-12)
             lo,hi=lo-pad,hi+pad
             p.setPen(self.palette().text().color())
-            p.drawText(5,int(y0-7),label)
+            p.drawText(5,int(y0-17),label)
             for j in range(3):
                 y=y0+h*j/2
                 p.setPen(self.palette().mid().color())
@@ -169,10 +169,13 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         layout=QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5,5,5,5)
         layout.setSpacing(4)
-        layout.addWidget(QtWidgets.QLabel("Closed-loop position response — circles: good; orange crosses: investigate; red crosses: poor; grey squares: reference"))
+        self.chart_heading=QtWidgets.QLabel("Frequency response")
+        self.chart_heading.setToolTip("Circles: good; orange crosses: investigate; red crosses: poor; grey squares: reference")
+        layout.addWidget(self.chart_heading)
         self.plot=BodePlot(self)
         display=QtWidgets.QHBoxLayout()
-        display.addWidget(QtWidgets.QLabel('Magnitude'))
+        self.magnitude_label=QtWidgets.QLabel('Magnitude')
+        display.addWidget(self.magnitude_label)
         self.magnitude_mode=QtWidgets.QComboBox()
         for label,mode in (('dB','db'),('Linear gain','linear'),('Tracking %','percent')):
             self.magnitude_mode.addItem(label,mode)
@@ -194,6 +197,31 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.waveform_summary=QtWidgets.QLabel()
         self.waveform_summary.setWordWrap(True)
         layout.addWidget(self.waveform_summary)
+        self.metric_cards=QtWidgets.QWidget()
+        cards=QtWidgets.QGridLayout(self.metric_cards)
+        cards.setContentsMargins(0,0,0,0)
+        self.metric_values={}
+        self.metric_units={}
+        for i,(key,title,unit,tip) in enumerate((
+            ('rise_time_s','Rise time','s','Actual position from 10% to 90% of the step.'),
+            ('settling_time_s','Settling time','s','Time to remain within ±2% before the return.'),
+            ('overshoot_percent','Overshoot','%','Peak above the commanded target.'),
+            ('steady_state_error_egu','Steady-state error','EGU','Command minus actual; positive means undershoot. Requires a stable final hold.'),
+            ('response_delay_s','Response onset','s','Sustained 2% / noise-threshold crossing, not pure transport delay.'),
+            ('damping_ratio_estimate','Damping (estimate)','','Indicative second-order estimate; requires resolved overshoot and a stable final level.'))):
+            card=QtWidgets.QFrame()
+            card.setStyleSheet('QFrame { background: palette(alternate-base); border-radius: 5px; }')
+            column=QtWidgets.QVBoxLayout(card)
+            column.addWidget(QtWidgets.QLabel(title))
+            value=QtWidgets.QLabel('—')
+            value.setStyleSheet('font-size: 18px; font-weight: bold;')
+            value.setToolTip(tip)
+            column.addWidget(value)
+            cards.addWidget(card,i//3,i%3)
+            self.metric_values[key]=value
+            self.metric_units[key]=unit
+        layout.addWidget(self.metric_cards)
+        self.metric_cards.hide()
         self.step_trace=FitTrace(dict(t=[],actual=[],fitted=[],residual=[],command=True),self)
         layout.addWidget(self.step_trace,1)
         self.waveform_choice.hide()
@@ -205,10 +233,11 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.table.verticalHeader().hide()
-        details=QtWidgets.QPushButton('Show measurement details')
+        details=self.details=QtWidgets.QPushButton('Show details')
         details.setCheckable(True)
         details.toggled.connect(self.table.setVisible)
-        details.toggled.connect(lambda checked: details.setText('Hide measurement details' if checked else 'Show measurement details'))
+        details.toggled.connect(self.show_waveform_result)
+        details.toggled.connect(lambda checked: details.setText('Hide details' if checked else 'Show details'))
         layout.addWidget(details)
         layout.addWidget(self.table,1)
         self.table.hide()
@@ -299,16 +328,23 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         if result.get("mode") in ("step","chirp"):
             self.waveform_choice.setCurrentIndex(self.waveform_choice.findData(len(self.rows)-1))
 
-    def show_waveform_result(self):
+    def show_waveform_result(self,*_):
         index=self.waveform_choice.currentData()
         result=self.rows[index] if isinstance(index,int) and 0<=index<len(self.rows) else None
         is_step=bool(result and result.get("mode")=="step")
         self.plot.setVisible(not is_step)
-        self.magnitude_mode.setEnabled(not is_step)
+        self.magnitude_mode.setVisible(not is_step)
+        self.magnitude_label.setVisible(not is_step)
+        self.chart_heading.setText(("Smooth move response (includes ramp)" if result.get("settings",{}).get("Mode")==1 else "Step response") if is_step else "Frequency response")
+        self.metric_cards.setVisible(is_step)
+        if is_step:
+            for key,label in self.metric_values.items():
+                value=result.get('metrics',{}).get(key)
+                label.setText(f"{value:.4g} {self.metric_units[key]}".strip() if isinstance(value,(float,int)) else "Not resolved")
         self.step_trace.setVisible(is_step)
-        self.reanalyse_button.setVisible(is_step)
+        self.reanalyse_button.setVisible(is_step and self.details.isChecked())
         self.reanalyse_button.setEnabled(is_step and not self.acquiring)
-        self.waveform_summary.setVisible(result is not None)
+        self.waveform_summary.setVisible(result is not None and (not is_step or self.details.isChecked()))
         if result:
             text=result.get("summary","")+"\n"+result.get("metric_note","")
             if result.get("mode")=="chirp":

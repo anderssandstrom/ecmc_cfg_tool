@@ -371,7 +371,7 @@ Standalone ISO230 analysis mode does not require an EPICS backend.
 ### Recovering a sampler after a GUI crash
 
 The IOC sampler can continue running if its GUI process exits unexpectedly.
-In Excitation, **Recover sampler…** explicitly stops and resets the sampler
+In Excitation, **Setup / recovery… → Recover sampler…** explicitly stops and resets the sampler
 session shown in the confirmation. It does not enable, move or reset the axis.
 Recovery is refused while central excitation is active or its status cannot
 be read, and if the sampler session changes. Do not confirm recovery while
@@ -411,3 +411,18 @@ Damping uses the standard dominant second-order overshoot relation
 zeta = -ln(Mp)/sqrt(pi^2 + ln(Mp)^2), with Mp as a fraction. This is an indicative
 model assumption, not an automatic PID-gain recommendation; see the University
 of Michigan [system-analysis tutorial](https://ctms.engin.umich.edu/CTMS/index.php?example=Introduction&section=SystemAnalysis).
+
+
+### Compact motion-test layout
+
+Excitation shows the selected test's essential inputs, one plot area with
+Command preview / Measured motion tabs, and always-visible motion limits.
+More settings exposes preview sampling and sweep timing; suggestions and
+technical explanations stay out of the basic view. Setup / recovery contains
+presets, saved setups and sampler recovery. Start, STOP and Disable drive
+remain separate visible controls, with the same motion behavior as before.
+
+Step Analysis shows six metric cards above the measured trace. Show details
+opens full notes, the measurement table and Reanalyse selected step. Frequency
+controls are hidden when viewing a step; smooth-move results explicitly state
+that their timings include the ramp.
