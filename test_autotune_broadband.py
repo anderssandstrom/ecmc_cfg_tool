@@ -62,6 +62,23 @@ class BroadbandTests(unittest.TestCase):
         client.state=7
         with self.assertRaisesRegex(RuntimeError,'active'): select_axis(client,'IOC',2)
 
+    def test_auto_ramp_written_before_execution(self):
+        from test_autotune_live import SETTINGS
+        for mode in (1,2):
+            client=Client()
+            def stream(sources, **kwargs):
+                kwargs['on_update']({s:[(0.,0.)] for s in sources},
+                                    dict(rate=1000,missing=0,dropped=0))
+            with patch('autotune.live.FastSampler') as sampler:
+                sampler.return_value.streaming_available.return_value=True
+                sampler.return_value.stream.side_effect=stream
+                with self.assertRaisesRegex(RuntimeError,'completion'):
+                    run_waveform(client,'IOC',2,'IOC:M2',dict(SETTINGS,Mode=mode),
+                                 Event(),lambda *args:None)
+            self.assertIn(('IOC:MCU-Excite-RampTime',2.5),client.writes)
+            self.assertLess(client.writes.index(('IOC:MCU-Excite-RampTime',2.5)),
+                            client.writes.index(('IOC:MCU-Excite-Execute',2)))
+
     def test_sine_forces_mode(self):
         with patch('autotune.live.run_waveform') as worker:
             run_sine(None,'IOC',2,'IOC:M2',dict(Mode=2),None,None)

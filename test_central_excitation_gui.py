@@ -24,6 +24,27 @@ class CentralGuiTests(unittest.TestCase):
             panel.mode.setCurrentIndex(panel.mode.findData(mode))
             self.assertEqual(panel.settings()['Mode'],code)
         panel.close()
+    def test_mode_change_refreshes_auto_ramp_preview(self):
+        panel=ExcitationPreview()
+        for key,value in dict(MinPos=-1,MaxPos=1,MaxVel=20,MaxAcc=200,MaxLag=.1,RampTime=0).items():
+            panel.limits[key].setText(str(value))
+        for key,value in dict(fs=1000,amplitude=.05,duration=10,frequency=2,end=20).items():
+            panel.fields[key].setText(str(value))
+        for mode in ('step','chirp'):
+            panel.mode.setCurrentIndex(panel.mode.findData(mode))
+            self.assertIn('Offline preview',panel.info.text())
+            self.assertNotIn('sweep point',panel.validation.text())
+            self.assertEqual(panel.settings()['RampTime'],2.5)
+            values=[row[1] for row in panel.plot.samples['command']]
+            self.assertGreater(max(values),.049)
+            if mode=='step': self.assertGreaterEqual(min(values),0)
+            else: self.assertLess(min(values),-.049)
+        panel.limits['RampTime'].setText('6')
+        panel.preview()
+        self.assertIn('Preview failed',panel.info.text())
+        self.assertFalse(panel.plot.samples['command'])
+        panel.close()
+
     def test_broadband_session_round_trip(self):
         panel=ExcitationAnalysis()
         for mode in ('step','chirp'):

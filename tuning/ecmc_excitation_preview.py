@@ -196,7 +196,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.plot=Trend([("command","Relative command","#287bc0")])
         self.plot.setMinimumHeight(145)
         layout.addWidget(self.plot,1)
-        amplitude_note=QtWidgets.QLabel('Requested amplitude is a maximum. Stepped sine reduces amplitude as needed to respect velocity and acceleration limits, including ramps. See Sweep diagnostics for the effective amplitude at each frequency.')
+        amplitude_note=self.amplitude_note=QtWidgets.QLabel('Requested amplitude is a maximum. Stepped sine reduces amplitude as needed to respect velocity and acceleration limits, including ramps. See Sweep diagnostics for the effective amplitude at each frequency.')
         amplitude_note.setWordWrap(True)
         layout.addWidget(amplitude_note)
         self.info=QtWidgets.QLabel("Offline preview only. No motion commands are sent.")
@@ -380,6 +380,9 @@ class ExcitationPreview(QtWidgets.QWidget):
             raise ValueError("Finite settings required")
         settings["Mode"]={"sine":0,"stepped":0,"step":1,"chirp":2}[self.mode.currentData()]
         settings["EndFreq"]=float(self.fields["end"].text()) if settings["Mode"]==2 else settings["Freq"]
+        if settings["Mode"]:
+            from autotune.excitation import broadband_ramp
+            settings["RampTime"]=broadband_ramp(settings["Duration"],settings["RampTime"])
         return settings
 
     def settings_changed(self):
@@ -633,6 +636,9 @@ class ExcitationPreview(QtWidgets.QWidget):
         if mode=='stepped':
             self.advanced.setToolTip('Timing: '+', '.join(self.labels[k].text()+' = '+self.fields[k].text() for k in ('fs','settle','measure','gap'))+'; motion limits always visible.')
 
+        self.amplitude_note.setVisible(mode=="stepped")
+        self.settings_changed()
+
     def make_sweep_plan(self):
         val=lambda key:float(self.fields[key].text())
         return sweep_plan({k:float(v.text()) for k,v in self.limits.items()},
@@ -689,6 +695,8 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText(f"Offline preview · {len(t)} samples · {len(t)/val('fs'):.3g} s · "
                               f"range {min(u):.5g} to {max(u):.5g} EGU. Preview only; no motion sent.")
         except Exception as ex:
+            self.plot.clear()
+            self.plot.update()
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):

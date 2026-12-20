@@ -6,6 +6,7 @@ from ecmc_fast_sampler import FastSampler
 from .stream_capture import measurement_response
 from .central import pv_prefix, select_axis, assert_axis
 from .broadband import broadband_response
+from .excitation import broadband_ramp
 
 def run_waveform(client, prefix, axis, base, settings, stop, update, progress=lambda message: None):
     """Blocking worker entry; caller owns worker and explicit operator controls."""
@@ -16,8 +17,8 @@ def run_waveform(client, prefix, axis, base, settings, stop, update, progress=la
     mode = int(settings.get("Mode", 0))
     if mode not in (0, 1, 2): raise ValueError("Invalid waveform mode")
     v.update(Mode=mode, EndFreq=float(settings.get("EndFreq", v["Freq"])))
-    if mode and (v["RampTime"] <= 0 or 2*v["RampTime"] >= v["Duration"]):
-        raise ValueError("Step and chirp require a positive ramp and hold interval")
+    if mode:
+        v["RampTime"] = broadband_ramp(v["Duration"], v["RampTime"])
     if mode == 2 and (not math.isfinite(v["EndFreq"]) or v["EndFreq"] < v["Freq"]):
         raise ValueError("Invalid chirp frequency range")
     required = (*required, "Mode", "EndFreq")

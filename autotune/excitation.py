@@ -3,6 +3,16 @@ import numpy as np
 
 MAX_SAMPLES = 2_000_000
 
+def broadband_ramp(duration, ramp_seconds):
+    """Resolve UI auto ramp before preview, validation or IOC execution."""
+    duration, ramp = float(duration), float(ramp_seconds)
+    if not np.isfinite(duration) or duration <= 0 or not np.isfinite(ramp) or ramp < 0:
+        raise ValueError("Invalid duration or ramp")
+    ramp = duration / 4 if ramp == 0 else ramp
+    if 2 * ramp >= duration:
+        raise ValueError("Ramp leaves no hold interval")
+    return ramp
+
 def stepped_sine(fs, frequencies, amplitude, settle_cycles=5, measure_cycles=10, gap_s=1., taper_cycles=1.):
     fs,amplitude,gap_s,taper_cycles=map(float,(fs,amplitude,gap_s,taper_cycles))
     f=np.asarray(frequencies,dtype=float)
@@ -71,7 +81,7 @@ def waveform(kind, fs, amplitude, duration, frequency=1., end_frequency=10., see
         else:
             raise ValueError("Unknown waveform")
     if kind in ("step", "chirp"):
-        ramp = duration/4 if ramp_seconds is None else float(ramp_seconds)
+        ramp = broadband_ramp(duration, 0 if ramp_seconds is None else ramp_seconds)
         if not np.isfinite(ramp) or ramp <= 0:
             raise ValueError("Positive ramp required")
         ramp = np.ceil(ramp*fs)/fs
