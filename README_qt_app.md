@@ -387,3 +387,27 @@ The terminal prints `ECMC crash diagnostics: <path>` at startup. Logs are kept
 under Qt's generic cache directory in `ecmc_cfg_tool/crashes/fault-<pid>.log`.
 They include Python version, interpreter path and exception/thread stacks,
 which help diagnose native Qt crashes that have no ordinary traceback.
+
+
+### Additional step-response measurements
+
+Completed steps show steady-state error (command minus actual, positive for
+undershoot) in EGU, response onset, and an indicative damping ratio in Analysis.
+Percent error and the onset threshold are retained in the saved metrics.
+Reanalyse selected step recalculates these from a loaded capture without IOC
+writes or another motion. Captures are rechecked for synchronization and normal
+completion; aborted/incomplete data remain rejected.
+
+Steady-state error uses the final 20% of the plateau (at least 0.1 seconds),
+provided its noise and drift checks pass. Response onset is a sustained crossing
+of the greater of 2% of amplitude or five baseline noise standard deviations;
+it is not a pure transport-delay estimate. Damping is only estimated for a true
+reference step with stable final output and a resolved overshoot, relative to
+that measured final change. Monotonic, noisy or unsettled responses report an
+unresolved estimate, with the reason in the summary tooltip. Smooth moves do
+not get step-onset or damping estimates.
+
+Damping uses the standard dominant second-order overshoot relation
+zeta = -ln(Mp)/sqrt(pi^2 + ln(Mp)^2), with Mp as a fraction. This is an indicative
+model assumption, not an automatic PID-gain recommendation; see the University
+of Michigan [system-analysis tutorial](https://ctms.engin.umich.edu/CTMS/index.php?example=Introduction&section=SystemAnalysis).

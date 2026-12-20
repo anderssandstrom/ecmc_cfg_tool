@@ -1,5 +1,6 @@
 """Read-only analysis of complete, synchronized smooth-step and chirp captures."""
 import numpy as np
+from .step_metrics import additional_step_metrics
 
 
 def broadband_response(snapshot, metadata, axis, settings):
@@ -39,6 +40,7 @@ def broadband_response(snapshot, metadata, axis, settings):
         edge = int(hold[0]) if is_step else 0
         baseline = float(np.mean(y[:edge])) if edge else y[0]
         amplitude = float(settings["Amp"])
+        if not np.isfinite(amplitude) or amplitude<=0: raise ValueError("Invalid step amplitude")
         z = (y-baseline)/amplitude
         rising = np.arange(edge,hold[-1]+1)
         def crossing(level):
@@ -56,14 +58,21 @@ def broadband_response(snapshot, metadata, axis, settings):
                        overshoot_percent=float(max(0, np.max(z[rising])-1)*100),
                        settling_time_s=settling, settling_band_percent=2,
                        hold_duration_s=len(hold)/rate)
+        extra,reasons=additional_step_metrics(tt,u,y,hold,edge,amplitude,rate,is_step)
+        metrics.update(extra)
+        result['metric_unresolved_reasons']=reasons
         title="Reference step" if is_step else "Smooth move"
         result.update(metrics=metrics, quality="Measured "+title.lower()+" response",
                       summary=title+" complete: "+", ".join(
                           f"{label} {metrics[key]:.4g} {unit}" if metrics[key] is not None else f"{label} unresolved"
                           for key, label, unit in (("rise_time_s", "rise", "s"),
-                              ("overshoot_percent", "overshoot", "%"), ("settling_time_s", "settling", "s"))))
+                              ("overshoot_percent", "overshoot", "%"), ("settling_time_s", "settling", "s"),
+                              ("steady_state_error_egu", "steady-state error (command − actual)", "EGU"),
+                              ("response_delay_s", "response onset", "s"),
+                              ("damping_ratio_estimate", "estimated damping ζ", ""))))
         result["metric_note"] = ("Rise time is 10–90%; settling is measured from the reference edge and assessed only before return. Velocity feed-forward is suppressed." if is_step else
             "Timings include the commanded smooth ramp; settling is assessed only before return to origin.")
+        result["metric_note"] += " Steady-state error uses a stable final hold window; positive means undershoot. Response onset uses a sustained 2% / five-noise-sigma crossing, not pure transport delay. Damping assumes a dominant underdamped second-order response; it is indicative, not a PID recommendation."
         if is_step: result["metrics"]["step_time_s"]=float(tt[edge])
         return result
     # Welch H1 estimate. Coherence is a consistency diagnostic for this

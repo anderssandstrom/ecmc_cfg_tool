@@ -88,6 +88,19 @@ class CentralGuiTests(unittest.TestCase):
             self.assertFalse(panel.grab().isNull())
         panel.close()
 
+    def test_reanalyse_saved_reference_step(self):
+        from test_step_metrics import StepMetricsTests
+        result,_=StepMetricsTests().response(gain=.8)
+        result['metrics']={}
+        result['summary']='Old saved result'
+        panel=ExcitationAnalysis()
+        panel.add_result(result)
+        panel.reanalyse_step()
+        self.assertAlmostEqual(panel.rows[0]['metrics']['steady_state_error_percent'],20,delta=.02)
+        self.assertIn('response onset',panel.waveform_summary.text())
+        self.assertIn('estimated damping',panel.waveform_summary.text())
+        panel.close()
+
     def test_broadband_session_round_trip(self):
         panel=ExcitationAnalysis()
         for mode in ('step','chirp'):

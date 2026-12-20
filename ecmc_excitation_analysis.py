@@ -186,6 +186,11 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.waveform_choice.setToolTip("Select a completed step or chirp to view its analysis.")
         self.waveform_choice.currentIndexChanged.connect(self.show_waveform_result)
         layout.addWidget(self.waveform_choice)
+        self.reanalyse_button=QtWidgets.QPushButton("Reanalyse selected step")
+        self.reanalyse_button.setToolTip("Recalculate metrics from saved synchronized samples; no acquisition or IOC writes.")
+        self.reanalyse_button.clicked.connect(self.reanalyse_step)
+        layout.addWidget(self.reanalyse_button)
+        self.reanalyse_button.hide()
         self.waveform_summary=QtWidgets.QLabel()
         self.waveform_summary.setWordWrap(True)
         layout.addWidget(self.waveform_summary)
@@ -264,6 +269,7 @@ class ExcitationAnalysis(QtWidgets.QWidget):
     def end_session(self, metadata):
         self.session.update(metadata)
         self.acquiring=False
+        self.show_waveform_result()
 
     def show_session(self):
         dialog=QtWidgets.QDialog(self)
@@ -300,6 +306,8 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.plot.setVisible(not is_step)
         self.magnitude_mode.setEnabled(not is_step)
         self.step_trace.setVisible(is_step)
+        self.reanalyse_button.setVisible(is_step)
+        self.reanalyse_button.setEnabled(is_step and not self.acquiring)
         self.waveform_summary.setVisible(result is not None)
         if result:
             text=result.get("summary","")+"\n"+result.get("metric_note","")
@@ -307,11 +315,32 @@ class ExcitationAnalysis(QtWidgets.QWidget):
                 coherence=[r["coherence"] for r in result.get("response",[]) if "coherence" in r]
                 if coherence: text+=f"\nCoherence range {min(coherence):.3g}–{max(coherence):.3g}; colours show coherence, not sine-fit R²."
             self.waveform_summary.setText(text)
+            self.waveform_summary.setToolTip("\n".join(result.get("metric_unresolved_reasons",{}).values()))
             if is_step:
                 self.step_trace.trace=dict(result["trace"],command=True)
                 self.step_trace.update()
         self.notch.setVisible(not is_step)
         self.features.setVisible(not is_step)
+
+    def reanalyse_step(self):
+        if self.acquiring: return
+        index=self.waveform_choice.currentData()
+        if not isinstance(index,int) or not 0<=index<len(self.rows): return
+        old=self.rows[index]
+        if old.get("mode")!="step": return
+        try:
+            import re
+            from autotune.broadband import broadband_response
+            raw=old["raw_capture"]
+            axes=[int(m.group(1)) for name in raw if (m:=re.fullmatch(r"ax([1-9][0-9]*)\.traj\.setpos",name))]
+            if len(axes)!=1: raise ValueError("Capture does not identify exactly one axis")
+            result=broadband_response(raw,dict(rate=old['sample_rate'],missing=0,dropped=0),axes[0],old['settings'])
+            result['amplitude']=old['settings']['Amp']
+            self.rows[index]=result
+            self.refresh()
+            self.waveform_choice.setCurrentIndex(self.waveform_choice.findData(index))
+        except (ValueError,KeyError,TypeError) as ex:
+            QtWidgets.QMessageBox.warning(self,"Cannot reanalyse capture",str(ex))
 
     def refresh(self):
         self.table.setRowCount(len(self.rows))
