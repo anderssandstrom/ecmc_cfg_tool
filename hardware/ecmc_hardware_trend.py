@@ -848,7 +848,7 @@ class HardwareTrendWindow(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         excitation = getattr(self, '_excitation', None)
-        if excitation is not None and excitation.worker is not None:
+        if excitation is not None and any(getattr(excitation,key,None) is not None for key in ('worker','validator','recovery')):
             excitation.stop_live()
             event.ignore()
             return

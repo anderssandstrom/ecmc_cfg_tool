@@ -3285,6 +3285,8 @@ def main():
     default_qry_pv = args.qry_pv.strip() if args.qry_pv else _join_prefix_pv(args.prefix, "MCU-Cmd.AINP")
 
     app = QtWidgets.QApplication(sys.argv)
+    from core.ecmc_fault_log import enable_fault_log
+    enable_fault_log()
     w = AxisYamlConfigWindow(
         catalog_path=args.catalog,
         yaml_path=args.yaml,

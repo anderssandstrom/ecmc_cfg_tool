@@ -54,6 +54,39 @@ class FastSampler:
     def write(self,name,value):
         self.client.put(self.pv(name),value,wait=True)
 
+    def fresh(self, name):
+        self.write(name+".PROC",1)
+        return self.read(name)
+
+    def recover(self, expected_session):
+        """Explicit operator recovery, never an automatic takeover on start."""
+        from autotune.central import pv_prefix, ACTIVE
+        def check():
+            pv=pv_prefix(self.prefix[:-len(":MCU-Sampler-")])+"State"
+            self.client.put(pv+".PROC",1,wait=True)
+            state=int(self.client.get(pv,as_string=False,use_monitor=False))
+            if state in ACTIVE or state not in (0,4,6):
+                raise RuntimeError("Cannot recover sampler while excitation is active or unavailable")
+            if int(self.fresh("Session"))!=expected_session:
+                raise RuntimeError("Sampler session changed; recovery cancelled")
+        check()
+        state=int(self.fresh("State"))
+        if state in (1,2):
+            check()
+            self.write("Cmd",0)
+            deadline=time.monotonic()+ACK_TIMEOUT
+            while int(self.fresh("State")) in (1,2):
+                check()
+                if time.monotonic()>=deadline:
+                    raise TimeoutError("Sampler did not acknowledge stop; not reset")
+                time.sleep(.05)
+        check()
+        if int(self.fresh("State")) in TERMINAL:
+            self.write("Cmd",2)
+        check()
+        if int(self.fresh("State"))!=0:
+            raise RuntimeError("Sampler did not return to idle")
+
     def _invalid_source(self, sources):
         try:
             self.write("InvalidChannel.PROC", 1)
@@ -197,7 +230,7 @@ class FastSampler:
             return self.read(name)
         check_cancelled()
         if int(fresh("State")) in (1,2):
-            raise RuntimeError("Sampler already running")
+            raise RuntimeError("Sampler already running — stop its owning capture or use Recover sampler after a GUI crash")
         previous=int(fresh("Session"))
         leases=[]
         incoming=Queue(maxsize=512)

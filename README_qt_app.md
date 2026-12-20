@@ -367,3 +367,23 @@ Standalone ISO230 analysis mode does not require an EPICS backend.
 - The command browser templates are extracted from `devEcmcSup/com/ecmcCmdParser.c`.
 - Descriptions are matched from all header doc blocks under `devEcmcSup/` when available.
 - caQtDM launchers use `bash -lc` to avoid wrapper-script `Exec format error` on some systems.
+
+### Recovering a sampler after a GUI crash
+
+The IOC sampler can continue running if its GUI process exits unexpectedly.
+In Excitation, **Recover sampler…** explicitly stops and resets the sampler
+session shown in the confirmation. It does not enable, move or reset the axis.
+Recovery is refused while central excitation is active or its status cannot
+be read, and if the sampler session changes. Do not confirm recovery while
+another client intentionally owns the IOC sampler. Normal Start never takes
+over a running sampler automatically.
+
+Failed-run messages remain visible after the worker finishes. A previous
+Following error abort is retained as the last excitation result; resetting
+the sampler does not clear or bypass motion protections.
+
+The main GUI launchers also enable persistent native-fault Python stacks.
+The terminal prints `ECMC crash diagnostics: <path>` at startup. Logs are kept
+under Qt's generic cache directory in `ecmc_cfg_tool/crashes/fault-<pid>.log`.
+They include Python version, interpreter path and exception/thread stacks,
+which help diagnose native Qt crashes that have no ordinary traceback.

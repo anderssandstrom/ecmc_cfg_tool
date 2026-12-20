@@ -94,6 +94,19 @@ class ValidationWorker(QtCore.QThread):
         except Exception as ex:
             self.result.emit("Validation failed: "+str(ex))
 
+class SamplerRecoveryWorker(QtCore.QThread):
+    result = Signal(str)
+    def __init__(self,prefix,session,parent):
+        super().__init__(parent)
+        self.prefix,self.session=prefix,session
+    def run(self):
+        from ecmc_fast_sampler import FastSampler
+        try:
+            FastSampler(EpicsClient(),self.prefix).recover(self.session)
+            self.result.emit("Sampler recovered to idle. No motion requested. You can start a new acquisition.")
+        except Exception as ex:
+            self.result.emit("Sampler recovery failed: "+str(ex))
+
 class ExcitationWorker(QtCore.QThread):
     progress = Signal(str)
     live = Signal(object, object)
@@ -157,6 +170,7 @@ class ExcitationPreview(QtWidgets.QWidget):
         self.writes_allowed = writes_allowed or (lambda: False)
         self.worker = None
         self.validator = None
+        self.recovery = None
         self.readbacks = {}
         self.leases = []
         self.notice=QtWidgets.QLabel('Experimental commissioning: sine, stepped sine, reference step, smooth move and linear chirp. One axis per IOC.')
@@ -264,6 +278,10 @@ class ExcitationPreview(QtWidgets.QWidget):
         buttons.addWidget(self.start)
         buttons.addWidget(self.stop)
         buttons.addWidget(self.kill)
+        self.recover_button=QtWidgets.QPushButton("Recover sampler…")
+        self.recover_button.setToolTip("Explicitly stop/reset a sampler left running after a GUI crash. No axis motion commands.")
+        self.recover_button.clicked.connect(self.recover_sampler)
+        buttons.addWidget(self.recover_button)
         self.axis_status=QtWidgets.QLabel("Axis status unavailable")
         self.axis_status.setWordWrap(True)
         layout.addWidget(self.axis_status)
@@ -421,7 +439,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.validation.setText("Settings incomplete: "+str(ex))
 
     def validate_on_ioc(self):
-        if self.worker is not None or self.validator is not None or not self.writes_allowed(): return
+        if self.worker is not None or self.validator is not None or self.recovery is not None or not self.writes_allowed(): return
         try: settings=self.settings()
         except ValueError as ex:
             self.validation.setText(str(ex)); return
@@ -502,10 +520,39 @@ class ExcitationPreview(QtWidgets.QWidget):
                                    self.worker is None and self.validator is None and self.writes_allowed() and
                                    state in (0,4,6)))
 
+        self.recover_button.setEnabled(bool(self.prefix and self.worker is None and self.validator is None and self.recovery is None and self.writes_allowed()))
+        if self.recovery is not None:
+            for button in (self.start,self.enable,self.validate_button,self.suggest,self.suggest_amp): button.setEnabled(False)
+
+    def recover_sampler(self):
+        if self.worker is not None or self.validator is not None or self.recovery is not None or not self.writes_allowed(): return
+        from ecmc_fast_sampler import FastSampler
+        try:
+            sampler=FastSampler(EpicsClient(),self.prefix)
+            session=int(sampler.fresh("Session"))
+            if QtWidgets.QMessageBox.question(self,"Recover IOC sampler",
+                f"Stop/reset IOC sampler session {session}?\nThis interrupts any other client using that sampler.\nNo axis motion is requested; recovery is refused while excitation is active.",
+                QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
+                return
+            self.recovery=SamplerRecoveryWorker(self.prefix,session,self)
+            self.recovery.result.connect(self.info.setText)
+            self.recovery.finished.connect(self.recovery_finished)
+            self.update_axis_status()
+            self.info.setText("Recovering IOC sampler…")
+            self.recovery.start()
+        except Exception as ex:
+            self.info.setText("Sampler recovery failed: "+str(ex))
+
+    def recovery_finished(self):
+        worker=self.recovery
+        self.recovery=None
+        worker.deleteLater()
+        self.update_axis_status()
+
     def can_enable(self):
         d=self.readbacks
         stat=d.get("Stat")
-        return bool(self.base and self.worker is None and self.writes_allowed() and
+        return bool(self.base and self.worker is None and self.recovery is None and self.writes_allowed() and
                     d.get("ErrId")==0 and d.get("EnaAct")==0 and
                     d.get("EnaCmd-RB")==0 and stat is not None and
                     not stat & ((1<<3)|(1<<5)|(1<<23)) and stat & (1<<10))
@@ -717,7 +764,7 @@ class ExcitationPreview(QtWidgets.QWidget):
             self.info.setText("Preview failed: "+str(ex))
 
     def start_live(self):
-        if self.worker is not None or self.validator is not None or self.mode.currentData() not in ("sine","stepped","step","smooth","chirp"):
+        if self.worker is not None or self.validator is not None or self.recovery is not None or self.mode.currentData() not in ("sine","stepped","step","smooth","chirp"):
             return
         if not self.writes_allowed():
             self.info.setText("Motion writes not permitted for this axis.")
@@ -866,7 +913,9 @@ class ExcitationPreview(QtWidgets.QWidget):
             except Exception:
                 self.receive_axis_status(key,None)
         self.live_plot.freeze(True)
+        message=self.info.text()
         self._mode_changed()
+        self.info.setText(message)
 
     def kill_live(self):
         self.stop_live()
@@ -891,13 +940,13 @@ class ExcitationDialog(QtWidgets.QDialog):
         layout.addWidget(self.panel)
 
     def reject(self):
-        if self.panel.worker is not None:
+        if any(getattr(self.panel,key,None) is not None for key in ("worker","validator","recovery")):
             self.panel.stop_live()
             return
         super().reject()
 
     def closeEvent(self,event):
-        if self.panel.worker is not None:
+        if any(getattr(self.panel,key,None) is not None for key in ("worker","validator","recovery")):
             self.panel.stop_live()
             event.ignore()
             return
@@ -913,6 +962,8 @@ if __name__=="__main__":
     parser.add_argument("--allow-motion",action="store_true",help="Explicitly enable experimental motion commands")
     args=parser.parse_args()
     app=QtWidgets.QApplication(sys.argv[:1])
+    from core.ecmc_fault_log import enable_fault_log
+    enable_fault_log()
     dialog=ExcitationDialog(args.prefix,args.axis,args.base,writes_allowed=lambda:args.allow_motion)
     dialog.show()
     sys.exit(app.exec_() if hasattr(app,"exec_") else app.exec())

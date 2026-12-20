@@ -63,6 +63,31 @@ class CentralGuiTests(unittest.TestCase):
         self.assertEqual(panel.settings()['Mode'],1)
         panel.close()
 
+    def test_failure_message_survives_finished_refresh(self):
+        from unittest.mock import Mock
+        panel=ExcitationPreview()
+        panel.worker=Mock()
+        panel.info.setText('Excitation failed: Sampler already running')
+        with patch('tuning.ecmc_excitation_preview.EpicsClient') as client:
+            client.return_value.get.return_value=0
+            panel.live_finished()
+        self.assertEqual(panel.info.text(),'Excitation failed: Sampler already running')
+        panel.close()
+
+    def test_repeated_step_results_render_after_session_reset(self):
+        panel=ExcitationAnalysis()
+        panel.resize(1000,800)
+        data,meta,settings=broadband_tests.BroadbandTests().capture('step')
+        result=broadband_response(data,meta,2,settings)
+        for _ in range(30):
+            panel.begin_session({'axis':2})
+            panel.add_result(result)
+            panel.end_session({'status':'complete'})
+            self.assertFalse(panel.grab().isNull())
+            panel.clear()
+            self.assertFalse(panel.grab().isNull())
+        panel.close()
+
     def test_broadband_session_round_trip(self):
         panel=ExcitationAnalysis()
         for mode in ('step','chirp'):
