@@ -97,6 +97,33 @@ class LiveTests(unittest.TestCase):
             self.run_case()
         self.assertEqual(self.commands(),["Execute","Stop"])
 
+    def test_lost_stream_and_failed_stop_preserve_both_errors(self):
+        self.states=[0,1]
+        self.loss=True
+        original_put=self.client.put
+        def failing_put(name,value,**kw):
+            original_put(name,value,**kw)
+            if name.endswith("-Stop"):
+                raise ConnectionError("IOC disconnected")
+        with patch.object(self.client,"put",side_effect=failing_put):
+            with self.assertRaisesRegex(RuntimeError,
+                    "lost samples.*Stop could not be confirmed.*IOC disconnected") as error:
+                self.run_case()
+        self.assertIn("lost samples",str(error.exception.__cause__))
+        self.assertEqual(self.commands(),["Execute","Stop"])
+
+    def test_uncertain_execute_attempts_guarded_stop(self):
+        self.states=[0]
+        original_put=self.client.put
+        def failing_put(name,value,**kw):
+            original_put(name,value,**kw)
+            if name.endswith("-Execute"):
+                raise TimeoutError("Execute acknowledgement lost")
+        with patch.object(self.client,"put",side_effect=failing_put):
+            with self.assertRaisesRegex(TimeoutError,"Execute acknowledgement lost"):
+                self.run_case()
+        self.assertEqual(self.commands(),["Execute","Stop"])
+
     def test_stop_before_execute(self):
         self.stop.set()
         self.assertIsNone(self.run_case())
