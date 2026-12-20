@@ -13,6 +13,20 @@ def broadband_ramp(duration, ramp_seconds):
         raise ValueError("Ramp leaves no hold interval")
     return ramp
 
+def broadband_bounds(mode, amplitude, duration, frequency, end_frequency, ramp_seconds):
+    """Conservative IOC derivative bounds before cycle rounding of the ramp."""
+    ramp = broadband_ramp(duration, ramp_seconds)
+    values = (amplitude, frequency, end_frequency)
+    if not all(np.isfinite(v) for v in values) or amplitude <= 0 or mode not in (1, 2):
+        raise ValueError("Invalid waveform parameters")
+    if mode == 2 and (frequency <= 0 or end_frequency < frequency):
+        raise ValueError("Invalid chirp frequency range")
+    omega = 0 if mode == 1 else 2*np.pi*end_frequency
+    slope = 0 if mode == 1 else 2*np.pi*(end_frequency-frequency)/duration
+    velocity = amplitude*(omega+1.875/ramp)
+    acceleration = amplitude*(omega**2+slope+3.75*omega/ramp+6/ramp**2)
+    return float(velocity), float(acceleration)
+
 def stepped_sine(fs, frequencies, amplitude, settle_cycles=5, measure_cycles=10, gap_s=1., taper_cycles=1.):
     fs,amplitude,gap_s,taper_cycles=map(float,(fs,amplitude,gap_s,taper_cycles))
     f=np.asarray(frequencies,dtype=float)

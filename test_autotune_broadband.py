@@ -73,11 +73,20 @@ class BroadbandTests(unittest.TestCase):
                 sampler.return_value.streaming_available.return_value=True
                 sampler.return_value.stream.side_effect=stream
                 with self.assertRaisesRegex(RuntimeError,'completion'):
-                    run_waveform(client,'IOC',2,'IOC:M2',dict(SETTINGS,Mode=mode),
+                    run_waveform(client,'IOC',2,'IOC:M2',dict(SETTINGS,Mode=mode,MaxVel=20,MaxAcc=200),
                                  Event(),lambda *args:None)
             self.assertIn(('IOC:MCU-Excite-RampTime',2.5),client.writes)
             self.assertLess(client.writes.index(('IOC:MCU-Excite-RampTime',2.5)),
                             client.writes.index(('IOC:MCU-Excite-Execute',2)))
+
+    def test_screenshot_chirp_rejected_before_writes(self):
+        from test_autotune_live import SETTINGS
+        client=Client()
+        with self.assertRaisesRegex(ValueError,'acceleration bound 349.*MaxAcc 200'):
+            run_waveform(client,'IOC',2,'IOC:M2',dict(SETTINGS,Mode=2,
+                Freq=1,EndFreq=13,RampTime=1,MaxVel=20,MaxAcc=200),
+                Event(),lambda *args:None)
+        self.assertEqual(client.writes,[])
 
     def test_sine_forces_mode(self):
         with patch('autotune.live.run_waveform') as worker:

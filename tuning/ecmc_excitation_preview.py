@@ -394,7 +394,11 @@ class ExcitationPreview(QtWidgets.QWidget):
         try:
             v=self.settings()
             if v["Mode"]:
-                self.validation.setText("Smooth ramp, hold and return. Validate on IOC for waveform and stopping bounds.")
+                from autotune.excitation import broadband_bounds
+                vel,acc=broadband_bounds(v["Mode"],v["Amp"],v["Duration"],v["Freq"],v["EndFreq"],v["RampTime"])
+                msg=f"Ramp {v['RampTime']:.4g} s. Required / allowed: velocity {vel:.4g} / {v['MaxVel']:.4g} EGU/s | acceleration {acc:.4g} / {v['MaxAcc']:.4g} EGU/s²"
+                if vel>v["MaxVel"] or acc>v["MaxAcc"]: msg+=" — exceeds entered limits; reduce amplitude or chirp end frequency"
+                self.validation.setText(msg+". Validate on IOC for full checks.")
                 return
             if v["Freq"]<=0 or v["Amp"]<=0 or v["RampTime"]<0:
                 raise ValueError("Positive amplitude and frequency required")

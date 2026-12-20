@@ -6,7 +6,7 @@ from ecmc_fast_sampler import FastSampler
 from .stream_capture import measurement_response
 from .central import pv_prefix, select_axis, assert_axis
 from .broadband import broadband_response
-from .excitation import broadband_ramp
+from .excitation import broadband_ramp, broadband_bounds
 
 def run_waveform(client, prefix, axis, base, settings, stop, update, progress=lambda message: None):
     """Blocking worker entry; caller owns worker and explicit operator controls."""
@@ -21,6 +21,13 @@ def run_waveform(client, prefix, axis, base, settings, stop, update, progress=la
         v["RampTime"] = broadband_ramp(v["Duration"], v["RampTime"])
     if mode == 2 and (not math.isfinite(v["EndFreq"]) or v["EndFreq"] < v["Freq"]):
         raise ValueError("Invalid chirp frequency range")
+    if mode:
+        velocity, acceleration = broadband_bounds(mode, v["Amp"], v["Duration"],
+            v["Freq"], v["EndFreq"], v["RampTime"])
+        for name, value, limit in (("velocity", velocity, "MaxVel"),
+                                   ("acceleration", acceleration, "MaxAcc")):
+            if value > v[limit]:
+                raise ValueError(f"Required waveform {name} bound {value:.4g} exceeds {limit} {v[limit]:g}; reduce amplitude or chirp end frequency")
     required = (*required, "Mode", "EndFreq")
     omega=2*math.pi*v["Freq"]
     peak_velocity=v["Amp"]*omega

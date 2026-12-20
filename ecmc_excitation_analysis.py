@@ -103,7 +103,7 @@ class BodePlot(QtWidgets.QWidget):
                 p.drawPolyline(QtGui.QPolygonF(curve))
             p.setPen(QtGui.QPen(QtGui.QColor(color),2))
             for x,y,r in zip(xs,ys,self.rows):
-                quality = min(r.get('r2_set',0),r.get('r2_actual',0))
+                quality = r.get('coherence', min(r.get('r2_set',0),r.get('r2_actual',0)))
                 p.setPen(QtGui.QPen(QtGui.QColor(color if quality>=.95 else '#d97706' if quality>=.8 else '#dc2626'),2))
                 point = QtCore.QPointF(left+(x-lo)/(hi-lo)*(right-left),
                                        y0+(high-y)/(high-low)*height)
@@ -127,6 +127,7 @@ class FitTrace(QtWidgets.QWidget):
         p=QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         t=self.trace["t"]
+        if not t: return
         for i,(keys,label) in enumerate(((("actual","fitted"),"Actual (blue) / command (orange)" if self.trace.get("command") else "Actual (blue) / fitted with drift (orange)"),(("residual",),"Residual"))):
             x0,x1=65,self.width()-15
             h=(self.height()-70)/2
@@ -181,6 +182,18 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         display.addStretch()
         layout.addLayout(display)
         layout.addWidget(self.plot,1)
+        self.waveform_choice=QtWidgets.QComboBox()
+        self.waveform_choice.setToolTip("Select a completed step or chirp to view its analysis.")
+        self.waveform_choice.currentIndexChanged.connect(self.show_waveform_result)
+        layout.addWidget(self.waveform_choice)
+        self.waveform_summary=QtWidgets.QLabel()
+        self.waveform_summary.setWordWrap(True)
+        layout.addWidget(self.waveform_summary)
+        self.step_trace=FitTrace(dict(t=[],actual=[],fitted=[],residual=[],command=True),self)
+        layout.addWidget(self.step_trace,1)
+        self.waveform_choice.hide()
+        self.waveform_summary.hide()
+        self.step_trace.hide()
         self.table=QtWidgets.QTableWidget(0,len(self.columns))
         self.table.setHorizontalHeaderLabels([label for _,label in self.columns])
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -277,6 +290,28 @@ class ExcitationAnalysis(QtWidgets.QWidget):
     def add_result(self, result):
         self.rows.append(dict(result))
         self.refresh()
+        if result.get("mode") in ("step","chirp"):
+            self.waveform_choice.setCurrentIndex(self.waveform_choice.findData(len(self.rows)-1))
+
+    def show_waveform_result(self):
+        index=self.waveform_choice.currentData()
+        result=self.rows[index] if isinstance(index,int) and 0<=index<len(self.rows) else None
+        is_step=bool(result and result.get("mode")=="step")
+        self.plot.setVisible(not is_step)
+        self.magnitude_mode.setEnabled(not is_step)
+        self.step_trace.setVisible(is_step)
+        self.waveform_summary.setVisible(result is not None)
+        if result:
+            text=result.get("summary","")+"\n"+result.get("metric_note","")
+            if result.get("mode")=="chirp":
+                coherence=[r["coherence"] for r in result.get("response",[]) if "coherence" in r]
+                if coherence: text+=f"\nCoherence range {min(coherence):.3g}–{max(coherence):.3g}; colours show coherence, not sine-fit R²."
+            self.waveform_summary.setText(text)
+            if is_step:
+                self.step_trace.trace=dict(result["trace"],command=True)
+                self.step_trace.update()
+        self.notch.setVisible(not is_step)
+        self.features.setVisible(not is_step)
 
     def refresh(self):
         self.table.setRowCount(len(self.rows))
@@ -301,6 +336,17 @@ class ExcitationAnalysis(QtWidgets.QWidget):
         self.plot.reference=frequency_rows(self.reference)
         self.plot.rows=frequency_rows(self.rows)
         self.plot.update()
+        previous=self.waveform_choice.currentData()
+        self.waveform_choice.blockSignals(True)
+        self.waveform_choice.clear()
+        self.waveform_choice.addItem("Frequency response (sine / chirp)",None)
+        for i,r in enumerate(self.rows):
+            if r.get("mode") in ("step","chirp"):
+                self.waveform_choice.addItem(f"Measurement {i+1}: {r['mode']}",i)
+        self.waveform_choice.setCurrentIndex(max(0,self.waveform_choice.findData(previous)))
+        self.waveform_choice.blockSignals(False)
+        self.waveform_choice.setVisible(self.waveform_choice.count()>1)
+        self.show_waveform_result()
         candidate=notch_candidate(sine_rows, min_quality=.95)
         if candidate is None:
             self.notch.setText("Notch candidate: no clearly resolved interior resonance")
@@ -423,6 +469,8 @@ class ExcitationAnalysis(QtWidgets.QWidget):
             self.rows=rows
             self.session=metadata
             self.refresh()
+            if rows and rows[-1].get("mode") in ("step","chirp"):
+                self.waveform_choice.setCurrentIndex(self.waveform_choice.findData(len(rows)-1))
 
     def use_reference(self):
         self.reference=[dict(r) for r in self.rows]

@@ -49,7 +49,14 @@ class CentralGuiTests(unittest.TestCase):
         panel=ExcitationAnalysis()
         for mode in ('step','chirp'):
             data,meta,settings=broadband_tests.BroadbandTests().capture(mode)
-            panel.add_result(broadband_response(data,meta,2,settings))
+            result=broadband_response(data,meta,2,settings)
+            panel.add_result(result)
+            self.assertIn(result['summary'],panel.waveform_summary.text())
+            self.assertEqual(panel.step_trace.isHidden(),mode!='step')
+            self.assertEqual(panel.plot.isHidden(),mode=='step')
+            if mode=='chirp':
+                self.assertIn('Coherence',panel.waveform_summary.text())
+                self.assertTrue(panel.plot.rows)
         panel.session={'axis':2,'controller_before':{'values':{'Kp':2}}}
         self.assertTrue(frequency_rows(panel.rows))
         self.assertEqual(frequency_rows(panel.rows[:1]),[])
