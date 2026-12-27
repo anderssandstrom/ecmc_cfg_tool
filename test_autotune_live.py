@@ -15,6 +15,7 @@ class Client:
         self.reason=6
         self.state=0
     def get(self, name, **kw):
+        if name.endswith(".SEVR"): return 0
         if name.endswith("-Axis"): return self.axis
         return self.reason if name.endswith("AbortReason") else self.state
     def optional_write_access(self, name):
