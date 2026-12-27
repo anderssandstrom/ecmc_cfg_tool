@@ -16,7 +16,19 @@ def select_axis(client, prefix, axis):
     assert_axis(client, prefix, axis)
 
 def assert_axis(client, prefix, axis):
-    selected = int(client.get(pv_prefix(prefix)+"Axis", as_string=False, use_monitor=False))
+    pv = pv_prefix(prefix)
+    # Older IOCs lack Axis-RB. Once discovered, never silently fall back
+    # after a readback processing/read failure.
+    probe = getattr(client, "get_optional", None)
+    if probe is not None and probe(pv+"Axis-RB", as_string=False) is not None:
+        client.put(pv+"Axis-RB.PROC", 1, wait=True)
+        if int(client.get(pv+"Axis-RB.SEVR", as_string=False, use_monitor=False)) != 0:
+            raise RuntimeError("Invalid excitation axis readback")
+        selected = int(client.get(pv+"Axis-RB", as_string=False, use_monitor=False))
+    else:
+        selected = int(client.get(pv+"Axis", as_string=False, use_monitor=False))
+        if int(client.get(pv+"Axis.SEVR", as_string=False, use_monitor=False)) != 0:
+            raise RuntimeError("Invalid legacy excitation axis selection")
     if selected != axis:
         raise RuntimeError(f"IOC excitation axis changed: expected {axis}, got {selected}")
 
